@@ -62,11 +62,11 @@ json BashTool::get_definition() const {
                     })},
                     {"background", json::object({
                         {"type", "boolean"},
-                        {"description", "Shorthand for action=start. Start in the background and return a process_id. Do not poll for completion: natural exit sends status and final output as a steer message that wakes the same agent. Multiple jobs may run concurrently. By default a verified agent waits for outstanding results before worker/verifier transitions; set detached=true only for intentional long-lived services. Poll only for intermediate output."}
+                        {"description", "Shorthand for action=start. Start in the background and return a process_id. Do not poll for completion: natural exit sends status and final output as a steer message that wakes the same agent. Multiple jobs may run concurrently. Turns never wait for outstanding jobs; completion updates the original tool result and wakes the agent. Set detached=true for intentional long-lived services. Poll only for intermediate output."}
                     })},
                     {"detached", json::object({
                         {"type", "boolean"},
-                        {"description", "For action=start only. Default false: the job's completion must be consumed before a verified worker/verifier transition. True excludes an intentional long-lived service from that wait set; its completion is still reported."}
+                        {"description", "For action=start only. Mark an intentional long-lived service. Completion is still reported and never blocks turn completion."}
                     })},
                     {"action", json::object({
                         {"type", "string"},
@@ -339,8 +339,8 @@ json BashTool::run_background(const std::string& command,
         {"command", command},
         {"detached", detached},
         {"message", detached
-            ? "Detached process started. Its exit status and final output will arrive later as a steer message, but it will not hold up worker/verifier transitions. Do not poll for completion; use action=poll only for intermediate output."
-            : "Background process started. Multiple jobs may run concurrently. Do not poll for completion: the exit status and final output will arrive later as a steer message. If this agent stops while the result is outstanding, a verified supervisor suspends and resumes this same agent after delivery. Use action=poll only for intermediate output."}
+            ? "Detached process started. The current turn may finish normally. Its exit status and final output will update the original tool result and wake the agent later. Do not poll for completion; use action=poll only for intermediate output."
+            : "Background process started. Multiple jobs may run concurrently and the current turn may finish normally. Do not poll for completion: the exit status and final output will update the original tool result and wake the agent later. Use action=poll only for intermediate output."}
     });
 }
 

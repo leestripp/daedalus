@@ -62,8 +62,6 @@ constexpr AgentState map_from_internal(::AgentState s) noexcept {
         case ::AgentState::BUILD_TEST:  return AgentState::Verifying;
         case ::AgentState::DONE:        return AgentState::Done;
         case ::AgentState::CANCELLED:   return AgentState::Cancelled;
-        // Waiting is internal supervisor state, not a new public state.
-        case ::AgentState::WAITING:     return AgentState::Verifying;
     }
     return AgentState::Error;
 }
@@ -929,26 +927,36 @@ void AgentImpl::handle_background_completion(
         : output.exit_code == 0
             ? "completed successfully (exit code 0)"
             : "failed (exit code " + std::to_string(output.exit_code) + ")";
+    event["status"] = output.signaled || output.exit_code != 0
+        ? "error" : "success";
+    event["message"] = "Background process " + outcome;
     const std::string text =
-        "A background process you started has " + outcome
-        + ". Review this result and continue any dependent work; "
-          "do not poll or restart it unless the task requires it.\n"
-        + event.dump(2, ' ', false,
-                     nlohmann::json::error_handler_t::replace);
+        "Background process " + info.process_id + " has " + outcome
+        + ". Its original execute_bash tool result now contains the final "
+          "status and output. Review that result and continue any dependent "
+          "work; do not poll or restart it unless the task requires it.";
 
-    // Completion is guidance for the originating inner loop, not a new human
-    // task. It can therefore join an active loop at its next safe boundary;
-    // if a verified supervisor is suspended, the host wake-up resumes that
-    // same loop and consumes this steer on entry.
+    // The driving thread finalizes the original placeholder at a complete
+    // message boundary. A completion after Done simply starts a fresh worker
+    // turn; it never holds the previous turn open.
     if (body_->client) {
         body_->client->submit_steer_message(
-            text, "trigger:background-process", info.process_id);
+            text, "trigger:background-process", info.process_id, event);
     } else {
         // Direct execute_tool() is supported without a resolvable model. In
         // that case there is no active inner loop to steer, so preserve the
-        // legacy next-turn queue until a model client exists.
-        submit_user_message(text, {}, "trigger:background-process");
+        // legacy next-turn queue until a model client exists. There is also no
+        // transcript boundary to defer to, so deliver the host result here.
+        submit_user_message(text + "\n" + event.dump(
+            2, ' ', false, nlohmann::json::error_handler_t::replace),
+            {}, "trigger:background-process");
+        if (sink_) sink_->on_background_process_completed(info.process_id, event);
     }
+    // With a model client, LLMClient emits the result callback only after it
+    // finalizes the original placeholder. Besides keeping transcript/card
+    // updates atomic from the host's perspective, that guarantees the start
+    // callback (and its process/card correlation) has already been delivered
+    // when a very short-lived process completes.
     if (sink_) sink_->on_turn_requested("trigger:background-process");
 }
 

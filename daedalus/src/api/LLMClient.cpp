@@ -1147,7 +1147,6 @@ std::string LLMClient::get_state_name(AgentState state) const {
         case AgentState::BUILD_TEST: return "BUILD_TEST";
         case AgentState::DONE: return "DONE";
         case AgentState::CANCELLED: return "CANCELLED";
-        case AgentState::WAITING: return "WAITING";
         default: return "UNKNOWN";
     }
 }
@@ -2523,7 +2522,7 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                         tool_call, *file_io_, progress_cb);
                 result["tool_name"] = function_name;
                 track_background_tool_result(
-                    function_name, args_for_display, result);
+                    function_name, args_for_display, result, messages);
 
                 std::string status = result.value("status", "unknown");
                 LOG_INFO("Tool executed: " + function_name + " | Status: " + status);
@@ -3154,51 +3153,79 @@ void LLMClient::uninstall_crash_handlers() {
     // Accumulated assistant text goes to sink_->on_assistant_delta(text).
     // ===================================================================
 
-void LLMClient::track_background_tool_result(
-    std::string_view function_name, const json& arguments, const json& result) {
-    if (function_name != "execute_bash" || !result.is_object()) return;
+namespace {
 
-    const std::string status = result.value("status", "");
-    const std::string process_id = result.value("process_id", "");
-    if (status == "background" && !process_id.empty()) {
-        const bool detached = result.value("detached", false);
-        // Direct LLMClient users that never install a completion callback
-        // retain the legacy poll-only behaviour and cannot be suspended
-        // waiting for a notification that will never arrive.
-        if (!detached && ToolHandler::current_background_completion_handler()) {
-            {
-                std::lock_guard lock(steer_mutex_);
-                required_background_jobs_.insert(process_id);
-            }
-            LOG_INFO("[BACKGROUND] Tracking required job " + process_id);
-        }
-        return;
-    }
-
-    // Explicit cancellation has no natural-exit completion callback.
-    if (status == "success" && !process_id.empty()
-        && arguments.value("action", "") == "stop") {
-        std::lock_guard lock(steer_mutex_);
-        required_background_jobs_.erase(process_id);
+// Background starts return a protocol-complete placeholder immediately. The
+// final status replaces that SAME tool result later; a second role=tool reply
+// would violate the provider's tool-call contract.
+json background_tool_result_content(const json& message) {
+    if (!message.is_object()) return nullptr;
+    const auto it = message.find("content");
+    if (it == message.end()) return nullptr;
+    if (it->is_object()) return *it;
+    if (!it->is_string()) return nullptr;
+    try {
+        return json::parse(it->get<std::string>());
+    } catch (const json::exception&) {
+        return nullptr;
     }
 }
 
-bool LLMClient::has_required_background_jobs() {
-    // Natural exit removes the manager's process record, often BEFORE the
-    // agent finishes its current model cycle. Do not consult that registry
-    // here: only completion-steer consumption or explicit stop may clear an
-    // ID. Otherwise fast jobs incorrectly look complete before their output
-    // has entered the conversation.
-    std::lock_guard lock(steer_mutex_);
-    return !required_background_jobs_.empty();
+bool update_background_tool_result(json& messages,
+                                   const std::string& process_id,
+                                   const json& final_result) {
+    if (process_id.empty() || !final_result.is_object()) return false;
+    for (auto& message : messages) {
+        if (message.value("role", "") != "tool") continue;
+        json content = background_tool_result_content(message);
+        if (!content.is_object()
+            || content.value("status", "") != "background"
+            || content.value("process_id", "") != process_id) {
+            continue;
+        }
+        content.update(final_result);
+        content["process_id"] = process_id;
+        if (const auto status = final_result.find("status");
+            status != final_result.end() && status->is_string()) {
+            message["status"] = *status;
+        }
+        message["content"] = content.dump(
+            2, ' ', false, json::error_handler_t::replace);
+        LOG_INFO("[BACKGROUND] Finalized original tool result for " + process_id);
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void LLMClient::track_background_tool_result(
+    std::string_view function_name, const json& arguments, const json& result,
+    json& messages) {
+    if (function_name != "execute_bash" || !result.is_object()) return;
+
+    // Explicit cancellation has no natural-exit completion callback. Finalize
+    // the original card and transcript placeholder now instead of leaving it
+    // active forever (which would also pin the compression cutoff).
+    const std::string process_id = result.value("process_id", "");
+    if (result.value("status", "") == "success" && !process_id.empty()
+        && arguments.value("action", "") == "stop") {
+        json final_result = result;
+        final_result["stopped"] = true;
+        update_background_tool_result(messages, process_id, final_result);
+        if (sink_) {
+            sink_->on_background_process_completed(process_id, final_result);
+        }
+    }
 }
 
 void LLMClient::submit_steer_message(std::string text, std::string source,
-                                     std::string background_process_id) {
+                                     std::string background_process_id,
+                                     json background_result) {
     std::lock_guard lock(steer_mutex_);
     pending_steer_messages_.push_back(
         {std::move(text), source.empty() ? "user" : std::move(source),
-         std::move(background_process_id)});
+         std::move(background_process_id), std::move(background_result)});
 }
 
 size_t LLMClient::pending_steer_count() const noexcept {
@@ -3217,14 +3244,12 @@ size_t LLMClient::pending_background_steer_count() const noexcept {
 
 void LLMClient::clear_steer_messages() noexcept {
     std::lock_guard lock(steer_mutex_);
-    for (const auto& steer : pending_steer_messages_) {
-        if (!steer.background_process_id.empty()) {
-            // The host explicitly discarded this result; do not leave an
-            // unconsumable job ID blocking a later verified turn.
-            required_background_jobs_.erase(steer.background_process_id);
-        }
-    }
-    pending_steer_messages_.clear();
+    // User guidance belongs to the cancelled/failed task. Process results are
+    // facts, not guidance: retain them until their original placeholders have
+    // been finalized, or the transcript would stay artificially active forever.
+    std::erase_if(pending_steer_messages_, [](const PendingSteerMessage& steer) {
+        return steer.background_process_id.empty();
+    });
 }
 
 bool LLMClient::append_pending_steer_messages(json& messages,
@@ -3248,17 +3273,31 @@ bool LLMClient::append_pending_steer_messages(json& messages,
     // ENTIRE tool-call batch and all matching tool results have already been
     // appended. A user message here cannot split a tool block.
     for (auto& steer : pending) {
-        json user_msg = {{"role", "user"}, {"content", std::move(steer.text)}};
-        Messages::stamp(user_msg, steer.source);
-        messages.push_back(std::move(user_msg));
-        if (!steer.background_process_id.empty()) {
-            {
-                std::lock_guard lock(steer_mutex_);
-                required_background_jobs_.erase(steer.background_process_id);
+        std::string notification = std::move(steer.text);
+        if (!steer.background_process_id.empty()
+            && steer.background_result.is_object()) {
+            const bool updated = update_background_tool_result(
+                messages, steer.background_process_id, steer.background_result);
+            if (!updated) {
+                // Never lose a result if an old/corrupt/restored transcript no
+                // longer contains its placeholder. Normal new transcripts take
+                // the in-place branch above.
+                notification += "\n" + steer.background_result.dump(
+                    2, ' ', false, json::error_handler_t::replace);
+                LOG_WARNING("[BACKGROUND] Original tool result not found for "
+                            + steer.background_process_id
+                            + "; delivering completion as a notification");
             }
             LOG_INFO("[BACKGROUND] Consumed completion for "
                      + steer.background_process_id);
+            if (sink_) {
+                sink_->on_background_process_completed(
+                    steer.background_process_id, steer.background_result);
+            }
         }
+        json user_msg = {{"role", "user"}, {"content", std::move(notification)}};
+        Messages::stamp(user_msg, steer.source);
+        messages.push_back(std::move(user_msg));
     }
     if (messages_) messages_->mark_dirty();
     return true;
@@ -3518,25 +3557,10 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
     AgentState final_state = AgentState::DONE;
     const int max_verification_rounds =
         std::max(1, config_.max_verification_rounds);
-    const bool resume_suspended = config_.verification_enabled
-        && verification_suspended_.has_value();
     verification_turn_active_ = config_.verification_enabled;
-    if (resume_suspended) {
-        verifier_loop_active_ = *verification_suspended_
-            == SuspendedVerificationPhase::Verifier;
-        // active_role_prompt_ and verification_round_ intentionally survive
-        // the WAITING return, so this is the SAME worker or verifier loop.
-        dispatch_state_change(verifier_loop_active_
-            ? daedalus::AgentState::Verifying : daedalus::AgentState::Acting);
-        LOG_INFO(verifier_loop_active_
-            ? "[BACKGROUND] Resuming suspended verifier loop"
-            : "[BACKGROUND] Resuming suspended worker loop");
-    } else {
-        verification_round_ = 0;
-        verifier_loop_active_ = false;
-        active_role_prompt_.clear();
-        verification_suspended_.reset();
-    }
+    verification_round_ = 0;
+    verifier_loop_active_ = false;
+    active_role_prompt_.clear();
 
     // A steer that arrived just after the previous turn's final boundary is
     // safe to consume now, before this turn's first API request. On a verifier
@@ -3675,8 +3699,13 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                     LOG_INFO("[COMPRESS] Auto-triggering context compression at 90% threshold...");
                 }
                 if (messages_) {
-                    const size_t before_tokens = last_total_tokens_;
                     messages_->set_messages(messages);
+                    // §COMPRESS-REPORT-UNITS (2026-12-01): on_compaction's
+                    // after value is Messages::estimate_tokens(), so its
+                    // before value must use the same estimator. The provider's
+                    // last_total_tokens_ uses different accounting and made
+                    // host before → after bubbles compare unrelated numbers.
+                    const size_t before_tokens = messages_->estimate_tokens();
                     auto compress_result = messages_->compress();
                     if (compress_result.outcome == CompressOutcome::Compressed) {
                         messages_->replace_messages(compress_result.compressed_json);
@@ -3732,18 +3761,6 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                 continue;
             }
 
-            if (config_.verification_enabled && has_required_background_jobs()) {
-                verification_suspended_ = verifier_loop_active_
-                    ? SuspendedVerificationPhase::Verifier
-                    : SuspendedVerificationPhase::Worker;
-                final_state = AgentState::WAITING;
-                dispatch_state_change(daedalus::AgentState::Verifying);
-                LOG_INFO("[BACKGROUND] Suspending "
-                         + std::string(verifier_loop_active_ ? "verifier" : "worker")
-                         + " with required background job(s) outstanding");
-                break;
-            }
-
             LOG_INFO(verifier_loop_active_
                 ? "✓ Verification inner loop complete"
                 : (config_.verification_enabled
@@ -3754,7 +3771,6 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
         }
 
         if (final_state == AgentState::CANCELLED
-            || final_state == AgentState::WAITING
             || !config_.verification_enabled || last_terminal_error().has_value()) {
             break;
         }
@@ -3804,13 +3820,10 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
         continue;
     } // outer worker/verifier supervisor
 
-    if (final_state != AgentState::WAITING) {
-        verification_turn_active_ = false;
-        verifier_loop_active_ = false;
-        active_role_prompt_.clear();
-        verification_round_ = 0;
-        verification_suspended_.reset();
-    }
+    verification_turn_active_ = false;
+    verifier_loop_active_ = false;
+    active_role_prompt_.clear();
+    verification_round_ = 0;
 
     // PERSIST-DIRTY: catch every early-return mutation (API-error
     // injections, dangling-cleanup edits) that didn't mark the

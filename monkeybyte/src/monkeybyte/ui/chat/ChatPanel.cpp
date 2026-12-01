@@ -536,8 +536,6 @@ void ChatPanel::wire_controller() {
         // §7.6 — the strip mirrors the agent state at all times.
         if (s == ChatState::Processing)
             show_activity(verifier_active_ ? "Validating…" : "Thinking…");
-        else if (s == ChatState::Waiting)
-            show_activity("Waiting for background job…");
         else if (s == ChatState::Cancelling) show_activity("Cancelling…");
         else if (s == ChatState::Error) stop_activity("Error");
         else stop_activity("Ready");
@@ -630,8 +628,10 @@ void ChatPanel::wire_controller() {
     });
     marshal<ToolInfo>(controller_->tool_updated,
                       [this](const ToolInfo& t) {
-        if (t.done) activity_text_ = "Thinking…";
-        poke_activity();
+        if (processing_) {
+            if (t.done) activity_text_ = "Thinking…";
+            poke_activity();
+        }
         update_tool_card(t);
         if (!t.live_output.empty()) scroll_to_bottom(); // follow live output
     });

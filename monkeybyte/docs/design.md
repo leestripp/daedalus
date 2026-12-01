@@ -154,17 +154,18 @@ injects inside per-tool execution/cleanup or between results in a multi-tool
 batch. The worker includes `pending_steer_count()` in its final drain check,
 closing the submission-vs-Idle race.
 
-Background completions use the same safe steer boundary and are the only
-pending steers allowed to resume a supervisor suspended on required job output.
-While suspended, the host uses `ChatState::Waiting`: the activity strip keeps a
-spinner with `Waiting for background job…` rather than prematurely showing
-`Done`. A completion wake finishes the suspended outer turn before draining any
-Send messages queued during the wait. Suspension does not emit `finished`, so
-loopback `chat.send` waits for final verification and stop-tool summaries remain
-pending until then. Verifier text is internal and never appears as chat output;
+Background completions use the same safe steer boundary and never suspend a
+turn. The initial `execute_bash` card remains pending in its original position;
+`AgentSink::on_background_process_completed()` updates that same card with the
+final process result. The original transcript tool result is finalized in
+place too, followed by a short completion notification. A completion after
+`Done` starts a fresh worker turn, while a new Send always follows the ordinary
+FIFO immediately—there is no background `ChatState::Waiting` and no withheld
+stop-tool summary. Verifier text is internal and never appears as chat output;
 the strip shows generic `Validating…` activity instead. Cancellation and
-terminal errors clear uninjected steers; normal queued sends retain their
-existing semantics.
+terminal errors clear uninjected user steers but retain process completions so
+their placeholders can be finalized; normal queued sends retain their existing
+semantics.
 
 Stop cancels the current turn and clears later queued user intent. Cancellation
 still emits tool results for any interrupted tool-call

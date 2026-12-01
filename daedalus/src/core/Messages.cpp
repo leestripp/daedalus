@@ -1540,7 +1540,56 @@ size_t Messages::compute_safe_split() const {
         }
     }
 
-    return std::min(target, total_non_system);
+    target = std::min(target, total_non_system);
+
+    // A background start already has its immediate protocol response, but its
+    // status="background" placeholder is still awaiting the final process
+    // result. Never summarize/delete that start-call chain while it is active:
+    // the completion later updates this SAME tool result in place. Finalization
+    // changes status to success/error and automatically releases this cutoff.
+    // This applies to both normal compression and fallback deletion because
+    // both use compute_safe_split().
+    for (size_t i = 1; i < messages_.size(); ++i) {
+        const auto& message = messages_[i];
+        if (message.value("role", "") != "tool") continue;
+
+        json content;
+        try {
+            if (message.contains("content") && message["content"].is_string()) {
+                content = json::parse(message["content"].get<std::string>());
+            } else if (message.contains("content")
+                       && message["content"].is_object()) {
+                content = message["content"];
+            }
+        } catch (const json::exception&) {
+            continue;
+        }
+        if (!content.is_object()
+            || content.value("status", "") != "background"
+            || content.value("process_id", "").empty()) {
+            continue;
+        }
+
+        const std::string call_id = message.value("tool_call_id", "");
+        for (size_t parent = i; parent-- > 1;) {
+            const auto& candidate = messages_[parent];
+            if (candidate.value("role", "") != "assistant"
+                || !candidate.contains("tool_calls")) {
+                continue;
+            }
+            const bool parent_matches = std::any_of(
+                candidate["tool_calls"].begin(), candidate["tool_calls"].end(),
+                [&](const json& call) { return call.value("id", "") == call_id; });
+            if (!parent_matches) continue;
+
+            // `target` is a count of non-system messages. parent - 1 excludes
+            // the assistant and its entire tool-result block from compression.
+            target = std::min(target, parent - 1);
+            break;
+        }
+    }
+
+    return target;
 }
 
 void Messages::split_messages(json& prefix, json& middle, json& suffix) const {

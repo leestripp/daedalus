@@ -38,7 +38,7 @@ not required.
 | `action` | string | No | `run` (default), `start`, `poll`, `send`, `stop` |
 | `timeout` | integer | No | Synchronous timeout, 1–3600 seconds; default 60 |
 | `background` | boolean | No | Shorthand for `action=start` |
-| `detached` | boolean | No | For `start`; default `false`. Opt an intentional long-lived service out of the verified supervisor's required-job wait set |
+| `detached` | boolean | No | For `start`; default `false`. Mark an intentional long-lived service; completion is still reported and never blocks a turn |
 | `process_id` | string | poll/send/stop | ID returned by `start` |
 | `input` | string | send | Data written to process stdin |
 | `clear_output` | boolean | No | Clear buffered output after `poll` |
@@ -57,18 +57,26 @@ are preserved. Long-running commands emit sanitized progress chunks between
 `on_tool_call` and `on_tool_result`; incremental sanitization preserves split
 escape sequences across chunk boundaries.
 
-Multiple background jobs may run concurrently. After a start, do not poll
-merely to wait for termination. A natural exit queues one
-`trigger:background-process` steer completion containing final status and
-output, then invokes `AgentSink::on_turn_requested()` so the host can wake the
-same agent's scheduler. It is injected only at a complete tool-call boundary.
+Multiple background jobs may run concurrently, and every turn can finish
+normally while they remain outstanding. The start call returns immediately
+with a protocol-complete `status: "background"` tool-result placeholder. A
+natural exit queues one `trigger:background-process` completion and invokes
+`AgentSink::on_turn_requested()` so the host can wake the same agent's
+scheduler. At the next complete tool-call boundary, the driving thread updates
+that SAME tool result with final status and bounded output, then appends a
+short completion notification. It never appends a duplicate response to the
+old tool call. A completion after `Done` therefore starts a fresh worker turn.
+`AgentSink::on_background_process_completed()` provides the same final event
+for hosts that keep the original visible tool card pending and update it in
+place.
 
-With verification enabled, a worker or verifier that stops while a required
-job is outstanding is suspended instead of advancing to verification or final
-`Done`; completion delivery resumes that same inner loop. `detached=true` is
-for intentional long-lived services and excludes a job from this wait set, but
-its eventual completion is still reported. Explicit `stop` does not generate a
-natural-exit message. Poll only for intermediate output.
+While any placeholder still says `status: "background"`, compression cannot
+summarize or fallback-delete its assistant start-call/result chain. Replacing
+the placeholder with its final status releases that cutoff automatically.
+`detached=true` marks an intentional long-lived service; its completion follows
+the same path and likewise never blocks a turn. Explicit `stop` finalizes the
+placeholder immediately and does not generate a separate natural-exit message.
+Poll only for intermediate output.
 
 ### Approval and security
 

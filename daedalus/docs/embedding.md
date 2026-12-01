@@ -127,6 +127,11 @@ struct daedalus::AgentSink {
     virtual void on_tool_result(std::string_view name,
                                 const nlohmann::json& result) noexcept;
 
+    // A background start's original result/card reached its terminal state.
+    virtual void on_background_process_completed(
+        std::string_view process_id,
+        const nlohmann::json& result) noexcept;
+
     // A library-originated message is queued and needs a driving turn.
     // Schedule only; do not submit its text again.
     virtual void on_turn_requested(std::string_view source) noexcept;
@@ -189,6 +194,7 @@ in what format, and what it means for your host application.
 | `on_tool_progress` | `name` + `call_id` + `progress` (JSON) | **Tool progress updates** — `{stage, percent, message, output_chunk}` |
 | `on_tool_result` | `name` + `call_id` + `result` (JSON) | **Structured tool output** — tool execution result |
 | `on_turn_requested` | `source` (string) | **Queued library message needs a driving turn** — wake the host scheduler; never resubmit its text |
+| `on_background_process_completed` | `process_id` + `result` (JSON) | **Background placeholder reached a terminal state** — update the original pending card/result in place |
 | `on_state_change` | `from` + `to` (int enum values) | **State transitions** — agent lifecycle |
 | `on_error` | `kind` (enum) + `message` (string) + `will_retry` (bool) | **Structured LLM/API errors** — machine-readable failure channel |
 | `on_log` | `level` (enum) + `message` (string) | **Library diagnostics** — NOT LLM output |
@@ -422,7 +428,7 @@ void on_tool_result(std::string_view name,
     "pid": 12345,
     "command": "python3 -m http.server 8000",
     "detached": false,
-    "message": "Background process started. Multiple jobs may run concurrently. Do not poll for completion: the exit status and final output will arrive later as a steer message. If this agent stops while the result is outstanding, a verified supervisor suspends and resumes this same agent after delivery. Use action=poll only for intermediate output."
+    "message": "Background process started. The current turn may finish normally. Completion updates this original tool result and wakes the agent later. Use action=poll only for intermediate output."
   }
 }
 ```
@@ -639,8 +645,11 @@ changed even though no summary was produced. Hosts should treat the
 callback as "the context was reduced", not "a summary was generated".
 
 **Data:**
-- `before`: Token count before compression
-- `after`: Token count after compression
+- `before`: Local history token estimate before compression
+- `after`: Local history token estimate after compression
+
+Both values come from `Messages::estimate_tokens()`. They are directly
+comparable, but are not provider-reported usage counts.
 
 **Example:**
 ```
@@ -1313,8 +1322,8 @@ input to an agent:
    remains confined to the host's single driving thread.
 
    With verification enabled, normal input remains in this queue throughout
-   the verifier phase, including a verifier suspended for background output;
-   only a worker turn consumes it. Background process completion uses the
+   the verifier phase; only a worker turn consumes it. Background process
+   completion never suspends a turn and uses the
    separate internal steer path and then calls
    `AgentSink::on_turn_requested(source)` on the process-monitor thread.
    Implement that callback to wake your normal scheduler. Call
@@ -1337,17 +1346,20 @@ input to an agent:
    previous turn ends gets another `run_one_turn()` (an empty normal prompt
    is valid for this steer-only continuation). At the start of that turn the
    steer is consumed before the first request.
-   `Agent::clear_steer_messages()` discards uninjected guidance after cancel
-   or failure so it cannot leak into an unrelated later task. Call
-   `initialize()` before submitting a steer.
+   `Agent::clear_steer_messages()` discards uninjected user guidance after
+   cancel or failure so it cannot leak into an unrelated later task. Queued
+   background completions are retained until their original tool-result
+   placeholders have been finalized. Call `initialize()` before submitting a
+   steer.
 
    During the optional verifier phase, interactive steers stay queued for the
    next correction-worker handoff or new worker turn. They never join the
-   verifier and cannot by themselves resume a suspended verifier.
-   `Agent::verifier_active()` lets hosts disable Steer and show generic
-   validation activity. `Agent::pending_background_steer_count()` distinguishes
-   real background completions, which may resume validation, from deferred user
-   guidance. Verifier assistant text is accumulated for verdict parsing but is
+   verifier. `Agent::verifier_active()` lets hosts disable Steer and show
+   generic validation activity. `Agent::pending_background_steer_count()`
+   distinguishes real background completions from deferred user guidance;
+   completions finalize their original tool results at a safe boundary and a
+   completion after `Done` starts a fresh worker turn. Verifier assistant text
+   is accumulated for verdict parsing but is
    not emitted through `on_assistant_delta()`.
 
 3. **Pending queue management** — hosts can inspect and rewrite the

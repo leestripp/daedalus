@@ -158,6 +158,21 @@ public:
         (void)source;
     }
 
+    /// @brief A background process reached a terminal state. `result` carries
+    /// its process_id, final status, exit/signal details, and bounded output.
+    /// Natural exit is delivered on the driving thread immediately after the
+    /// original transcript result is finalized (or on the direct tool thread
+    /// when no model client exists); explicit stop uses the tool thread.
+    /// Hosts can use process_id to update the
+    /// original pending background-tool placeholder in place. Default no-op.
+    virtual void on_background_process_completed(
+        std::string_view process_id,
+        const nlohmann::json& result) noexcept
+    {
+        (void)process_id;
+        (void)result;
+    }
+
     /// @brief Agent transitioned from one state to another. `to` is the
     /// cast-to-int value of the new AgentState.
     /// @note Legacy int protocol — prefer the typed overload below. Both
@@ -204,7 +219,9 @@ public:
     virtual void on_log(daedalus::LogLevel level,
                         std::string_view message) noexcept;
 
-    /// @brief Context was just compacted.
+    /// @brief Context was just compacted. Both token counts are local
+    ///        history estimates from the same Messages estimator, not
+    ///        provider-reported usage.
     virtual void on_compaction(std::size_t /*before_tokens*/,
                                std::size_t /*after_tokens*/) noexcept {}
 

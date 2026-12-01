@@ -139,8 +139,9 @@ cfg.system_prompt       = resolve_system_prompt(...);
 The optional verification supervisor keeps worker and verifier roles on the
 same model, tools, and transcript. **Settings → Agent → validation step**
 controls it (default on) and applies to the next turn. Normal user input and
-interactive steers are reserved for the worker; background completions alone
-can resume a suspended verifier. Verifier output stays internal rather than
+interactive steers are reserved for the worker. Background completions never
+suspend either role: they finalize the original tool result and wake a fresh
+worker turn after completion. Verifier output stays internal rather than
 being printed to the terminal.
 
 ### 4.2 What daedalus owns

@@ -100,6 +100,24 @@ json bash_start_response(std::string command, std::string call_id,
     };
 }
 
+json bash_sync_response(std::string command, std::string call_id) {
+    auto response = bash_start_response(std::move(command), std::move(call_id));
+    auto& arguments = response.at("choices").at(0).at("message")
+        .at("tool_calls").at(0).at("function").at("arguments");
+    arguments = json{{"action", "run"},
+                     {"command", json::parse(arguments.get<std::string>())
+                         .at("command")}}.dump();
+    return response;
+}
+
+json bash_stop_response(std::string process_id, std::string call_id) {
+    auto response = bash_start_response("unused", std::move(call_id));
+    response.at("choices").at(0).at("message").at("tool_calls").at(0)
+        .at("function").at("arguments") = json{
+            {"action", "stop"}, {"process_id", std::move(process_id)}}.dump();
+    return response;
+}
+
 class VerificationServer {
 public:
     explicit VerificationServer(std::vector<json> responses)
@@ -139,6 +157,11 @@ public:
     std::vector<json> requests() const {
         std::lock_guard lock(requests_mutex_);
         return requests_;
+    }
+
+    void replace_response(size_t seq, json response) {
+        std::lock_guard lock(requests_mutex_);
+        responses_.at(seq) = std::move(response);
     }
 
     // Runs on the server thread after a request is captured and before its
@@ -254,8 +277,13 @@ struct ErrorSink : daedalus::AgentSink {
     void on_assistant_delta(std::string_view text) noexcept override {
         assistant_output += text;
     }
+    void on_background_process_completed(
+        std::string_view process_id, const json& result) noexcept override {
+        background_completions.emplace_back(std::string(process_id), result);
+    }
     std::vector<std::string> terminal_messages;
     std::string assistant_output;
+    std::vector<std::pair<std::string, json>> background_completions;
 };
 
 size_t user_message_count(const json& request) {
@@ -282,9 +310,21 @@ void install_completion_route(LLMClient& client) {
     ToolHandler::set_auto_mode(true);
     ToolHandler::set_background_completion_handler(
         [&client](const BackgroundProcessInfo& info, const ProcessOutput& output) {
+            json event{
+                {"process_id", info.process_id},
+                {"command", info.command},
+                {"status", output.signaled || output.exit_code != 0
+                    ? "error" : "success"},
+                {"exit_code", output.exit_code},
+                {"signaled", output.signaled},
+                {"signal", output.signal_num},
+                {"stdout_tail", output.stdout},
+                {"stderr_tail", output.stderr},
+            };
             client.submit_steer_message(
-                "Background completion " + info.process_id + "\n" + output.stdout,
-                "trigger:background-process", info.process_id);
+                "Background process " + info.process_id
+                    + " finished; review its original tool result.",
+                "trigger:background-process", info.process_id, event);
         });
 }
 
@@ -295,6 +335,15 @@ void clear_completion_route() {
 
 bool request_contains(const json& request, std::string_view needle) {
     return request.dump().find(needle) != std::string::npos;
+}
+
+json request_tool_content(const json& message) {
+    const auto raw = message.at("content").get<std::string>();
+    // Provider-bound messages carry the standard [from: tool:...] origin
+    // header before the JSON body.
+    const auto json_start = raw.find('{');
+    REQUIRE(json_start != std::string::npos);
+    return json::parse(raw.substr(json_start));
 }
 
 struct CompletionRouteGuard {
@@ -547,44 +596,219 @@ TEST_CASE("a user steer submitted during rejection reaches only the correction w
           == std::string::npos);
 }
 
-TEST_CASE("worker suspends for multiple required jobs and consumes both completions") {
+TEST_CASE("synchronous Bash success and failure both drive the next iteration") {
+    VerificationServer server({
+        bash_sync_response("printf 'sync-complete'", "call_sync"),
+        bash_sync_response("printf 'sync-failed'; exit 7", "call_sync_fail"),
+        text_response("worker received both completed Bash results"),
+        text_response("VERDICT: APPROVED\nSynchronous continuation verified."),
+    });
+    ScratchDir scratch;
+    LLMClient client(make_config(server.base_url(), scratch.path));
+    client.initialize();
+
+    // No submit/run call is made between the Bash result and the next request.
+    CHECK(client.run_one_turn("run a normal Bash command", "user:test")
+          == AgentState::DONE);
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 4);
+    bool completed_result_seen = false;
+    for (const auto& message : requests[1].at("messages")) {
+        if (message.value("role", "") == "tool"
+            && message.value("tool_call_id", "") == "call_sync") {
+            completed_result_seen = true;
+            const auto content = request_tool_content(message);
+            CHECK(content.at("status") == "success");
+            CHECK(content.at("output").get<std::string>().find("sync-complete")
+                  != std::string::npos);
+        }
+    }
+    CHECK(completed_result_seen);
+    bool failed_result_seen = false;
+    for (const auto& message : requests[2].at("messages")) {
+        if (message.value("role", "") == "tool"
+            && message.value("tool_call_id", "") == "call_sync_fail") {
+            failed_result_seen = true;
+            const auto content = request_tool_content(message);
+            CHECK(content.at("status") == "error");
+            CHECK(content.at("exit_code") == 7);
+            CHECK(content.at("output").get<std::string>().find("sync-failed")
+                  != std::string::npos);
+        }
+    }
+    CHECK(failed_result_seen);
+    CHECK(request_contains(requests[3], "Verification Agent"));
+}
+
+TEST_CASE("background jobs never suspend completion and finalize their original results") {
     using namespace std::chrono_literals;
     CompletionRouteGuard cleanup_guard;
     VerificationServer server({
-        bash_start_response("sleep 0.15; printf 'first-complete'", "call_first"),
-        bash_start_response("sleep 0.25; printf 'second-complete'", "call_second"),
-        text_response("worker is waiting for both jobs"),
+        bash_start_response("sleep 0.4; printf 'first-complete'", "call_first"),
+        bash_start_response("sleep 0.5; printf 'second-complete'", "call_second"),
+        text_response("worker finished without waiting"),
+        text_response("VERDICT: APPROVED\nInitial turn approved."),
         text_response("worker consumed both background results"),
-        text_response("VERDICT: APPROVED\nBoth results were consumed."),
+        text_response("VERDICT: APPROVED\nBoth final results were consumed."),
     });
     ScratchDir scratch;
     LLMClient client(make_config(server.base_url(), scratch.path));
     client.initialize();
     install_completion_route(client);
 
-    CHECK(client.run_one_turn("run both jobs", "user:test") == AgentState::WAITING);
-    REQUIRE(server.requests().size() == 3);
-    std::this_thread::sleep_for(400ms);
-    CHECK(client.pending_steer_count() == 2);
+    CHECK(client.run_one_turn("run both jobs", "user:test") == AgentState::DONE);
+    REQUIRE(server.requests().size() == 4);
+    CHECK(!client.verifier_active());
+    for (const auto& message : server.requests()[3].at("messages")) {
+        if (message.value("role", "") == "tool"
+            && (message.value("tool_call_id", "") == "call_first"
+                || message.value("tool_call_id", "") == "call_second")) {
+            CHECK(request_tool_content(message).at("status") == "background");
+        }
+    }
 
+    std::this_thread::sleep_for(750ms);
+    CHECK(client.pending_steer_count() == 2);
     CHECK(client.run_one_turn("", "trigger:background-process") == AgentState::DONE);
     const auto requests = server.requests();
-    REQUIRE(requests.size() == 5);
-    CHECK(request_contains(requests[3], "first-complete"));
-    CHECK(request_contains(requests[3], "second-complete"));
-    CHECK(requests[4].at("messages").back().at("content")
+    REQUIRE(requests.size() == 6);
+
+    // The completion updates the original role=tool messages, not duplicate
+    // responses appended at the tail. Output is therefore in its correct place.
+    for (const auto& [call_id, output] : {
+             std::pair{"call_first", "first-complete"},
+             std::pair{"call_second", "second-complete"}}) {
+        size_t matching_results = 0;
+        for (const auto& message : requests[4].at("messages")) {
+            if (message.value("role", "") != "tool"
+                || message.value("tool_call_id", "") != call_id) {
+                continue;
+            }
+            ++matching_results;
+            const auto content = request_tool_content(message);
+            CHECK(content.at("status") == "success");
+            CHECK(content.at("stdout_tail").get<std::string>().find(output)
+                  != std::string::npos);
+        }
+        CHECK(matching_results == 1);
+    }
+    CHECK(requests[5].at("messages").back().at("content")
               .get<std::string>().find("Verification Agent") != std::string::npos);
     CHECK(client.pending_steer_count() == 0);
 }
 
-TEST_CASE("verifier suspends and resumes as verifier after its own background job") {
+TEST_CASE("explicit background stop finalizes the original result once immediately") {
+    CompletionRouteGuard cleanup_guard;
+    VerificationServer server({
+        bash_start_response("sleep 30", "call_stop_start"),
+        bash_stop_response("pending-process-id", "call_stop"),
+        text_response("worker observed the stopped original result"),
+        text_response("VERDICT: APPROVED\nExplicit stop verified."),
+    });
+    std::string process_id;
+    server.on_request = [&](size_t seq) {
+        if (seq != 1) return;
+        // The first background start has now executed and its placeholder is
+        // in this request. Feed its real generated process ID to the stop call.
+        for (const auto& message : server.requests()[1].at("messages")) {
+            if (message.value("role", "") == "tool"
+                && message.value("tool_call_id", "") == "call_stop_start") {
+                process_id = request_tool_content(message).at("process_id");
+            }
+        }
+        if (!process_id.empty()) {
+            server.replace_response(1, bash_stop_response(process_id, "call_stop"));
+        }
+    };
+    ScratchDir scratch;
+    LLMClient client(make_config(server.base_url(), scratch.path));
+    auto sink = std::make_shared<ErrorSink>();
+    client.set_sink(sink);
+    client.initialize();
+    install_completion_route(client);
+
+    CHECK(client.run_one_turn("start then explicitly stop a process", "user:test")
+          == AgentState::DONE);
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 4);
+    REQUIRE(!process_id.empty());
+    REQUIRE(sink->background_completions.size() == 1);
+    CHECK(sink->background_completions[0].first == process_id);
+    CHECK(sink->background_completions[0].second.at("stopped") == true);
+
+    size_t finalized_originals = 0;
+    for (const auto& message : requests[2].at("messages")) {
+        if (message.value("role", "") != "tool"
+            || message.value("tool_call_id", "") != "call_stop_start") {
+            continue;
+        }
+        ++finalized_originals;
+        const auto content = request_tool_content(message);
+        CHECK(content.at("process_id") == process_id);
+        CHECK(content.at("status") == "success");
+        CHECK(content.at("stopped") == true);
+    }
+    CHECK(finalized_originals == 1);
+    CHECK(client.pending_steer_count() == 0);
+}
+
+TEST_CASE("a fast failed background exit finalizes once and continues with its output") {
+    using namespace std::chrono_literals;
+    CompletionRouteGuard cleanup_guard;
+    VerificationServer server({
+        bash_start_response("printf 'fast-failure'; exit 9", "call_fast_fail"),
+        status_response("Verifying"),
+        text_response("worker consumed the failed background result"),
+        text_response("VERDICT: APPROVED\nFailure propagation verified."),
+    });
+    // Keep the second cycle in flight long enough for the short-lived process
+    // to fail. Its completion must be consumed at that cycle's safe boundary.
+    server.on_request = [](size_t seq) {
+        if (seq == 1) std::this_thread::sleep_for(200ms);
+    };
+    ScratchDir scratch;
+    LLMClient client(make_config(server.base_url(), scratch.path));
+    auto sink = std::make_shared<ErrorSink>();
+    client.set_sink(sink);
+    client.initialize();
+    install_completion_route(client);
+
+    CHECK(client.run_one_turn("run a failing background command", "user:test")
+          == AgentState::DONE);
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 4);
+    REQUIRE(sink->background_completions.size() == 1);
+    CHECK(sink->background_completions[0].first
+          == sink->background_completions[0].second.at("process_id").get<std::string>());
+    CHECK(sink->background_completions[0].second.at("status") == "error");
+    CHECK(sink->background_completions[0].second.at("exit_code") == 9);
+
+    size_t matching_results = 0;
+    for (const auto& message : requests[2].at("messages")) {
+        if (message.value("role", "") != "tool"
+            || message.value("tool_call_id", "") != "call_fast_fail") {
+            continue;
+        }
+        ++matching_results;
+        const auto content = request_tool_content(message);
+        CHECK(content.at("status") == "error");
+        CHECK(content.at("exit_code") == 9);
+        CHECK(content.at("stdout_tail").get<std::string>().find("fast-failure")
+              != std::string::npos);
+    }
+    CHECK(matching_results == 1);
+    CHECK(client.pending_steer_count() == 0);
+}
+
+TEST_CASE("a verifier background completion starts a fresh worker turn") {
     using namespace std::chrono_literals;
     CompletionRouteGuard cleanup_guard;
     VerificationServer server({
         text_response("worker completed"),
-        bash_start_response("sleep 0.15; printf 'verifier-complete'", "call_verify"),
-        text_response("verifier is waiting for its check"),
-        text_response("VERDICT: APPROVED\nThe asynchronous check passed."),
+        bash_start_response("sleep 0.4; printf 'verifier-complete'", "call_verify"),
+        text_response("VERDICT: APPROVED\nNo wait is required."),
+        text_response("worker handled the verifier's completed check"),
+        text_response("VERDICT: APPROVED\nCompletion turn approved."),
     });
     ScratchDir scratch;
     LLMClient client(make_config(server.base_url(), scratch.path));
@@ -592,30 +816,31 @@ TEST_CASE("verifier suspends and resumes as verifier after its own background jo
     install_completion_route(client);
 
     CHECK(client.run_one_turn("verify asynchronously", "user:test")
-          == AgentState::WAITING);
+          == AgentState::DONE);
     REQUIRE(server.requests().size() == 3);
-    std::this_thread::sleep_for(250ms);
+    CHECK(!client.verifier_active());
+    std::this_thread::sleep_for(650ms);
     REQUIRE(client.pending_steer_count() == 1);
 
     CHECK(client.run_one_turn("", "trigger:background-process") == AgentState::DONE);
     const auto requests = server.requests();
-    REQUIRE(requests.size() == 4);
+    REQUIRE(requests.size() == 5);
     CHECK(request_contains(requests[3], "verifier-complete"));
     CHECK(requests[3].at("messages").back().at("role") == "system");
     CHECK(requests[3].at("messages").back().at("content")
+              .get<std::string>().find("Verification Agent") == std::string::npos);
+    CHECK(requests[4].at("messages").back().at("content")
               .get<std::string>().find("Verification Agent") != std::string::npos);
 }
 
-TEST_CASE("public Agent keeps normal Send input queued behind a suspended verifier") {
-    using namespace std::chrono_literals;
+TEST_CASE("public Agent accepts a new Send while a background job is outstanding") {
     CompletionRouteGuard cleanup_guard;
     VerificationServer server({
-        text_response("worker completed"),
-        bash_start_response("sleep 0.4; printf 'verifier-complete'", "call_verify"),
-        text_response("verifier is waiting for its check"),
-        text_response("VERDICT: APPROVED\nInternal approval."),
-        text_response("worker received the queued Send message"),
-        text_response("VERDICT: APPROVED\nQueued turn approved."),
+        bash_start_response("sleep 30", "call_background"),
+        text_response("worker completed without waiting"),
+        text_response("VERDICT: APPROVED\nInitial turn approved."),
+        text_response("worker received the follow-up Send message"),
+        text_response("VERDICT: APPROVED\nFollow-up approved."),
     });
     ScratchDir scratch;
     daedalus::AgentConfig config;
@@ -639,50 +864,29 @@ TEST_CASE("public Agent keeps normal Send input queued behind a suspended verifi
     agent.submit_user_message("implement the feature", {}, "user:test");
     agent.run_one_turn();
 
-    REQUIRE(agent.state() == daedalus::AgentState::Verifying);
-    REQUIRE(agent.verifier_active());
+    REQUIRE(agent.state() == daedalus::AgentState::Done);
+    REQUIRE(!agent.verifier_active());
     REQUIRE(server.requests().size() == 3);
 
-    // Send while validation is waiting: without a background completion this
-    // is a no-op, not a verifier resume and not a verifier-bound user message.
-    agent.submit_user_message("normal Send queued during validation", {},
+    // This used to sit forever behind ChatState::Waiting. It is now an ordinary
+    // new worker turn even though the original process is still running.
+    agent.submit_user_message("normal Send after background completion", {},
                               "user:test");
-    agent.submit_steer_message("interactive steer queued during validation",
-                               "user:test");
-    CHECK(agent.pending_background_steer_count() == 0);
-    agent.run_one_turn();
-    CHECK(agent.pending_count() == 1);
-    CHECK(agent.pending_steer_count() == 1);
-    CHECK(server.requests().size() == 3);
-    CHECK(agent.verifier_active());
-
-    std::this_thread::sleep_for(650ms);
-    REQUIRE(agent.pending_steer_count() == 2);
-    REQUIRE(agent.pending_background_steer_count() == 1);
-    agent.run_one_turn();
-    CHECK(agent.pending_count() == 1);
-    CHECK(agent.pending_steer_count() == 1);
-    CHECK(!agent.verifier_active());
-    auto requests = server.requests();
-    REQUIRE(requests.size() == 4);
-    CHECK(request_contains(requests[3], "verifier-complete"));
-    CHECK(!request_contains(requests[3], "normal Send queued during validation"));
-
-    // The host's ordinary pending-count drain now starts a worker turn.
+    agent.submit_steer_message("interactive follow-up guidance", "user:test");
     agent.run_one_turn();
     CHECK(agent.pending_count() == 0);
-    requests = server.requests();
-    REQUIRE(requests.size() == 6);
-    CHECK(request_contains(requests[4], "normal Send queued during validation"));
-    CHECK(request_contains(requests[4], "interactive steer queued during validation"));
-    CHECK(!request_contains(requests[3], "interactive steer queued during validation"));
     CHECK(agent.pending_steer_count() == 0);
-    CHECK(sink->assistant_output.find("worker received the queued Send message")
+    CHECK(agent.state() == daedalus::AgentState::Done);
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 5);
+    CHECK(request_contains(requests[3], "normal Send after background completion"));
+    CHECK(request_contains(requests[3], "interactive follow-up guidance"));
+    CHECK(sink->assistant_output.find("worker received the follow-up Send message")
           != std::string::npos);
     CHECK(sink->assistant_output.find("VERDICT:") == std::string::npos);
 }
 
-TEST_CASE("detached long-lived services do not suspend verified completion") {
+TEST_CASE("detached long-lived services also complete without waiting") {
     CompletionRouteGuard cleanup_guard;
     VerificationServer server({
         bash_start_response("sleep 30", "call_detached", true),

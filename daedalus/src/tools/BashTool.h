@@ -38,7 +38,7 @@ public:
 
     [[nodiscard]] std::string get_name() const override { return "execute_bash"; }
     [[nodiscard]] std::string get_description() const override {
-        return "Execute shell commands in the project root. Supports synchronous and concurrent background execution. After starting a background job, do not poll for completion: its final status and output arrive later as a steer message that wakes the same agent. A verified agent that stops while a required job is outstanding suspends and resumes on completion. Set detached=true only for intentional long-lived services that must not hold up completion. Poll only for intermediate output.";
+        return "Execute shell commands in the project root. Supports synchronous and concurrent background execution. After starting a background job, do not poll for completion: its final status and output arrive later as a steer message that wakes the same agent. Stopping never waits for the job: completion updates the original tool result and wakes the agent for a fresh turn. Set detached=true for intentional long-lived services. Poll only for intermediate output.";
     }
     [[nodiscard]] json get_definition() const override;
     json execute(const json& args, FileIO& file_io) override;

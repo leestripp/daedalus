@@ -17,9 +17,9 @@
 //   - The second cycle reports low usage, so the loop ends DONE.
 //
 // Asserts the host-visible contract: AgentSink::on_compaction(before,
-// after) fired exactly once with after < before, the fake server saw the
-// compression request, and Agent::stats() reflects the post-compression
-// turn.
+// after) fired exactly once with consistent local-estimate units and
+// after < before, the fake server saw the compression request, and
+// Agent::stats() reflects the post-compression turn.
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
@@ -563,7 +563,11 @@ TEST_CASE("auto-compress at 90% fires AgentSink::on_compaction end-to-end") {
     {
         std::lock_guard<std::mutex> lk(sink->mu);
         REQUIRE(sink->compactions.size() == 1);
-        CHECK(sink->compactions[0].before == 9500);
+        // 9500 is the provider-reported total that triggered compression.
+        // The callback must not mix it with the local JSON-size estimate
+        // used for `after`: hosts display this pair as a direct comparison.
+        CHECK(sink->compactions[0].before > 0);
+        CHECK(sink->compactions[0].before != 9500);
         CHECK(sink->compactions[0].after < sink->compactions[0].before);
         CHECK(sink->errors.empty());
     }
@@ -728,11 +732,15 @@ TEST_CASE("Agent::compress_context triggers compression below threshold") {
     agent.shutdown();
 
     // Compression fired exactly once despite usage far below the 90%
-    // threshold; before_tokens reflects the low reported usage.
+    // threshold; before_tokens uses the local history estimator rather
+    // than the provider's low reported total.
     {
         std::lock_guard<std::mutex> lk(sink->mu);
         REQUIRE(sink->compactions.size() == 1);
-        CHECK(sink->compactions[0].before == 100);
+        // Provider usage (100) and Messages::estimate_tokens() are
+        // different units. Both callback values use the latter, so this
+        // non-trivial serialized history must not report the former.
+        CHECK(sink->compactions[0].before > 100);
         CHECK(sink->errors.empty());
     }
     CHECK(server.compression_requests() == 1);
@@ -1014,7 +1022,10 @@ TEST_CASE("model-facing compress_context tool triggers compression below thresho
     {
         std::lock_guard<std::mutex> lk(sink->mu);
         REQUIRE(sink->compactions.size() == 1);
-        CHECK(sink->compactions[0].before == 100);
+        // Provider usage (100) and Messages::estimate_tokens() are
+        // different units. Both callback values use the latter, so this
+        // non-trivial serialized history must not report the former.
+        CHECK(sink->compactions[0].before > 100);
         CHECK(sink->errors.empty());
     }
     CHECK(server.compression_requests() == 1);

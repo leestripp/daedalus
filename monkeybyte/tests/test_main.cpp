@@ -29,6 +29,7 @@
 #include "monkeybyte/ui/chat/ChatDrainPolicy.h"
 #include "monkeybyte/ui/chat/Markdown.h"
 #include "monkeybyte/ui/chat/ScrollPin.h"
+#include "monkeybyte/ui/chat/ToolResultPolicy.h"
 #include "monkeybyte/ui/chat/UserCommands.h"
 
 #include <gdkmm/display.h>
@@ -2381,54 +2382,63 @@ void test_scroll_pin_kinetic_cancel() {
     pump(20);
 }
 
+void test_tool_result_policy() {
+    std::cout << "Tool result policy\n";
+    using monkeybyte::tool_result::BackgroundCallRegistry;
+    using monkeybyte::tool_result::succeeded;
+    using nlohmann::json;
+
+    check(succeeded(json{{"status", "success"}, {"exit_code", 0}}),
+          "tool cards: synchronous zero exit succeeds");
+    check(!succeeded(json{{"status", "error"}, {"exit_code", 7}}),
+          "tool cards: synchronous nonzero exit fails");
+    check(!succeeded(json{{"status", "success"}, {"exit_code", 9}}),
+          "tool cards: nonzero exit fails even with inconsistent status");
+    check(!succeeded(json{{"status", "error"}, {"signaled", true},
+                          {"exit_code", -1}}),
+          "tool cards: signaled background process fails");
+    check(!succeeded(json{{"success", false}, {"status", "success"}}),
+          "tool cards: explicit success false wins");
+    check(!succeeded(json{{"error", "backend failure"}}),
+          "tool cards: error key fails");
+    check(succeeded(json{{"status", "success"}, {"stopped", true},
+                         {"exit_code", 0}}),
+          "tool cards: requested background stop is a successful stop");
+
+    BackgroundCallRegistry registry;
+    registry.add("bg_test_1", "call_original");
+    registry.add("bg_test_2", "call_other");
+    const auto first = registry.take_call_id("bg_test_1");
+    check(first && *first == "call_original",
+          "tool cards: process ID resolves the original call ID");
+    check(!registry.take_call_id("bg_test_1"),
+          "tool cards: completion finalizes a call only once");
+    const auto second = registry.take_call_id("bg_test_2");
+    check(second && *second == "call_other",
+          "tool cards: concurrent process IDs remain independent");
+    check(!registry.take_call_id("bg_missing"),
+          "tool cards: unknown process completion cannot target another call");
+}
+
 void test_chat_drain_policy() {
     std::cout << "Chat drain policy\n";
     using monkeybyte::chat_drain::Action;
     using monkeybyte::chat_drain::Snapshot;
     using monkeybyte::chat_drain::choose;
 
-    // Exact host sequence from the verifier regression: Send arrives while
-    // the verifier is Processing, then the verifier suspends on a required
-    // background job. The Send must stay in the host queue, not be submitted
-    // into the suspended verifier or prevent ChatState::Waiting.
-    Snapshot waiting{
-        .waiting = true,
-        .queued_sends = 1,
-    };
-    check(choose(waiting) == Action::Rest,
-          "waiting keeps a pre-wait Send queued and enters Waiting");
+    // Background jobs never create a special waiting state. A follow-up Send
+    // and an Agent-owned completion wake use the ordinary drain priorities.
+    Snapshot queued{.queued_sends = 1, .pending_steers = 1};
+    check(choose(queued) == Action::SubmitQueuedSend,
+          "queued Send runs without waiting for background output");
 
-    // If an external host path already put a normal message in daedalus's
-    // queue, pending_count() must not cause a no-op run_one_turn busy loop.
-    waiting.agent_sends = 1;
-    waiting.pending_steers = 1; // deferred interactive steer: also ineligible
-    check(choose(waiting) == Action::Rest,
-          "waiting ignores normal Agent queues and deferred user steers");
-
-    // The real completion resumes the SAME suspended outer turn first. Only
-    // after it returns Done may the queued Send become the next worker turn.
-    waiting.background_steers = 1;
-    waiting.pending_steers = 2;
-    check(choose(waiting) == Action::ResumeSuspended,
-          "background completion resumes before every queued Send");
-
-    Snapshot after_completion = waiting;
-    after_completion.waiting = false;
-    after_completion.agent_sends = 0;
-    after_completion.pending_steers = 1;
-    after_completion.background_steers = 0;
-    check(choose(after_completion) == Action::SubmitQueuedSend,
-          "completed verification drains the queued Send next");
-
-    Snapshot agent_only = after_completion;
-    agent_only.queued_sends = 0;
-    agent_only.agent_sends = 1;
+    Snapshot agent_only{.agent_sends = 1};
     check(choose(agent_only) == Action::RunPending,
-          "worker consumes an Agent-side queued Send after completion");
+          "worker consumes an Agent-side queued Send");
 
     Snapshot ordinary{.turn_requested = true};
     check(choose(ordinary) == Action::RunPending,
-          "ordinary completion wake retains existing behavior");
+          "ordinary background completion wake starts a turn");
     ordinary.error = true;
     check(choose(ordinary) == Action::Rest,
           "errors stop the drain regardless of pending work");
@@ -2465,6 +2475,7 @@ int main() {
     test_file_icons();
     test_user_commands();
     test_chat_drain_policy();
+    test_tool_result_policy();
     test_html_to_text();
     test_fountain_zoom();
     test_markdown_preview_reload();

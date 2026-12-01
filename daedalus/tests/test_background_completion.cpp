@@ -29,6 +29,14 @@ public:
         cv_.notify_all();
     }
 
+    void on_background_process_completed(
+        std::string_view process_id,
+        const nlohmann::json& result) noexcept override {
+        std::lock_guard lock(mutex_);
+        completed_process_ = std::string(process_id);
+        completed_result_ = result;
+    }
+
     bool wait_for_count(std::size_t count) {
         std::unique_lock lock(mutex_);
         return cv_.wait_for(lock, 3s, [&] { return sources_.size() >= count; });
@@ -39,10 +47,22 @@ public:
         return sources_;
     }
 
+    std::string completed_process() const {
+        std::lock_guard lock(mutex_);
+        return completed_process_;
+    }
+
+    nlohmann::json completed_result() const {
+        std::lock_guard lock(mutex_);
+        return completed_result_;
+    }
+
 private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::vector<std::string> sources_;
+    std::string completed_process_;
+    nlohmann::json completed_result_;
 };
 
 daedalus::Agent make_agent(const std::string& name,
@@ -77,6 +97,10 @@ TEST_CASE("Agent queues one origin-tagged completion and requests a turn") {
     const auto result = start(agent, "printf 'agent-final-output'; exit 0");
     REQUIRE(result.value("status", "") == "background");
     REQUIRE(sink->wait_for_count(1));
+    CHECK(sink->completed_process() == result.value("process_id", ""));
+    CHECK(sink->completed_result().value("status", "") == "success");
+    CHECK(sink->completed_result().value("stdout_tail", "").find(
+              "agent-final-output") != std::string::npos);
     REQUIRE(agent.pending_count() == 1);
 
     const auto pending = agent.pending_messages();

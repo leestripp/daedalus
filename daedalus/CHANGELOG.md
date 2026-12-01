@@ -29,14 +29,39 @@
 
 ### Fixed
 
-- **MonkeyByte no longer displays `Done` while a verified worker is suspended
-  for required background output.** The chat host now exposes an explicit
-  waiting state with a spinner and `Waiting for background job…`, resumes for
-  steer-only completion wakes, and emits `finished` only after the outer
-  worker/verifier turn actually ends. `chat.send` therefore remains blocked
-  during the wait, and stop-tool summaries are retained until final completion.
-  A real clean BlendEd build exercised the full suspend → completion trigger →
-  resumed worker → independent approval sequence successfully.
+- **Compression chat notifications now compare consistent token estimates.**
+  Cycle-boundary compression previously combined the provider's reported
+  pre-compression total with Daedalus's local post-compression estimate, so
+  MonkeyByte and Icarus could display misleading before/after values. Both
+  callback values now use the same local estimator. Compression thresholds,
+  the configurable split, and history reduction are unchanged; end-to-end
+  regressions cover automatic, host-requested, and model-requested reporting.
+
+- **Background jobs no longer suspend an agent turn or strand MonkeyByte's
+  chat queue.** `stop` now completes normally with outstanding jobs, emits its
+  summary immediately, and leaves Send ready for the next worker turn. The
+  initial background tool result remains a placeholder in both the transcript
+  and its original MonkeyByte card; natural exit (or explicit stop) updates
+  that same result/card with final status and output, then wakes the agent.
+  Compression retains the complete start-call/result chain while its status is
+  `background` and releases the cutoff after finalization. Regressions cover
+  non-blocking worker/verifier completion, follow-up Sends, one final result
+  per original call, completion wakes, sink delivery, and the compression
+  cutoff. Natural-exit sink delivery is deferred to the transcript-safe
+  finalization boundary so even a very short-lived process cannot outrun its
+  original card registration.
+
+- **Synchronous subprocess failures now retain their real exit status.** The
+  normal output-draining path reaped children with `waitpid(..., nullptr, ...)`
+  and then treated the resulting `ECHILD` as exit 0. Nonzero commands could
+  therefore reach the model as `status: success`. Exit codes and terminating
+  signals are now captured on the first wait; regressions cover output-bearing
+  and empty-output failures, signals, and automatic continuation after both
+  successful and failed Bash results. MonkeyByte's synchronous and background
+  cards now share the same status/exit/signal failure policy, so a nonzero
+  command no longer receives a green success card. Process-to-call correlation
+  is one-shot, and explicit-stop coverage proves one immediate `stopped:true`
+  finalization without a duplicate natural-exit result.
 
 - **MonkeyByte's minute Git fetch no longer leaks one zombie per poll.** Git
   automatically launched `git maintenance run --auto --quiet --detach` after
@@ -101,10 +126,9 @@
   MonkeyByte.** `AgentConfig::verification_enabled` opts embedders into a
   second, independently prompted agent loop over the same model, tools, and
   transcript. Exact verdicts control bounded correction rounds; missing or
-  malformed verdicts never count as approval. Required concurrent background
-  jobs suspend worker/verifier transitions until their completion is delivered,
-  while `detached=true` remains available for intentional long-lived services.
-  Hermetic regressions cover approvals, corrections, invalid verdicts, cache
+  malformed verdicts never count as approval. `detached=true` remains available
+  for intentional long-lived services. Hermetic regressions cover approvals,
+  corrections, invalid verdicts, cache
   prefixes, completion routing, and early-`Done` suppression; live turns passed
   through both host applications.
 

@@ -381,9 +381,21 @@ SubprocessResult Subprocess::execute_combined(const std::string& command,
     };
     
     while (true) {
-        // Check if process exited
-        pid_t ret = waitpid(pid, nullptr, WNOHANG);
+        // Reap AND preserve the status. Passing nullptr here used to discard
+        // the real exit code; the tail wait then saw ECHILD and returned the
+        // SubprocessResult default of 0, falsely reporting every nonzero exit
+        // on this normal path as success.
+        int exit_status = 0;
+        pid_t ret = waitpid(pid, &exit_status, WNOHANG);
         if (ret == pid) {
+            if (WIFEXITED(exit_status)) {
+                result.exit_code = WEXITSTATUS(exit_status);
+            } else if (WIFSIGNALED(exit_status)) {
+                result.exit_code = -1;
+                result.signaled = true;
+                result.signal = WTERMSIG(exit_status);
+            }
+            exit_status_captured = true;
             // Process exited, drain remaining output
             // §fix (2026-07-18): bound the drain — if the child spawned
             // a grandchild that inherited the pipe write ends, EOF

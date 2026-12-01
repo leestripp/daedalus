@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <mutex>
 #include <stop_token>
-#include <unordered_set>
 
 #include "api/HttpSession.h"
 #include "core/FileIO.h"
@@ -111,8 +110,7 @@ enum class AgentState : std::uint8_t {
     ACT,         // Execution phase - implements changes
     BUILD_TEST,  // Verification phase - runs compiler/tests
     DONE,        // Task completed successfully
-    CANCELLED,   // Interrupted by user (ESC key)
-    WAITING      // Supervisor suspended until required background output arrives
+    CANCELLED    // Interrupted by user (ESC key)
 };
 
 // Final-response protocol used by the verification agent. Invalid or missing
@@ -184,9 +182,10 @@ private:
     struct PendingSteerMessage {
         std::string text;
         std::string source;
-        // Set only for background-process completions. The supervisor keeps
-        // the job outstanding until this notification enters the conversation.
+        // Background completions finalize the original placeholder tool result
+        // before their short notification is appended at a safe boundary.
         std::string background_process_id;
+        json background_result;
     };
     mutable std::mutex steer_mutex_;
     std::vector<PendingSteerMessage> pending_steer_messages_;
@@ -272,19 +271,12 @@ private:
     std::atomic<bool> verifier_loop_active_{false};
     std::string active_role_prompt_;
     int verification_round_ = 0;
-    enum class SuspendedVerificationPhase : std::uint8_t { Worker, Verifier };
-    std::optional<SuspendedVerificationPhase> verification_suspended_;
-
-    // Required jobs started by either inner loop. Detached services and jobs
-    // without a completion route are deliberately excluded. A naturally
-    // exited job remains here until its completion is consumed from the steer
-    // queue, preventing a worker→verifier handoff before the worker sees it.
-    // Guarded by steer_mutex_: public clear_steer_messages() is thread-safe.
-    std::unordered_set<std::string> required_background_jobs_;
+    // Explicit background stops finalize the original placeholder immediately.
+    // Natural exits use the queued completion path below.
     void track_background_tool_result(std::string_view function_name,
                                       const json& arguments,
-                                      const json& result);
-    [[nodiscard]] bool has_required_background_jobs();
+                                      const json& result,
+                                      json& messages);
 
     // §Phase 5.1: cancellation flows through this stop_source.
     // Agent::cancel() → LLMClient::cancel() → cancel_source_.request_stop().
@@ -572,7 +564,8 @@ public:
     /// It is injected after the current complete tool-call batch (or before
     /// the next cycle when queued between turns), never during tool cleanup.
     void submit_steer_message(std::string text, std::string source = "user",
-                              std::string background_process_id = {});
+                              std::string background_process_id = {},
+                              json background_result = nullptr);
     [[nodiscard]] size_t pending_steer_count() const noexcept;
     [[nodiscard]] size_t pending_background_steer_count() const noexcept;
     void clear_steer_messages() noexcept;

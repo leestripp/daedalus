@@ -531,8 +531,10 @@ The compression happens in `LLMClient`:
 // In run_one_turn(), after each agent cycle:
 bool at_threshold = messages_->should_compress(last_total_tokens_);
 if (at_threshold || host_requested) {
-    const size_t before_tokens = last_total_tokens_;
     messages_->set_messages(messages);
+    // Both callback values use the same local estimator. Do not substitute
+    // provider-reported last_total_tokens_ here; its accounting differs.
+    const size_t before_tokens = messages_->estimate_tokens();
     auto result = messages_->compress();
     if (result.outcome == CompressOutcome::Compressed) {
         messages_->replace_messages(result.compressed_json);
@@ -544,7 +546,7 @@ if (at_threshold || host_requested) {
         sink_->on_compaction(before_tokens, messages_->estimate_tokens());
     }
     iteration_count_ = 0;
-    last_total_tokens_ = 0;
+    last_total_tokens_ = messages_->estimate_tokens();
     continue;  // DON'T exit to user input - continue main loop!
 }
 ```
@@ -554,8 +556,15 @@ if (at_threshold || host_requested) {
 After compression (success or failure), the main loop MUST continue:
 - `continue;` statement keeps agent running
 - `iteration_count_` reset to 0
-- `last_total_tokens_` reset to 0
+- `last_total_tokens_` reseeded from the reduced local history estimate
 - Agent resumes with reduced context
+
+### Reporting units
+
+`on_compaction(before, after)` uses `Messages::estimate_tokens()` for both
+values. `last_total_tokens_` remains provider-reported usage for threshold
+checks and status statistics; mixing it with the local estimate makes host
+before/after messages incomparable.
 
 If LLM fails during compression:
 - The fallback deletes the configured safe prefix (context reduced, no summary)

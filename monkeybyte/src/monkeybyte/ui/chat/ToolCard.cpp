@@ -114,7 +114,11 @@ void ToolCard::update(const ToolInfo& info) {
         status_icon_.set_visible(false);
         status_spinner_.set_visible(true);
         status_spinner_.start();
-        if (!info.live_output.empty()) {
+        if (!info.result.empty()) {
+            // A background start keeps its immediate placeholder JSON visible
+            // until the same card receives the final process result.
+            body_.set_text(info.result);
+        } else if (!info.live_output.empty()) {
             // §7.3 — live command output while the tool runs: show the tail,
             // cut at a UTF-8 boundary so no sequence is split.
             constexpr std::size_t kShow = 2048;

@@ -263,6 +263,20 @@ TEST_CASE("steer follows every result in a multi-tool batch") {
               "second correction") != std::string::npos);
 }
 
+TEST_CASE("clearing user steers retains background completion facts") {
+    ScratchDir scratch;
+    LLMClient client(make_config("http://127.0.0.1:1", scratch.path));
+    client.submit_steer_message("discard this user guidance");
+    client.submit_steer_message("background finished", "trigger:background-process",
+                                "bg_1", json{{"status", "success"},
+                                             {"process_id", "bg_1"}});
+    CHECK(client.pending_steer_count() == 2);
+    client.clear_steer_messages();
+    CHECK(client.pending_steer_count() == 1);
+    CHECK(client.pending_background_steer_count() == 1);
+    CHECK(client.history_snapshot().empty());
+}
+
 TEST_CASE("uninjected steers can be cleared without touching normal history") {
     ScratchDir scratch;
     LLMClient client(make_config("http://127.0.0.1:1", scratch.path));

@@ -168,7 +168,7 @@ TEST_CASE("BashTool background guidance covers concurrent jobs and detached serv
     const std::string description = function.at("description").get<std::string>();
     CHECK(description.find("do not poll for completion") != std::string::npos);
     CHECK(description.find("steer message") != std::string::npos);
-    CHECK(description.find("suspends and resumes") != std::string::npos);
+    CHECK(description.find("never waits") != std::string::npos);
     CHECK(description.find("detached=true") != std::string::npos);
 
     const auto& properties = function.at("parameters").at("properties");

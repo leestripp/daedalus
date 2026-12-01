@@ -25,6 +25,7 @@
 #include "core/Subprocess.h"
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <stop_token>
 #include <thread>
@@ -47,6 +48,26 @@ TEST_CASE("subprocess: normal command returns output and exit code") {
     CHECK_FALSE(r.timed_out);
     CHECK(r.exit_code == 0);
     CHECK(r.stdout.find("hello-subprocess-test") != std::string::npos);
+}
+
+TEST_CASE("subprocess: nonzero exits and signals survive normal output draining") {
+    SubprocessResult nonzero;
+    run_timed("printf 'failure-output'; exit 7", 5000, nonzero);
+    CHECK_FALSE(nonzero.timed_out);
+    CHECK_FALSE(nonzero.signaled);
+    CHECK(nonzero.exit_code == 7);
+    CHECK(nonzero.stdout.find("failure-output") != std::string::npos);
+
+    SubprocessResult empty_failure;
+    run_timed("exit 9", 5000, empty_failure);
+    CHECK(empty_failure.exit_code == 9);
+    CHECK(empty_failure.stdout.empty());
+
+    SubprocessResult signaled;
+    run_timed("kill -TERM $$", 5000, signaled);
+    CHECK(signaled.signaled);
+    CHECK(signaled.signal == SIGTERM);
+    CHECK(signaled.exit_code == -1);
 }
 
 TEST_CASE("subprocess: plain timeout kills a sleeping child promptly") {

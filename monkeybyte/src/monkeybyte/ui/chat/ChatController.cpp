@@ -1,4 +1,5 @@
 #include "monkeybyte/ui/chat/ChatController.h"
+#include "monkeybyte/ui/chat/ToolResultPolicy.h"
 
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/backend/Logger.h"
@@ -126,7 +127,7 @@ public:
         t.id = call_id;
         t.name = name;
         t.done = true;
-        t.success = !result.contains("error") && result.value("success", true);
+        t.success = tool_result::succeeded(result);
         std::string body = result.dump(2);
         if (body.size() > 2000) { // §7.3
             body.resize(2000);
@@ -163,6 +164,16 @@ public:
             char buf[32];
             std::snprintf(buf, sizeof(buf), "done (%.1fs)", ms / 1000.0);
             t.status = buf;
+        }
+        if (name == "execute_bash" && result.value("status", "") == "background") {
+            const std::string process_id = result.value("process_id", "");
+            if (!process_id.empty()) {
+                background_calls_.add(process_id, t.id);
+                t.done = false;
+                t.success = true;
+                t.status = "running in background (" + process_id + ")";
+                t.result = body;
+            }
         }
         // A denied approval ends the turn with no assistant reply (daedalus
         // interrupts the loop) — make the outcome visible on the card
@@ -335,6 +346,28 @@ public:
                                  std::string(command));
     }
 
+    void on_background_process_completed(
+        std::string_view process_id, const json& result) noexcept override {
+        ui_guard("on_background_process_completed", [&] {
+        auto call_id = background_calls_.take_call_id(process_id);
+        if (!call_id) return;
+
+        ToolInfo t;
+        t.id = std::move(*call_id);
+        t.name = "execute_bash";
+        t.done = true;
+        t.success = tool_result::succeeded(result);
+        t.status = result.value("stopped", false) ? "stopped"
+                   : t.success ? "done" : "failed";
+        t.result = result.dump(2, ' ', false, json::error_handler_t::replace);
+        if (t.result.size() > 2000) {
+            t.result.resize(2000);
+            t.result += " (truncated)";
+        }
+        controller_.tool_updated.emit(std::move(t));
+        });
+    }
+
     void on_turn_requested(std::string_view source) noexcept override {
         (void)source;
         // Do not start a jthread from the process monitor. ChatPanel
@@ -347,6 +380,7 @@ private:
     int next_seq_ = 0;
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> started_;
     std::unordered_map<std::string, std::string> live_; // per-call live output tails
+    tool_result::BackgroundCallRegistry background_calls_;
     std::mutex gates_mutex_;
     std::vector<std::shared_ptr<ApprovalGate>> gates_;
     mutable std::mutex errors_mutex_;
@@ -610,15 +644,10 @@ void ChatController::send_message(const std::string& text,
     // final empty-check, so a message can never strand between "queue
     // empty" and "gone Idle".
     bool mid_turn = false;
-    bool resume_suspended = false;
     {
         std::lock_guard lock(state_mutex_);
-        resume_suspended = text.empty() && state_ == ChatState::Waiting;
-        // A normal Send during a background wait stays queued. Only an
-        // agent-owned completion wake may resume a suspended verifier.
         mid_turn = state_ == ChatState::Processing ||
-                   state_ == ChatState::Cancelling ||
-                   (state_ == ChatState::Waiting && !resume_suspended);
+                   state_ == ChatState::Cancelling;
         if (text.empty()) turn_requested_ = true;
         else queued_messages_.push_back(std::move(full));
         if (!mid_turn) state_ = ChatState::Processing;
@@ -630,7 +659,7 @@ void ChatController::send_message(const std::string& text,
     if (turn_thread_.joinable()) turn_thread_.join();
     try {
     turn_thread_ = std::jthread(
-        [this, model_display, resume_suspended](std::stop_token) {
+        [this, model_display](std::stop_token) {
         std::string reason = "done";
         bool transitioned = false; // loop sets the resting state atomically
         try {
@@ -649,29 +678,19 @@ void ChatController::send_message(const std::string& text,
             // tasks still run. An error ends the drain instead of
             // hammering a failing backend; the remaining messages stay
             // queued and go FIRST on the next send, preserving FIFO.
-            for (bool resume_first = resume_suspended;;) {
+            for (;;) {
                 std::string next;
                 bool submit_next = false;
                 {
                     std::lock_guard lock(state_mutex_);
                     const auto action = chat_drain::choose({
                         .error = reason == "error",
-                        .waiting = reason == "waiting",
-                        .resume_first = resume_first,
                         .turn_requested = turn_requested_,
                         .queued_sends = queued_messages_.size(),
                         .agent_sends = agent_ ? agent_->pending_count() : 0,
                         .pending_steers = agent_ ? agent_->pending_steer_count() : 0,
-                        .background_steers = agent_
-                            ? agent_->pending_background_steer_count() : 0,
                     });
-                    if (action == chat_drain::Action::ResumeSuspended) {
-                        // Finish the suspended outer turn before any Send
-                        // queued during its wait. In particular, never submit
-                        // normal user text into the suspended verifier.
-                        resume_first = false;
-                        turn_requested_ = false;
-                    } else if (action == chat_drain::Action::SubmitQueuedSend) {
+                    if (action == chat_drain::Action::SubmitQueuedSend) {
                         submit_next = true;
                         next = std::move(queued_messages_.front());
                         queued_messages_.pop_front();
@@ -686,11 +705,6 @@ void ChatController::send_message(const std::string& text,
                         // critical section prevents a final-check/Idle race.
                         turn_requested_ = false;
                     } else {
-                        // A completion consumed earlier in the same drain can
-                        // leave this flag set after another job keeps the
-                        // supervisor waiting. The queue counts above are the
-                        // authoritative resume condition; clear the stale wake.
-                        if (reason == "waiting") turn_requested_ = false;
                         // Error cleanup shares the final state lock so a
                         // last-moment Steer either joins this cleanup or
                         // sees the terminal state and is rejected.
@@ -701,9 +715,8 @@ void ChatController::send_message(const std::string& text,
                         // send either landed in the queue before this
                         // (drained above) or sees Idle/Error after it
                         // (and spawns a fresh thread). Nothing strands.
-                        state_ = reason == "error"   ? ChatState::Error
-                                 : reason == "waiting" ? ChatState::Waiting
-                                                       : ChatState::Idle;
+                        state_ = reason == "error" ? ChatState::Error
+                                                   : ChatState::Idle;
                         transitioned = true;
                     }
                 }
@@ -715,8 +728,7 @@ void ChatController::send_message(const std::string& text,
                 // "Cancelling…" and every Stop press would keep re-firing
                 // the cancel of a turn the user now wants to watch/interrupt
                 // on its own terms.
-                if (state() == ChatState::Cancelling
-                    || state() == ChatState::Waiting)
+                if (state() == ChatState::Cancelling)
                     set_state(ChatState::Processing);
                 // §MSG-HEADERS — interactive origin, stamped into the
                 // message's `_meta` when the turn consumes the queue.
@@ -726,14 +738,7 @@ void ChatController::send_message(const std::string& text,
                 }
                 agent_->run_one_turn();
                 const auto s = agent_->state();
-                if (s == daedalus::AgentState::Verifying) {
-                    // The verified supervisor suspended on required
-                    // background output. This is NOT outer-turn completion:
-                    // keep chat.send blocked and surface an explicit waiting
-                    // state until on_turn_requested resumes the same loop.
-                    reason = "waiting";
-                }
-                else if (s == daedalus::AgentState::Cancelled) {
+                if (s == daedalus::AgentState::Cancelled) {
                     reason = "cancelled";
                     // §STOP-BTN-FIX: drop messages queued behind the
                     // cancelled turn. The pre-2026-10 behavior ran them
@@ -793,17 +798,12 @@ void ChatController::send_message(const std::string& text,
             error_message.emit(e.what());
         }
         // §7.3 — the stop-tool summary closes the turn: emit it after every
-        // tool/text event so its bubble appends below all tool cards. A
-        // suspended supervisor has not closed its outer turn yet; retain the
-        // summary for the eventual completion instead of consuming it here.
-        if (reason != "waiting") {
-            if (auto summary = sink_->take_stop_summary(); !summary.empty())
-                agent_summary.emit(std::move(summary));
-        }
-        emit_stats(); // §8 — final numbers before the turn closes or waits
-        const ChatState rest = reason == "error"   ? ChatState::Error
-                               : reason == "waiting" ? ChatState::Waiting
-                                                     : ChatState::Idle;
+        // tool/text event so its bubble appends below all tool cards.
+        if (auto summary = sink_->take_stop_summary(); !summary.empty())
+            agent_summary.emit(std::move(summary));
+        emit_stats(); // §8 — final numbers before the turn closes
+        const ChatState rest = reason == "error" ? ChatState::Error
+                                                 : ChatState::Idle;
         if (!transitioned) {
             // Exception path: the loop's atomic transition never ran.
             std::lock_guard lock(state_mutex_);
@@ -812,10 +812,7 @@ void ChatController::send_message(const std::string& text,
             state_ = rest;
         }
         state_changed.emit(rest);
-        // Waiting is a suspension, not a finished turn. In particular the
-        // chat.send nested main-loop wait must stay alive until verification
-        // eventually approves or rejects the work.
-        if (reason != "waiting") finished.emit(reason);
+        finished.emit(reason);
     });
     } catch (const std::system_error& e) { // jthread spawn failed
         Logger::instance().error(std::string("send_message: ") + e.what());

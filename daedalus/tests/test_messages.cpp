@@ -2086,6 +2086,57 @@ TEST_SUITE("Configurable Compression Ratio") {
     }
 }
 
+TEST_SUITE("Background Placeholder Compression") {
+    json background_tool_call(const std::string& id) {
+        return {{"role", "assistant"},
+                {"tool_calls", json::array({{{"id", id}, {"type", "function"},
+                    {"function", {{"name", "execute_bash"}, {"arguments", "{}"}}}}})}};
+    }
+
+    json background_tool_result(const std::string& id, const std::string& content) {
+        return {{"role", "tool"}, {"tool_call_id", id}, {"content", content}};
+    }
+
+    TEST_CASE("active background tool chain is the compression cutoff until finalized") {
+        auto proj = create_test_project();
+        MessageCompressionConfig config;
+        config.compress_ratio = 0.80f;
+        config.auto_flush_enabled = false;
+        config.debug_output = false;
+        Messages msgs(proj / ".daedalus" / "daedalus", config);
+
+        json history = json::array({make_msg("system", "System prompt")});
+        for (int i = 0; i < 10; ++i) {
+            history.push_back(make_msg("user", "Old message " + std::to_string(i)));
+        }
+        history.push_back(background_tool_call("background-call"));
+        history.push_back(background_tool_result(
+            "background-call",
+            R"({"status":"background","process_id":"bg_42","command":"sleep 30"})"));
+        for (int i = 0; i < 30; ++i) {
+            history.push_back(make_msg("assistant", "Later message " + std::to_string(i)));
+        }
+        msgs.set_messages(history);
+
+        // Absolute index 11 is the start-call assistant. Only the ten older
+        // messages may be compressed while bg_42 has its placeholder status.
+        auto [start, end] = msgs.get_compression_indices();
+        CHECK(start == 1);
+        CHECK(end == 11);
+        CHECK(msgs.get_messages()[end].value("role", "") == "assistant");
+        CHECK(msgs.get_messages()[end + 1].value("role", "") == "tool");
+
+        // Finalization replaces the same result, so the ordinary 80% split is
+        // available again and no special state survives outside the transcript.
+        msgs.get_messages()[12]["content"] =
+            R"({"status":"success","process_id":"bg_42","exit_code":0})";
+        const auto [final_start, final_end] = msgs.get_compression_indices();
+        CHECK(final_start == 1);
+        CHECK(final_end > end);
+        cleanup_test_project(proj);
+    }
+}
+
 // ===========================================================================
 // §B5 regression test: truncate_if_needed preserves the tool-call chain.
 //
