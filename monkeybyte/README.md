@@ -65,6 +65,15 @@ XDG data dirs, so the installed binary runs from anywhere:
 (Make sure `~/.local/bin` is in your `PATH` if you want to just type
 `monkeybyte`.)
 
+To print the shared Git-tag release version and exit without starting GTK:
+
+```bash
+monkeybyte --version   # or: monkeybyte -V
+```
+
+The main window title also shows the version before the current workspace
+name.
+
 ## Optional local voice (ChimpFlow)
 
 MonkeyByte can use a local `ChimpFlow` gateway for assistant

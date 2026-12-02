@@ -1,6 +1,7 @@
 #include "monkeybyte/ui/MainWindow.h"
 
 #include "monkeybyte/AppServices.h"
+#include "monkeybyte/Version.h"
 #include "monkeybyte/backend/GitService.h"
 #include "monkeybyte/backend/Logger.h"
 #include "monkeybyte/ui/ActivityBar.h"
@@ -232,7 +233,7 @@ int MainWindow::chat_min() const {
 
 MainWindow::MainWindow(AppServices& services)
     : services_(services) {
-    set_title("MonkeyByte");
+    set_title(app_title());
 
     const auto [win_w, win_h] = clamped_window_size();
     set_default_size(win_w, win_h);
@@ -1091,8 +1092,8 @@ void MainWindow::on_workspace_changed(const std::string& path) {
 
 void MainWindow::update_title() {
     const auto& ws = services_.files.workspace();
-    set_title(ws.empty() ? "MonkeyByte"
-                         : "MonkeyByte — " + ws.filename().string());
+    set_title(app_title(ws.empty() ? std::string_view{}
+                                   : ws.filename().string()));
 }
 
 void MainWindow::update_status_branch() {

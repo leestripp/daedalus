@@ -36,6 +36,12 @@
   saved ON or OFF preference is preserved. Runtime regressions cover the default
   single-request path and switching validation on and off between turns.
 
+### Added
+
+- **MonkeyByte exposes its shared release version.** `-V` and `--version`
+  print `MonkeyByte x.y.z` and exit before GTK initialization, and the main
+  window title includes the version alongside the current workspace name.
+
 ### Fixed
 
 - **Context compression now follows token share rather than message count.**

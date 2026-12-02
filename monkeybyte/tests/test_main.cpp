@@ -2,6 +2,7 @@
 // Simple assert-based runner (design §14: tests for WorkspaceTree, Markdown,
 // SettingsStore, FileService).
 
+#include "monkeybyte/Version.h"
 #include "monkeybyte/backend/FileService.h"
 #include "monkeybyte/backend/GitService.h"
 #include "monkeybyte/backend/AudioEngine.h"
@@ -2444,12 +2445,26 @@ void test_chat_drain_policy() {
           "errors stop the drain regardless of pending work");
 }
 
+void test_version() {
+    std::cout << "Version\n";
+    check(monkeybyte::is_version_flag("-V"), "short version flag");
+    check(monkeybyte::is_version_flag("--version"), "long version flag");
+    check(!monkeybyte::is_version_flag("-v"), "lowercase v is not a version flag");
+    check(!monkeybyte::is_version_flag("workspace"), "workspace is not a version flag");
+    check(monkeybyte::app_title() == "MonkeyByte " MONKEYBYTE_VERSION,
+          "title contains the application version");
+    check(monkeybyte::app_title("project") ==
+              "MonkeyByte " MONKEYBYTE_VERSION " — project",
+          "title preserves the workspace name");
+}
+
 int main() {
     // giomm object wrapping (FileKind content-type queries) needs glibmm
     // initialized; in the app Gtk::Application does this for us.
     Glib::init();
     Gio::init(); // giomm wrap table (GFileInfo, GAppInfo, …)
 
+    test_version();
     test_file_service();
     test_git_service();
     test_file_kind();

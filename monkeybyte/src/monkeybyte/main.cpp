@@ -1,4 +1,5 @@
 #include "monkeybyte/AppServices.h"
+#include "monkeybyte/Version.h"
 #include "monkeybyte/backend/Logger.h"
 #include "monkeybyte/ui/MainWindow.h"
 #include "monkeybyte/ui/UiGuard.h"
@@ -9,8 +10,18 @@
 #include <filesystem>
 #include <locale>
 #include <memory>
+#include <iostream>
 
 int main(int argc, char* argv[]) {
+    // Handle version queries before Gtk::Application so they also work on
+    // headless machines and never touch settings or open a display.
+    for (int i = 1; i < argc; ++i) {
+        if (monkeybyte::is_version_flag(argv[i])) {
+            std::cout << "MonkeyByte " << MONKEYBYTE_VERSION << '\n';
+            return 0;
+        }
+    }
+
     // NON_UNIQUE: every process is its own primary (no D-Bus uniqueness), so
     // multiple monkeybyte instances can run side by side — one per workspace.
     // HANDLES_OPEN: `monkeybyte <dir>` is delivered to *this* process via
