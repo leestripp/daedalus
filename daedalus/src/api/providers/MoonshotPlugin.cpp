@@ -150,15 +150,27 @@ void MoonshotPlugin::mutate_chat_payload(nlohmann::json& payload,
     //     which takes the same low/high/max effort as K3 (same host
     //     split: thinking.effort on api.kimi.com, reasoning_effort on
     //     the platform). None is still ignored.
-    if (ctx.thinking_level != ThinkingLevel::Default) {
-        const std::string& id = ctx.model_id;
-        const bool has_effort = has_k3_style_effort(id);
-        const bool is_k25_k26 = icontains(id, "k2.5") || icontains(id, "k2.6");
+    const std::string& id = ctx.model_id;
+    const bool has_effort = has_k3_style_effort(id);
+    const bool is_k25_k26 = icontains(id, "k2.5") || icontains(id, "k2.6");
+    ThinkingLevel level = ctx.thinking_level;
+    if (ctx.one_shot) {
+        // Compression must not inherit an interactive High/Max request (or
+        // K3's expensive server default). Always-thinking models support Low
+        // as their minimum; K2.5/K2.6 can genuinely disable thinking.
+        // K2.7-code exposes no control, so leave its payload untouched.
+        if (has_effort) {
+            level = ThinkingLevel::Low;
+        } else if (is_k25_k26) {
+            level = ThinkingLevel::None;
+        }
+    }
+    if (level != ThinkingLevel::Default) {
         if (has_effort &&
-            (ctx.thinking_level == ThinkingLevel::Low ||
-             ctx.thinking_level == ThinkingLevel::High ||
-             ctx.thinking_level == ThinkingLevel::Max)) {
-            std::string effort = to_string(ctx.thinking_level);
+            (level == ThinkingLevel::Low ||
+             level == ThinkingLevel::High ||
+             level == ThinkingLevel::Max)) {
+            std::string effort = to_string(level);
             for (auto& c : effort) {
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
@@ -167,7 +179,7 @@ void MoonshotPlugin::mutate_chat_payload(nlohmann::json& payload,
             } else {
                 payload["reasoning_effort"] = effort;
             }
-        } else if (is_k25_k26 && ctx.thinking_level == ThinkingLevel::None) {
+        } else if (is_k25_k26 && level == ThinkingLevel::None) {
             payload["thinking"] = {{"type", "disabled"}};
         }
     }

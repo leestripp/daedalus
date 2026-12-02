@@ -95,6 +95,13 @@ change. K3.1 uses top-level `reasoning_effort` on `api.kimi.com` as well as
 `api.kimi.ai`; the older `thinking.effort` branch remains scoped to existing
 K3/K2.8 IDs for compatibility.
 
+Standalone context compression does not inherit the interactive thinking
+level. For Moonshot/Kimi, its one-shot payload selects `thinking.type =
+"disabled"` on K2.5/K2.6 and the minimum `Low` effort on K3/K3.1 and
+`kimi-for-coding` (including models whose server default is High/Max).
+K2.7-code exposes no supported control, so compression sends no thinking
+field for it. Normal interactive requests retain the selected level.
+
 `Agent::supported_thinking_levels()` returns the current model's row from
 this table (empty when the model has no thinking control), so host UIs
 can show only valid picker entries. `Agent::set_thinking_level()` switches

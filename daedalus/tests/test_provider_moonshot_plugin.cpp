@@ -107,6 +107,64 @@ void test_ms3_payload_mutation() {
     std::cout << "[ok] MS3: Moonshot payload mutation\n";
 }
 
+void test_ms6_compression_uses_minimum_thinking() {
+    auto p = daedalus::ProviderRegistry::plugin_for_name("moonshot");
+    EXPECT(p != nullptr);
+
+    auto compress = [&](const char* model, const char* base_url,
+                        daedalus::ThinkingLevel interactive_level) {
+        daedalus::ProviderChatContext ctx;
+        ctx.model_id = model;
+        ctx.base_url = base_url;
+        ctx.thinking_level = interactive_level;
+        ctx.one_shot = true;
+        json payload = {{"model", model}, {"messages", json::array()}};
+        p->mutate_chat_payload(payload, ctx);
+        return payload;
+    };
+
+    // K3.1 uses top-level reasoning_effort on every host, even when the
+    // interactive session selected Max or left the server's Max default.
+    for (const char* host : {"https://api.moonshot.ai",
+                             "https://api.kimi.com/coding/v1"}) {
+        for (auto level : {daedalus::ThinkingLevel::Default,
+                           daedalus::ThinkingLevel::Max}) {
+            const auto payload = compress("k3.1-pro", host, level);
+            EXPECT(payload.value("reasoning_effort", "") == "low");
+            EXPECT(!payload.contains("thinking"));
+        }
+    }
+
+    // Existing K3 and kimi-for-coding IDs retain their legacy Kimi Code
+    // dialect; compression selects Low instead of inheriting High.
+    for (const char* model : {"k3", "k3-256k", "kimi-for-coding"}) {
+        const auto payload = compress(model, "https://api.kimi.com/coding/v1",
+                                      daedalus::ThinkingLevel::High);
+        EXPECT(payload.value("thinking", json::object()) ==
+               json({{"type", "enabled"}, {"effort", "low"}}));
+        EXPECT(!payload.contains("reasoning_effort"));
+    }
+    const auto k3_platform = compress("kimi-k3", "https://api.moonshot.ai",
+                                      daedalus::ThinkingLevel::Default);
+    EXPECT(k3_platform.value("reasoning_effort", "") == "low");
+
+    // K2.5/K2.6 support genuinely thought-free summaries.
+    for (const char* model : {"kimi-k2.5", "kimi-k2.6"}) {
+        const auto payload = compress(model, "https://api.moonshot.ai",
+                                      daedalus::ThinkingLevel::High);
+        EXPECT(payload.value("thinking", json::object()) ==
+               json({{"type", "disabled"}}));
+        EXPECT(!payload.contains("reasoning_effort"));
+    }
+
+    // K2.7-code rejects a disabled object and exposes no effort control.
+    const auto k27 = compress("kimi-k2.7-code", "https://api.moonshot.ai",
+                              daedalus::ThinkingLevel::High);
+    EXPECT(!k27.contains("thinking"));
+    EXPECT(!k27.contains("reasoning_effort"));
+    std::cout << "[ok] MS6: compression uses minimum supported thinking\n";
+}
+
 void test_ms4_context_sizes() {
     auto p = daedalus::ProviderRegistry::plugin_for_name("moonshot");
     EXPECT(p != nullptr);
@@ -176,6 +234,7 @@ int main() {
     test_ms3_payload_mutation();
     test_ms4_context_sizes();
     test_ms5_reasoning_content_roundtrip();
+    test_ms6_compression_uses_minimum_thinking();
     if (failures > 0) {
         std::cerr << failures << " failure(s)\n";
         return 1;

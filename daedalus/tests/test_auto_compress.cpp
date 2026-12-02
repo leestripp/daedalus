@@ -670,6 +670,10 @@ TEST_CASE("compression request carries provider-clamped temperature") {
     const json body = json::parse(server.last_compression_body());
     // The clamped value must be on the wire — not the store's raw 0.0.
     CHECK(body.value("temperature", -1.0) == 1.0);
+    // Compression is a one-shot: do not inherit interactive High/Max or the
+    // server's expensive default effort on an always-thinking Kimi model.
+    CHECK(body.value("reasoning_effort", "") == "low");
+    CHECK(!body.contains("thinking"));
     {
         std::lock_guard<std::mutex> lk(sink->mu);
         CHECK(sink->errors.empty());

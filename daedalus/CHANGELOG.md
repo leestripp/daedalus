@@ -48,6 +48,11 @@
   system prompts no longer duplicate the native `tools` payload. Compression
   logs report selected and retained history sizes.
 
+- **Moonshot/Kimi compression uses minimum supported thinking.** Standalone
+  summaries no longer inherit interactive High/Max effort or K3's expensive
+  server default. K2.5/K2.6 disable thinking; K3/K3.1/Kimi-for-Coding use Low;
+  K2.7-code keeps its required implicit behavior. Normal chats are unchanged.
+
 - **Added first-class Strata compression and thinking-level integration.**
   Qwen3.8-Flash-Next exposes None/Low/High through the provider plugin.
   Standalone summaries use `strata_checkpoint: false` and disable thinking,
