@@ -496,7 +496,7 @@ void ChatController::ensure_agent(const std::string& model_display) {
     cfg.stream = true;
     // Optional worker → verifier double agent loop (Settings → Agent).
     cfg.verification_enabled =
-        registry.get_bool("verification_enabled", true);
+        registry.get_bool("verification_enabled", false);
     // §REQ-1 (daedalus 2b25f27): public kill switch for the messages flush
     // worker. Pin ON explicitly — session persistence must not silently
     // disappear if the upstream default ever flips.

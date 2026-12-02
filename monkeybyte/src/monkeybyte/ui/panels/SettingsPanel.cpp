@@ -1374,7 +1374,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
         "Validation step",
         "Run a separate verifier after the worker. Verifier output stays "
         "internal; only generic validation activity is shown.",
-        registry.get_bool("verification_enabled", true),
+        registry.get_bool("verification_enabled", false),
         [this](bool on) {
             ui_guard("validation step", [&] {
                 daedalus::SettingsStore::instance()

@@ -242,13 +242,9 @@ MainWindow::MainWindow(AppServices& services)
     wire_shortcuts();
     register_ui_commands();
 
-    // Restore the persisted panel through the normal selection path: the
-    // Sidebar constructor already shows it, but Settings additionally needs
-    // the editor/chat paned hidden (full-width, design §2) or it renders
-    // squeezed into the sidebar and overflows over the activity bar.
-    on_panel_selected(static_cast<ActivityBar::Panel>(clamp(
-        services_.sidebar->get_int("active-panel"), 0,
-        static_cast<int>(ActivityBar::Settings))));
+    // Always open on Workspace. In particular, never restore Settings as the
+    // startup page merely because it was active when the previous window closed.
+    on_panel_selected(ActivityBar::Workspace);
     control_server_.start(); // 127.0.0.1:17878 (MONKEYBYTE_CONTROL_PORT)
     update_status_branch();
     // §8 — branch switches / commits / edits happen outside the app, so

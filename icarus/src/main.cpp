@@ -509,7 +509,7 @@ int main(int argc, char* argv[]) {
         if (!lvl.empty())
             cfg.thinking_level = daedalus::thinking_level_from_string(lvl);
         cfg.verification_enabled =
-            store.get_bool("verification_enabled", true);
+            store.get_bool("verification_enabled", false);
     }
 
     daedalus::Agent agent(std::move(cfg), sink);
@@ -1456,7 +1456,7 @@ int main(int argc, char* argv[]) {
                     agent.set_thinking_level(daedalus::thinking_level_from_string(
                         store.get_string("thinking_level", "default")));
                     const bool verification_enabled =
-                        store.get_bool("verification_enabled", true);
+                        store.get_bool("verification_enabled", false);
                     const bool verification_changed =
                         verification_enabled != agent.config().verification_enabled;
                     agent.set_verification_enabled(verification_enabled);

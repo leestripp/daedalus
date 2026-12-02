@@ -27,7 +27,21 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Validation now defaults to off in MonkeyByte and Icarus.** New or unset
+  configurations use the ordinary single worker loop, avoiding an extra model
+  pass for routine tasks. **Settings → Agent → Validation step** still opts into
+  worker → verifier supervision for large or unattended work, and an explicitly
+  saved ON or OFF preference is preserved. Runtime regressions cover the default
+  single-request path and switching validation on and off between turns.
+
 ### Fixed
+
+- **MonkeyByte always starts on Workspace.** Startup no longer restores the
+  previously active sidebar panel, so closing the app with Settings open cannot
+  make Settings the next launch's opening page. Panel selection during a session
+  is unchanged.
 
 - **Compression chat notifications now compare consistent token estimates.**
   Cycle-boundary compression previously combined the provider's reported

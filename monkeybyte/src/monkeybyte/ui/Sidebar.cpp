@@ -63,8 +63,7 @@ Sidebar::Sidebar(AppServices& services)
     workspace_panel_ = workspace;
     settings_panel_ = settings;
 
-    show_panel(static_cast<ActivityBar::Panel>(
-        services_.sidebar->get_int("active-panel")));
+    show_panel(ActivityBar::Workspace);
 }
 
 void Sidebar::show_panel(ActivityBar::Panel panel) {

@@ -366,7 +366,7 @@ TEST_CASE("verification verdict parser accepts only the exact protocol") {
           == VerificationVerdict::Invalid);
 }
 
-TEST_CASE("validation can be switched off and on between public Agent turns") {
+TEST_CASE("validation defaults off and can be switched on and off between public Agent turns") {
     VerificationServer server({
         text_response("single-loop first answer"),
         text_response("supervised worker answer"),
@@ -388,7 +388,6 @@ TEST_CASE("validation can be switched off and on between public Agent turns") {
     config.mcp_enabled = false;
     config.session_auto_flush = false;
     config.stream = false;
-    config.verification_enabled = false;
     auto sink = std::make_shared<ErrorSink>();
     daedalus::Agent agent(config, sink);
     agent.initialize();

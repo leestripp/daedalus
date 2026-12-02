@@ -28,7 +28,7 @@ namespace {
 struct AgentState
 {
     bool auto_approve = false;
-    bool verification_enabled = true;
+    bool verification_enabled = false;
     std::string current_provider;
     std::string thinking_level;
     int compression_ratio_index = 3;  // 50/60/70/80/90 -> default 80
@@ -66,7 +66,7 @@ Component MakeAgentTab(AppContext& ctx)
     auto load = [&ctx, st] {
         st->auto_approve         = ctx.store.get_auto_approve();
         st->verification_enabled =
-            ctx.store.get_bool("verification_enabled", true);
+            ctx.store.get_bool("verification_enabled", false);
         st->current_provider     = ctx.store.get_current_provider();
         st->thinking_level       = ctx.store.get_string("thinking_level", "default");
         st->compression_ratio_index =

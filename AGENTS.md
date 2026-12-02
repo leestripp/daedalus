@@ -142,6 +142,10 @@ Consequences:
   `ui_guard(...)` (a thrown exception in a GTK callback aborts).
 - Error handling on network paths is non-fatal (JSON/expected errors,
   no asserts).
+- **Validation/verification is opt-in.** `AgentConfig::verification_enabled`
+  defaults to `false`; MonkeyByte and Icarus persist the shared host
+  preference as `verification_enabled`, also defaulting it to off. Never
+  enable it as a side effect of a settings/schema migration.
 
 ## Build & test (superbuild)
 
@@ -158,7 +162,6 @@ cmake --build build --target static_analysis  # cppcheck umbrella
 ```
 
 Per-component test notes: daedalus is a doctest suite (100+ test binaries;
-live-LLM tests skipped unless `DAEDALUS_RUN_LIVE_LLM_TESTS=1`); icarus
 live-LLM tests skipped unless `DAEDALUS_RUN_LIVE_LLM_TESTS=1`); icarus
 has doctest tests (`cli_args`, `system_prompt`, `migrate`); monkeybyte
 has a hand-rolled assert runner (`unit_tests`) plus the three-route
@@ -215,7 +218,8 @@ library and drive one or more `daedalus::Agent` instances via a narrow public
 API. The library owns the agent loop; hosts receive all events through an
 `AgentSink` callback interface.
 
-- **Repository root:** `/workspace/daedalus`
+- **Repository root:** the current monorepo checkout (this `AGENTS.md`'s
+  directory); component paths in this section are relative to `daedalus/`
 - **Primary artifact:** `libdaedalus.a`
 - **Public API:** `include/daedalus.h` and headers under `include/daedalus/`
 - **Current version:** derived from git tags via `git describe --tags --always --dirty`
@@ -239,7 +243,7 @@ for the full rationale and verification steps.
 | PDF text extraction | poppler-cpp |
 | Settings store | SQLite (`libsqlite3-dev`) via `SettingsStore` |
 | Unit tests | doctest 2.5+ (fetched by CMake) |
-| Static analysis | clang-tidy (optional) |
+| Static analysis | cppcheck (optional) |
 
 System dependencies on Ubuntu:
 
@@ -250,6 +254,8 @@ sudo apt install -y cmake clang libcurl4-openssl-dev libssl-dev \
 # fetch it from GitHub (v3.11.3) if absent, but installing it locally
 # avoids the first-build network round-trip.
 sudo apt install -y nlohmann-json3-dev
+# Optional static analysis target support:
+sudo apt install -y cppcheck
 ```
 
 `libcurl4-openssl-dev` and `libsqlite3-dev` are pulled in as transitive OmniNet
@@ -344,18 +350,19 @@ Expected: all hermetic tests pass; live-LLM tests are skipped unless
 #### Static analysis
 
 ```bash
-# Run clang-tidy over src, tests, demos, and tools
-cmake --build build --target daedalus_static_analysis
+# Full cppcheck pass over the daedalus library sources
+cmake --build build --target daedalus_cppcheck
 
-# Or per-tree targets
-cmake --build build --target daedalus_clang_tidy_lib
-cmake --build build --target daedalus_clang_tidy_tests
-cmake --build build --target daedalus_clang_tidy_demos
-cmake --build build --target daedalus_clang_tidy_tools
+# Faster src-only pass, or XML output for CI
+cmake --build build --target daedalus_cppcheck_quick
+cmake --build build --target daedalus_cppcheck_xml
 ```
 
-`compile_commands.json` is emitted automatically. clang-tidy is optional;
-if missing the targets are omitted with a status message.
+`compile_commands.json` is emitted automatically. cppcheck is optional;
+if missing the targets are omitted with a status message. The monorepo
+superbuild also exposes the umbrella `static_analysis` target, which runs
+the available `daedalus_cppcheck`, `icarus_cppcheck`, and
+`monkeybyte_cppcheck` targets.
 
 #### Demo build options
 
@@ -419,7 +426,7 @@ Two complementary layers:
 | Layer | Location | Speed | External deps |
 |-------|----------|-------|---------------|
 | Unit tests | `tests/test_*.cpp` | Fast | None (doctest fetched) |
-| Integration tests | `/workspace/Testing/test_*/` | Slow | Real MiniMax API |
+| Integration tests | External/legacy checkout, not part of this repo | Slow | Real MiniMax API |
 
 #### Running unit tests
 
@@ -437,12 +444,13 @@ DAEDALUS_RUN_LIVE_LLM_TESTS=1 ctest --test-dir build --output-on-failure -L live
 
 #### Running integration tests
 
-```bash
-bash /workspace/Testing/test02_hello_world/run.sh
-bash /workspace/Testing/run_all.sh
-```
+The historical `/workspace/Testing` scripts are **not part of this
+monorepo** and that path does not exist in the current checkout. If you
+have a separate integration-test checkout, follow that checkout's own
+runner; do not hard-code machine-specific paths into this repo's docs.
 
-These require a configured MiniMax model in `~/.local/share/daedalus/daedalus.db`.
+Any live integration run requires a configured MiniMax model in
+`~/.local/share/daedalus/daedalus.db`.
 
 #### Adding a unit test
 
@@ -526,6 +534,11 @@ int main() {
 ```
 
 See `docs/embedding.md` for the complete sink contract and lifecycle.
+
+Validation/verification is an opt-in double loop: leave
+`AgentConfig::verification_enabled` at its default `false` unless the user
+explicitly enables it. Both GUI/CLI hosts persist and honor the shared
+`verification_enabled` preference.
 
 ### Security considerations
 
@@ -665,8 +678,10 @@ don't propagate their PRIVATE link deps).
 
 #### Fetched dependencies
 
-`CMakeLists.txt` uses `FetchContent` + `ExternalProject_Add` to download and
-build **daedalus** from its `main` branch. daedalus itself fetches **OmniNet**,
+In standalone mode, `CMakeLists.txt` uses `FetchContent` to download and
+build this monorepo from its `main` branch with daedalus demos/tests
+disabled; in the monorepo superbuild it links the existing in-tree
+`daedalus` target. daedalus itself fetches **OmniNet**,
 which provides the HTTP and SSE client used by daedalus's A2A implementation
 (and pulls in fmt, nlohmann_json, sqlite-vec). **linenoise** (a single-file
 line editing library, pinned to commit `a473823`) is fetched and built as a
@@ -674,8 +689,8 @@ static C library. **FTXUI** (pinned to `v7.0.1`) is fetched for the embedded
 settings TUI: the tab sources from daedalus's
 `demos/daedalus-settings-tui/` (all except its `main.cpp`) are compiled
 straight into the icarus binary so bare `/settings` can open the TUI
-in-process; the standalone demo is disabled in the daedalus build via
-`-DDAEDALUS_DEMO_SETTINGS_TUI=OFF`. The Agent tab's `thinking_level` row
+in-process. In the monorepo superbuild, daedalus demos are disabled, so
+the standalone settings-TUI demo executable is not built. The Agent tab's `thinking_level` row
 persists a generic `thinking_level` kv row — a host-side convention
 daedalus never reads itself; icarus honors it by re-applying the level at
 startup, via `/level`, and when the TUI closes. When the TUI closes, icarus syncs
@@ -793,8 +808,9 @@ cmake --build build -j$(nproc)
 (fallback: `"dev"`). It is sent to providers as the
 `daedalus-icarus/<version>` User-Agent; `--version` prints
 `icarus <version> (daedalus <lib version>)` — the icarus version from the
-`ICARUS_VERSION` compile definition, the lib version from
-`daedalus::Agent::library_version()`.
+`ICARUS_VERSION` compile definition. Since the monorepo uses one tag
+stream, `--version` prints only `icarus <version>`; the library version is
+identical by construction.
 Do not edit `src/core/version.h` — its macros are unused legacy stubs.
 
 ---
@@ -1025,13 +1041,15 @@ docs/
 | `--stream` / `--no-stream` | Enable/disable SSE streaming (default: on) |
 | `--plain` | Alias for `--no-color --no-hud --no-unicode` |
 | `--skills <dir>` | Additional skills directory (can be passed multiple times) |
-| `--a2a-url <URL>` | Default A2A server URL (default: `http://localhost:8000`) |
+| `--a2a-url <URL>` | Default A2A server URL (default: `http://localhost:8000`; `--acp-url` is a deprecated alias) |
 | `--a2a-agent` | Run as an A2A agent HTTP server (`--acp-agent` is a deprecated alias) |
 | `--a2a-port <n>` | Port for `--a2a-agent` (0 = ephemeral, default: 0) |
 | `--home <path>` | Override daedalus home directory |
 | `--system-prompt <file>` | Override system prompt with a file |
 | `--agent-name <name>` | Per-agent namespace for session files |
-| `--migrate-data[-apply]` | Migrate legacy `~/.daedalus` data to XDG locations |
+| `--migrate-data[-apply]` | Dry-run / apply migration of legacy `~/.daedalus` data to XDG locations |
+| `--migrate-data-from <dir>` | Override the legacy migration source directory |
+| `--migrate-data-verbose` | Verbose migration output (only meaningful with `--migrate-data`) |
 | `--version` | Print version and exit |
 
 #### In-session commands
@@ -1052,7 +1070,7 @@ Type at the `> ` prompt (full reference in `docs/cli.md`):
 | `/providers` | List configured providers (table) |
 | `/provider <name\|#>` | Switch provider by name or index |
 | `/provider-add`, `/provider-delete` | Add / delete a provider |
-| `/mcp-servers` | List configured MCP servers |
+| `/mcp-servers` | List configured MCP servers (`enable/disable <name|#>` toggles them) |
 | `/skills` | List loaded skills |
 | `/skills enable/disable <name>` | Enable or disable a skill |
 | `/tools` | List registered tools |
@@ -1145,9 +1163,11 @@ initialization when that optional overlay exists.
 ### Things agents should know before editing
 
 1. **Do not assume a local daedalus patch step exists** — `patch_daedalus.py`
-   was removed; daedalus **library** API changes must go upstream. daedalus is fetched
-   from its `main` branch at configure time, so upstream drift can break the
-   build; pin via `GIT_TAG` in `CMakeLists.txt` if needed. The daedalus
+   was removed; daedalus **library** API changes must go upstream. In a
+   standalone icarus build daedalus is fetched from `main` at configure
+   time, so upstream drift can break that build; pin via `GIT_TAG` in
+   `CMakeLists.txt` if needed. In-tree superbuilds always use the local
+   checkout. The daedalus
    **demos**, however, are example code: icarus may vendor them into
    `src/ui/` and improve the copies freely (see the note under
    §Fetched dependencies).
@@ -1212,8 +1232,9 @@ comments point into that document; keep them accurate when behavior changes.
 
 Core loop: the user picks a workspace folder, edits files in a
 GtkSourceView editor, and talks to an LLM agent in a side chat panel. The
-agent backend is the **daedalus** agent library (fetched from GitLab via
-CMake FetchContent; daedalus in turn fetches **OmniNet**, an HTTP library).
+agent backend is the **daedalus** agent library (linked in-tree in the
+monorepo superbuild; standalone MonkeyByte builds fetch it from GitLab via
+CMake FetchContent). daedalus in turn fetches **OmniNet**, an HTTP library.
 LLM providers are configured through an OpenAI-compatible chat API
 (base URL + endpoint + model name + API key per provider).
 LLM API requests identify the client via `AgentConfig::user_agent`, set to
@@ -1261,7 +1282,9 @@ center → Chat panel docked right → Status Bar at the bottom.
   `agent.disabled_tools`) and seeds `AgentConfig` on every agent build.
   **GSettings** (schema
   `io.github.monkeybyte.*`) as UI cache only (window/sidebar/chat widths,
-  theme name, selected model, chat history blob). Window/sidebar/chat
+  editor preferences, theme name, selected model, playback volume, and the
+  legacy write-only `active-panel` key). It does not store chat history.
+  Window/sidebar/chat
   geometry is authoritative in monkeybyte.db kv (`ui.window_width`,
   `ui.window_height`, `ui.sidebar_width`, `ui.chat_width` — see
   `MainWindow::load_px`/`save_px`); GSettings copies are best-effort cache
@@ -1298,10 +1321,10 @@ Notes:
   `Settings schema 'io.github.monkeybyte.*' is not installed`.
 - `data/` (gschema XML + `theme/dark.css`, `theme/light.css`) is copied
   next to the binary at build time.
-- ctest registers `unit_tests` (the project's own suite) plus ~22 OmniNet
-  dependency tests. The OmniNet test binaries are not built by the default
-  target; build them explicitly (`cmake --build build --target omnet_test
-  test_buffer_protection ...`) or ctest reports them as "Not Run".
+- ctest registers the project's own `unit_tests` suite. The current
+  superbuild registers 116 tests total across daedalus, icarus, and
+  monkeybyte; use `ctest --test-dir build -N` for the live list instead of
+  relying on a hard-coded count.
 
 ### Code organization
 
@@ -1464,15 +1487,15 @@ re-configure (`CONFIGURE_DEPENDS`).
 
 - Tests are a hand-rolled, assert-based runner in `tests/test_main.cpp` —
   **no test framework**. Add cases with the `check(cond, "name")` helper
-  and register a new `test_*()` function in `main()`. Current suites:
-  `test_file_service`, `test_settings_store`, `test_mcp_bridge`,
-  `test_mcp_json_import`,
-  `test_model_bridge` (+ `test_model_bridge_migration`,
-  `test_model_bridge_thinking_levels`),
-  `test_skill_discovery`, `test_workspace_tree_logic`,
-  `test_search_service`, `test_markdown`, `test_markdown_to_html`,
-  `test_file_icons`, `test_file_templates`,
-  `test_user_commands`, `test_html_to_text`, `test_web_search_parse`.
+  and register a new `test_*()` function in `main()`. Current suites cover
+  files/git/project types/templates, SettingsStore, MCP/model bridges,
+  skill discovery, workspace tree/search, markdown and markdown-to-HTML,
+  icons, user commands, chat drain and tool-result policy, HTML-to-text,
+  ChimpFlow/WAV/SpeechStream/audio normalisation/voice service, browser
+  device/viewport/long-URL/console-capture behaviour, bundled voice icons,
+  activity-bar theme borders, fountain zoom, markdown preview reload, and
+  scroll-pin kinetic cancellation. Keep `main()` as the source of truth for
+  the exact suite list.
 - Tests must not require GTK widgets or a display: only the GTK-free backend
   services are covered. Asynchronous VoiceService dispatcher tests may
   iterate the default **Glib** main context with fake client/audio
@@ -1726,5 +1749,16 @@ re-configure (`CONFIGURE_DEPENDS`).
 - The settings panel hides editor + chat when active; the chat history is
   per-session and wiped on workspace change; editor tabs survive workspace
   changes.
+- **Startup always selects the Workspace panel.** `MainWindow` calls
+  `on_panel_selected(ActivityBar::Workspace)` at launch and `Sidebar` shows
+  Workspace from its constructor. The `active-panel` GSettings key is still
+  written for runtime bookkeeping, but it is deliberately not restored:
+  closing the app while Settings is open must not make Settings the next
+  startup page.
+- **Validation defaults off.** `ChatController::ensure_agent()` seeds
+  `AgentConfig::verification_enabled` from the shared
+  `verification_enabled` preference with a `false` fallback; the Settings →
+  Agent validation switch writes that same key. Do not turn it on by
+  default or during migrations.
 - `.gitignore` also excludes `.codemax/`, `.daedalus/`, and `prompt.txt`
   (local tooling artifacts).

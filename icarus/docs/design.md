@@ -128,7 +128,7 @@ cfg.memory_enabled      = !args.no_memory;      // Persistent session memory
 cfg.clear_memory        = args.clear_memory_flag;
 cfg.worker_threads      = args.thread_count_override;
 cfg.max_agent_iterations = 600;
-cfg.verification_enabled = store.get_bool("verification_enabled", true);
+cfg.verification_enabled = store.get_bool("verification_enabled", false);
 cfg.stream              = args.stream_enabled;   // SSE token streaming
 cfg.daedalus_home       = resolved_path;         // SQLite DB location
 cfg.agent_name          = args.agent_name;       // Per-agent namespace
@@ -138,7 +138,7 @@ cfg.system_prompt       = resolve_system_prompt(...);
 
 The optional verification supervisor keeps worker and verifier roles on the
 same model, tools, and transcript. **Settings → Agent → validation step**
-controls it (default on) and applies to the next turn. Normal user input and
+controls it (default off) and applies to the next turn. Normal user input and
 interactive steers are reserved for the worker. Background completions never
 suspend either role: they finalize the original tool result and wake a fresh
 worker turn after completion. Verifier output stays internal rather than

@@ -127,7 +127,7 @@ thread.
 
 The agent configuration is rebuilt when relevant provider/model, MCP, prompt,
 skill, tool policy, or validation settings change. The worker → verifier
-supervisor is controlled by **Settings → Agent → Validation step** (default on),
+supervisor is controlled by **Settings → Agent → Validation step** (default off),
 persisted as Daedalus's shared `verification_enabled` preference. Both roles use
 the selected model, tools, and shared transcript. A rebuild normally preserves the persisted
 conversation. `/clear`, the clear button, and workspace changes additionally
