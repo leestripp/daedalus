@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/Messages.h"
+#include <daedalus/Agent.h>
 
 namespace fs = std::filesystem;
 
@@ -81,6 +82,28 @@ TEST_CASE("text roles round-trip; tool plumbing elided") {
         CHECK(snap[3].role == "user");
         CHECK(snap[3].content == "thanks");
     }
+    fs::remove_all(proj);
+}
+
+TEST_CASE("persisted history can be read without constructing an agent") {
+    const fs::path proj = make_test_project();
+    {
+        auto msgs = make_messages(proj);
+        msgs.add_system("system prompt");
+        msgs.add_user("restore me", "", "user:test");
+        msgs.add_assistant("restored answer");
+        msgs.add_tool_result("call_1", "elided tool output");
+        msgs.save();
+    }
+
+    const auto snap = daedalus::Agent::read_history_snapshot(proj);
+    REQUIRE(snap.size() == 3);
+    CHECK(snap[0].role == "system");
+    CHECK(snap[1].role == "user");
+    CHECK(snap[1].content == "restore me");
+    CHECK(snap[1].source == "user:test");
+    CHECK(snap[2].role == "assistant");
+    CHECK(snap[2].content == "restored answer");
     fs::remove_all(proj);
 }
 

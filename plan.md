@@ -1,7 +1,202 @@
+# Agent UI Refactor — TOP PRIORITY
+
+- **Priority:** P0 — replace the broken agent interface without changing agent/provider behavior.
+- **Requested:** 2026-12-02
+- **Scope:** MonkeyByte's complete agent panel interface and its UI-facing session/history boundary.
+- **Non-scope:** Daedalus's agent loop, provider plugins, tools, compression semantics, and model behavior.
+- **Rule:** Preserve every current feature. Move forward in reviewable stages; do not discard unrelated work or commit an unverifiable big-bang replacement.
+
+## Why this refactor is required
+
+The current `ChatPanel` has accumulated session ownership, history restoration, streaming state, scrolling heuristics, widget construction, and composer behavior in one class. The visible symptoms are not isolated cosmetics:
+
+1. Switching to a workspace with a large session can freeze the application while history and agent state are restored.
+2. Thousands of eagerly created `ChatMessage` widgets make GTK/Pango measure an ever-growing vertical box. A 3,000-message stress run captured the GTK thread inside HarfBuzz/Pango layout even after bubble construction had been batched.
+3. New user messages and streamed assistant/tool content are sometimes only partly visible at the bottom. Send and Steer do not reliably reveal the complete newly submitted bubble.
+4. The composer/input region and activity area compete with transcript growth; the result behaves like overlapping or clipped content rather than three explicit layout regions.
+5. Bottom-following currently depends on adjustment callbacks plus idle and fixed-delay repins. That is fragile during height-for-width changes, streaming, tool-card growth, restoration, and kinetic scrolling.
+6. History, presentation entries, and widget lifetime are too closely coupled, making stale workspace callbacks and partial restores harder to reason about.
+
+The incremental `AgentHistoryLoader`/paging work in the current tree is groundwork and evidence, **not** the final interface design. The refactor below supersedes the ad-hoc panel growth and must address both worker ownership and the long-standing visibility defects.
+
+## Required architecture
+
+### 1. A real self-contained `AgentPanel` GTK widget
+
+Create `monkeybyte::AgentPanel : public Gtk::Box` as the only widget `MainWindow` embeds for agent interaction. It owns the UI composition and exposes a small public API equivalent to today's `ChatPanel` API:
+
+- `cancel_session()`, `clear_history()`, `reload_history()`, `reset_agent()`;
+- editor-context provider and live-agent tool access;
+- UI-control `chat.send` / `chat.cancel` compatibility;
+- model-changed, conversation-count, and agent-stats signals.
+
+`MainWindow` should not know how transcript entries, scrolling, streaming bubbles, history batches, or composer internals work. A temporary facade may retain the `ChatPanel` name/API during cutover, but the end state is one coherent `AgentPanel`, not another layer of unrelated helpers.
+
+### 2. Worker-owned agent/session side
+
+Keep and formalize the controller boundary:
+
+- `AgentSessionController` (the refactored `ChatController`, or a renamed equivalent) owns the live `daedalus::Agent`, turn worker, FIFO submissions, Steer, cancellation, settings-driven rebuilds, compression requests, and workspace generation.
+- `AgentHistoryLoader` is UI-independent and controller-owned. It reads the persisted session on a worker using `Agent::read_history_snapshot()`; it never constructs a live agent and never starts MCP, schedulers, network clients, or persistence flush workers merely to paint history.
+- `ConversationModel` owns logical entries and monotonically increasing revisions: user/assistant messages, tool cards, status entries, origins/timestamps, streaming state, and stable IDs. It is not a `Gtk::Box` and does not store widget pointers.
+- Worker results cross to GTK as immutable snapshots/deltas plus workspace/model generations. A result from an old workspace, cleared conversation, replaced model, or destroyed panel is dropped before any view mutation.
+- Shared mutable state is either thread-confined or mutex-protected with documented lock ordering. No GTK object is captured by worker code. UI callbacks use weak/liveness guards; destruction never leaves a callback dereferencing a dead panel.
+
+### 3. Hard threading rule
+
+**Agent work and disk/JSON/Markdown preparation do not belong on the GTK thread. GTK widget work does not belong on a worker thread.**
+
+The GTK thread may only create/bind/update/recycle widgets, perform bounded layout-related work, and handle input. It must not perform session I/O, parse a large history file, initialize an agent, decode large images, or process an unbounded transcript. Workers prepare display-ready entries (kind, role, text/markup, origin, timestamp, attachments, tool status); Pango shaping and actual GTK rendering remain on GTK as required by GTK4.
+
+### 4. Windowed/virtualized conversation view
+
+Replace the unbounded `Gtk::Box messages_` transcript with a windowed/virtualized view, preferably a `Gtk::ListView` backed by a `Gio::ListStore` and stable `ConversationItem` objects:
+
+- one unified ordered model for history, live user/assistant entries, tool cards, summaries, and status notices;
+- factory bind/unbind/recycle support for user, assistant, tool, and info item types;
+- only visible/near-visible rows own significant GTK/Pango layout cost;
+- streaming updates mutate the matching model item, not an arbitrary widget pointer that may have been recycled;
+- full history remains reachable by ordinary scrolling—there is no fixed 80-message deletion or hidden truncation;
+- older-history restoration preserves the current anchor; new content does not allocate thousands of off-screen bubbles;
+- a bounded page/window fallback is acceptable only if the available GTK4 API cannot satisfy the same visibility, anchoring, and responsiveness acceptance tests.
+
+### 5. Explicit, non-overlapping panel layout
+
+The root `AgentPanel` uses fixed vertical regions:
+
+1. header/model controls (fixed);
+2. error banner (shown only when needed);
+3. transcript scroller/list (`vexpand=true`, receives all remaining height);
+4. activity strip (fixed, outside the transcript);
+5. composer (fixed at the bottom, outside the transcript).
+
+The transcript is never overlaid by the composer or activity strip. The composer contains a horizontal toolbar/input/action layout with a dedicated input scroller:
+
+- one-line minimum height, natural growth to approximately six lines, then internal scrolling;
+- word/character wrapping and no horizontal transcript scrollbar;
+- Enter sends, Shift+Enter inserts a newline;
+- Send/Steer remain visible and aligned as the input grows;
+- attachments, dictation, command menu, and activity state do not change transcript allocation unexpectedly.
+
+Add geometry assertions for these regions instead of relying on screenshots alone.
+
+### 6. One scroll/follow controller, not scattered repins
+
+Centralize all scrolling policy in a small view-owned controller:
+
+- **Own submission:** after Send or Steer is accepted, force the complete new user row into view once the model update and GTK allocation have completed.
+- **Streaming/tool growth:** follow only when the user was already following the tail; do not yank the view while the user reads older messages.
+- **History restore:** open at the latest complete row after the initial model is bound and laid out.
+- **Older items inserted:** preserve the first visible row and relative offset.
+- **Workspace switch:** restore that workspace's position when available, otherwise show the latest row.
+- **Kinetic scrolling:** cancel deceleration only for an explicit jump-to-latest action; do not use a one-second latch to disguise layout races.
+- Use GTK allocation/frame-clock/adjustment signals deterministically. Remove fixed 150 ms guessing and any duplicate `changed`/idle/timeout paths that fight each other.
+- Provide an explicit **Jump to latest** affordance with unseen-count/state when the user is above the tail.
+
+## Feature-parity checklist (all mandatory)
+
+The replacement is not done if any of these regress:
+
+- [ ] Provider/model dropdown and per-model thinking-level selection.
+- [ ] Persistent per-workspace conversation restoration and sanitized/tool-elided history semantics.
+- [ ] Streaming assistant text, correct bubble finalization, agent summary and `tell_user` entries.
+- [ ] User/assistant origins and received timestamps.
+- [ ] Markdown/code formatting, wrapping, image attachments, and vision-model gating.
+- [ ] Tool cards with running/done state, live output, expansion, and result policy.
+- [ ] Send FIFO, mid-turn submission behavior, Steer, Stop/cancel, and clear.
+- [ ] `/help`, `/clear`, `/init`, `/compress`, `/usage`, `/tools`, `/skills`, `/mcp` and their feedback.
+- [ ] Manual/automatic compression feedback and before/after status updates.
+- [ ] Ready/Thinking/Validating/Cancelling/Compacting/Error activity and spinner states.
+- [ ] Error banner and real terminal error propagation through UI control.
+- [ ] Dictation record/transcribe/review flow, volume/mute controls, and speech-stream clearing.
+- [ ] Editor-selection context and attachment context sent to the agent.
+- [ ] Approval prompts, settings-driven agent reset, MCP/tools/skills access.
+- [ ] Model stats, token/context display, and conversation counts.
+- [ ] Workspace switching, stale-result rejection, and safe panel destruction.
+- [ ] UI-control `chat.send`, `chat.cancel`, screenshots, geometry, and automation behavior.
+- [ ] Welcome/empty state and no-model/no-provider behavior.
+
+## Implementation stages
+
+### Phase 0 — Lock down current behavior and reproduce layout defects
+
+- [ ] Inventory the public `ChatPanel` surface and every `MainWindow`/Settings/UI-control dependency.
+- [ ] Add headless model tests for entry ordering, streaming finalization, tool updates, FIFO/Steer, generation invalidation, and history projection.
+- [ ] Add real-GTK regression scenes for short/long user messages, multiline composer content, streamed replies, tool cards, and restored histories.
+- [ ] Record transcript/scroller/activity/composer geometry before Send, after Send, during streaming, and after completion. Prove the current clipping before replacing it.
+- [ ] Keep the 600-message restart and 3,000-message stress projects as repeatable fixtures.
+
+**Exit:** the feature inventory is executable where practical, and each reported visibility/freeze symptom has a failing reproduction or a clearly documented measurement.
+
+### Phase 1 — Extract the worker/model boundary
+
+- [ ] Finish `AgentHistoryLoader` and remove the old eager `history_snapshot()` path that constructs an agent for painting.
+- [ ] Introduce `ConversationModel` and immutable UI events/snapshots with stable IDs and revisions.
+- [ ] Route agent callbacks through the model; do not let callbacks directly create/update GTK widgets.
+- [ ] Make clear/workspace/model reset increment generations and cancel stale loads.
+- [ ] Unit-test concurrent load/clear/reload/destruction and ensure no stale generation reaches the view.
+
+**Exit:** agent/session/history code has no GTK dependency, and the UI can render the same model for restored and live conversations.
+
+### Phase 2 — Build the new `AgentPanel` shell and composer
+
+- [ ] Implement the five explicit layout regions and small public facade.
+- [ ] Implement the naturally growing, bounded composer and all composer buttons/menus.
+- [ ] Migrate model/thinking controls, activity, errors, volume/mute, and dictation.
+- [ ] Verify minimum/natural sizes at narrow, normal, and wide panel widths and at 1×/2× scaling where available.
+
+**Exit:** no overlap/clipping exists before transcript virtualization is introduced; the shell preserves all non-transcript features.
+
+### Phase 3 — Replace transcript and scrolling
+
+- [ ] Implement the virtualized/windowed `ConversationView` and row bind/recycle paths.
+- [ ] Implement the single follow/anchor/jump-to-latest controller.
+- [ ] Migrate restored history, live streaming, tool cards, summaries, and info rows to the unified model.
+- [ ] Remove old bubble pointers, adjustment latches, fixed-delay repins, and unbounded `messages_` widget teardown.
+- [ ] Verify older-history anchoring and latest-row visibility after Send, Steer, streaming deltas, tool-card updates, and turn completion.
+
+**Exit:** every message is reachable, new content is fully visible when following, and 3,000-message history does not create 3,000 laid-out bubble widgets.
+
+### Phase 4 — Feature migration and cutover
+
+- [ ] Reconnect every item in the parity checklist and mark it verified individually.
+- [ ] Switch `MainWindow` to `AgentPanel` through the compatibility facade.
+- [ ] Keep UI-control and Settings behavior source-compatible where possible.
+- [ ] Remove the legacy `ChatPanel` implementation only after parity and stress tests pass; do not leave two competing transcript paths.
+
+**Exit:** one agent panel, one conversation model, one scrolling policy, and no legacy eager-history path.
+
+### Phase 5 — Acceptance, documentation, and release
+
+- [ ] Build warning-clean with existing flags; run MonkeyByte and relevant Daedalus suites plus static analysis.
+- [ ] On a real GTK display (private Xvfb and host smoke test), verify all geometry/scroll cases with screenshots and adjustment/rectangle assertions.
+- [ ] Restore 600 and 3,000 large messages: spinner remains responsive, latest rows appear, full older history remains reachable, and UI-control requests meet the responsiveness budget (target p95 < 16 ms and no >100 ms stall when not competing with a full build).
+- [ ] Rapidly alternate workspaces and clear during loading; no old messages, duplicate rows, use-after-free, or agent/session writes from the stale workspace appear.
+- [ ] Run **three real Kimi agent turns across three restarts on one temporary project**, checking restored history, file changes, tool calls, and normal `reason: done` completion each time.
+- [ ] Test Send and Steer with one-line and multiline messages, streaming, tool cards, manual scroll-away, and return-to-latest.
+- [ ] Update `monkeybyte/docs/design.md`, README where behavior is visible, changelog/release notes, and this plan with measured evidence.
+- [ ] Verify no test/build processes remain; commit in the staged boundaries above, then install only after the final verified build.
+
+## Definition of done
+
+The refactor is complete only when **all** are true:
+
+- no agent/session/history I/O or initialization runs on the GTK thread;
+- no GTK calls run on an agent/history worker;
+- transcript cost is bounded by visible rows/window rather than total history size;
+- Send and Steer always reveal the complete newly submitted row when following the tail;
+- streamed and restored rows are not hidden behind the composer/activity region;
+- manual reading position is stable and older-history loading preserves the anchor;
+- every feature in the parity checklist passes;
+- the 3,000-message stress test, rapid workspace switching, and three real agent/restart cycles pass;
+- documentation and tests describe the final architecture, with the legacy panel removed.
+
+---
+
 # Context Compression — Fix It Properly
 
-**Started:** 2026-12-02  
-**Scope:** Daedalus context compression/compaction only, plus the host reporting needed to verify it.  
+**Started:** 2026-12-02
+**Scope:** Daedalus context compression/compaction only, plus the host reporting needed to verify it.
 **Rule:** Move forward from current `main`; do not revert the repository or discard unrelated work.
 
 ## Goal

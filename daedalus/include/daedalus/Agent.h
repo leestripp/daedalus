@@ -18,10 +18,12 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -238,6 +240,20 @@ public:
     ///        results are elided. Empty when no model is configured.
     ///        Driving thread; do not call mid-turn.
     [[nodiscard]] std::vector<HistoryEntry> history_snapshot() const;
+
+    /// @brief Read a persisted conversation without constructing an Agent.
+    ///
+    /// Loads the same SQLite/JSON session and applies the same chain
+    /// sanitization/projection as history_snapshot(), but starts no MCP,
+    /// scheduler, flush worker, network client, or other agent subsystem.
+    /// Intended for hosts rendering history on a worker thread before
+    /// constructing the live agent on its normal driving thread. The
+    /// temporary reader never starts a persistence flush worker.
+    /// @param project_root Workspace containing the .daedalus state.
+    /// @param agent_name Optional per-agent namespace (empty = default).
+    [[nodiscard]] static std::vector<HistoryEntry> read_history_snapshot(
+        const std::filesystem::path& project_root,
+        std::string_view agent_name = {});
 
     // ------------------------------------------------------------------
     // Read-only views

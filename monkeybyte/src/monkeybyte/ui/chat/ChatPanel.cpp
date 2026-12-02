@@ -18,11 +18,14 @@
 #include <daedalus/settings.h>
 #include <nlohmann/json.hpp>
 
+
 namespace monkeybyte {
 
 using nlohmann::json;
 
 namespace {
+
+constexpr std::size_t kHistoryPageSize = 80;
 
 // 950 → "950", 12800 → "12.8k", 250000 → "250k" (same style as StatusBar)
 std::string kformat(int n) {
@@ -112,6 +115,7 @@ ChatPanel::ChatPanel(AppServices& services)
 }
 
 ChatPanel::~ChatPanel() {
+    ++history_generation_;
     *alive_ = false;
     services_.voice->stop_all();
 }
@@ -277,7 +281,7 @@ void ChatPanel::build_header() {
         // configured in Settings); the map is the first moment both are
         // certain to be ready. Skipped when history already rendered so a
         // live conversation is never rebuilt.
-        if (history_.empty()) restore_history();
+        if (history_.empty() && !history_loading_) restore_history();
     });
 
     {
@@ -867,6 +871,8 @@ void ChatPanel::set_processing(bool processing) {
     // Stop button still reflects the state. Commands stay idle-gated in
     // run_command() (with feedback) — /help and /compress work mid-turn.
     stop_btn_.set_visible(processing);
+    if (load_earlier_button_)
+        load_earlier_button_->set_sensitive(!processing && !history_loading_);
 }
 
 void ChatPanel::show_error(const std::string& message) {
@@ -879,6 +885,13 @@ void ChatPanel::on_send() {
     const auto text = input_.get_buffer()->get_text();
     if (text.empty()) return; // §7.5 — mid-turn sends queue, never block
     if (text.find_first_not_of(" \t\n\r") == Glib::ustring::npos) return;
+
+    if (history_loading_) {
+        // Keep the composer intact; neither a normal turn nor a slash command
+        // may construct the live agent while its session is still being read.
+        show_activity("Restoring conversation…");
+        return;
+    }
 
     // §7.8 — intercept user commands before they reach the agent.
     const std::string raw = text;
@@ -919,7 +932,7 @@ void ChatPanel::on_steer() {
 nlohmann::json ChatPanel::send_message_sync(const std::string& text,
                                             const std::string& model,
                                             int timeout_s) {
-    if (processing_)
+    if (processing_ || history_loading_)
         return {{"error", "chat is busy"}};
     if (text.empty() ||
         text.find_first_not_of(" \t\n\r") == std::string::npos)
@@ -1269,6 +1282,13 @@ void ChatPanel::reset_agent() {
 }
 
 void ChatPanel::clear_history() {
+    ++history_generation_; // invalidate worker and batched-render callbacks
+    history_loading_ = false;
+    pending_history_.clear();
+    history_render_offset_ = 0;
+    history_render_remaining_ = 0;
+    history_scroll_after_render_ = false;
+    send_btn_.set_sensitive(true);
     services_.voice->stop_all();
     // Also wipes daedalus's persisted session (§7.8) so the next agent
     // build doesn't silently restore the cleared conversation.
@@ -1276,6 +1296,7 @@ void ChatPanel::clear_history() {
     stop_activity();
     tool_cards_.clear();
     active_assistant_ = nullptr;
+    load_earlier_button_ = nullptr;
     while (auto* child = messages_.get_first_child())
         messages_.remove(*child);
     history_.clear();
@@ -1296,47 +1317,145 @@ void ChatPanel::build_messages_welcome_only() {
     messages_.append(*welcome_);
 }
 
-// §HISTORY-SNAPSHOT (daedalus 2b25f27, our REQ-2): render the transcript
-// from the agent's own history snapshot — the conversation daedalus
-// actually restored (post-compression, post-sanitization, tool calls
-// elided) — instead of a host-side parallel JSON store that silently
-// diverged after compression. Builds the agent eagerly for the selected
-// model; with no configured model the snapshot is empty and the welcome
-// screen stays.
+// Restore from the same sanitized snapshot the live agent uses, but do the
+// disk/JSON work through a read-only worker. No live Agent is constructed
+// here: agent/MCP/scheduler initialization stays on the normal turn worker.
+// Only the newest page becomes widgets; older pages are loaded on demand.
 void ChatPanel::restore_history() {
-    const auto snapshot =
-        controller_->history_snapshot(current_model_display());
-    if (snapshot.empty()) return;
+    const auto generation = ++history_generation_;
+    pending_history_.clear();
+    history_render_offset_ = 0;
+    history_render_remaining_ = 0;
+    history_scroll_after_render_ = true;
 
-    // §RESTORE-RETRY — a later attempt (map retry, workspace switch)
-    // rebuilds the view: tear down whatever the previous restore or
-    // conversation left so bubbles never duplicate.
-    teardown_messages();
-    for (const auto& e : snapshot) {
-        if (e.role == "system" || e.content.empty()) continue;
-        auto* bubble = Gtk::make_managed<ChatMessage>(
-            e.role == "user" ? ChatMessage::Role::User
-                             : ChatMessage::Role::Assistant);
-        bubble->set_text(e.content);
-        // §MSG-HEADERS — `_meta` origin restored from the snapshot;
-        // empty for messages persisted before headers existed.
-        bubble->set_origin(e.source, e.received_at);
-        bubble->finalize();
-        messages_.append(*bubble);
-        history_.push_back({e.role, e.content, e.source, e.received_at});
+    const auto workspace = services_.files.workspace();
+    if (workspace.empty()) {
+        history_loading_ = false;
+        send_btn_.set_sensitive(true);
+        stop_activity();
+        return;
     }
+
+    history_loading_ = true;
+    send_btn_.set_sensitive(false);
+    show_activity("Restoring conversation…");
+    controller_->restore_history(
+        [this, alive = alive_, generation](
+            AgentHistoryLoader::Snapshot snapshot, const std::string& error) mutable {
+            if (!error.empty())
+                Logger::instance().error(
+                    "asynchronous history restore failed: " + error);
+            Glib::signal_idle().connect_once(
+                [this, alive, generation, snapshot = std::move(snapshot)]() mutable {
+                    if (!*alive || generation != history_generation_) return;
+                    pending_history_ = std::move(snapshot);
+                    history_render_offset_ = pending_history_.size();
+                    history_render_remaining_ = kHistoryPageSize;
+                    teardown_messages();
+                    // Keep the complete logical transcript for counts and for
+                    // the next live turn, independently of the visible page.
+                    for (const auto& e : pending_history_) {
+                        if (e.role != "system" && !e.content.empty())
+                            history_.push_back(
+                                {e.role, e.content, e.source, e.received_at});
+                    }
+                    render_history_batch(generation);
+                });
+        });
+}
+
+void ChatPanel::render_history_batch(std::uint64_t generation) {
+    if (generation != history_generation_) return;
+
+    // Walk backwards and prepend, producing chronological order while opening
+    // on the latest messages. A single message always makes progress; the
+    // count cap and time budget bound every other main-loop callback.
+    constexpr std::size_t kMaxEntriesPerBatch = 12;
+    constexpr auto kBatchBudget = std::chrono::milliseconds(8);
+    const auto deadline = std::chrono::steady_clock::now() + kBatchBudget;
+    std::size_t visited = 0;
+    while (history_render_offset_ > 0 && history_render_remaining_ > 0) {
+        const auto& e = pending_history_[--history_render_offset_];
+        if (e.role != "system" && !e.content.empty()) {
+            auto* bubble = Gtk::make_managed<ChatMessage>(
+                e.role == "user" ? ChatMessage::Role::User
+                                 : ChatMessage::Role::Assistant);
+            bubble->set_text(e.content);
+            bubble->set_origin(e.source, e.received_at);
+            bubble->finalize();
+            if (load_earlier_button_)
+                messages_.insert_after(*bubble, *load_earlier_button_);
+            else
+                messages_.prepend(*bubble);
+            --history_render_remaining_;
+        }
+        if (++visited >= kMaxEntriesPerBatch ||
+            std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+    }
+
+    if (history_render_offset_ > 0 && history_render_remaining_ > 0) {
+        Glib::signal_idle().connect_once(
+            [this, generation] { render_history_batch(generation); });
+        return;
+    }
+
+    history_loading_ = false;
+    send_btn_.set_sensitive(true);
+    update_load_earlier_button();
     refresh_counts();
-    // §RESTORE-SCROLL — at construction the scroller has no allocation
-    // yet; an immediate pin computes upper()≈0 and lands at the TOP,
-    // and the idle/150 ms passes fire before a large history's layout
-    // settles (a 100-bubble restore stayed at message 1). Pin once the
-    // scroller is actually mapped.
+    if (history_.empty() && !messages_.get_first_child())
+        build_messages_welcome_only();
+    stop_activity("Ready");
+
+    if (!history_scroll_after_render_) return;
+    history_scroll_after_render_ = false;
+    // Pin only after the latest page is complete, never while older pages are
+    // being prepended. The restored view opens on the latest messages.
     if (scroller_.get_mapped()) {
-        scroll_to_bottom_forced(); // startup: show the latest messages (§7.3)
+        scroll_to_bottom_forced();
     } else {
         scroller_.signal_map().connect(
             [this] { scroll_to_bottom_forced(); });
     }
+}
+
+void ChatPanel::load_earlier_history() {
+    if (history_loading_ || processing_ || history_render_offset_ == 0) return;
+    history_loading_ = true;
+    history_render_remaining_ = kHistoryPageSize;
+    history_scroll_after_render_ = false;
+    send_btn_.set_sensitive(false);
+    update_load_earlier_button();
+    show_activity("Loading earlier messages…");
+    render_history_batch(history_generation_);
+}
+
+void ChatPanel::update_load_earlier_button() {
+    if (history_render_offset_ == 0) {
+        if (load_earlier_button_) {
+            messages_.remove(*load_earlier_button_);
+            load_earlier_button_ = nullptr;
+        }
+        return;
+    }
+
+    if (!load_earlier_button_) {
+        load_earlier_button_ = Gtk::make_managed<Gtk::Button>();
+        load_earlier_button_->add_css_class("flat");
+        load_earlier_button_->signal_clicked().connect(
+            [this] { load_earlier_history(); });
+        messages_.prepend(*load_earlier_button_);
+    }
+    const auto remaining = std::count_if(
+        pending_history_.begin(),
+        pending_history_.begin() +
+            static_cast<std::ptrdiff_t>(history_render_offset_),
+        [](const auto& e) { return e.role != "system" && !e.content.empty(); });
+    load_earlier_button_->set_label(
+        "Load earlier messages (" + std::to_string(remaining) + ")");
+    load_earlier_button_->set_sensitive(!history_loading_ && !processing_);
 }
 
 void ChatPanel::reload_history() {

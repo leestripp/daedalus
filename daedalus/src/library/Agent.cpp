@@ -10,6 +10,9 @@
 
 #include "AgentImpl.h"
 
+#include "core/Messages.h"
+#include "daedalus/default_paths.h"
+
 #include <stop_token>
 #include <utility>
 
@@ -53,6 +56,16 @@ void Agent::submit_steer_message(std::string text, std::string source)
 {
     impl_->submit_steer_message(std::move(text), std::move(source));
 }
+std::vector<HistoryEntry> Agent::read_history_snapshot(
+    const std::filesystem::path& project_root, std::string_view agent_name)
+{
+    MessageCompressionConfig config;
+    config.auto_flush_enabled = false;
+    Messages messages(resolve_agent_dir(project_root, agent_name), config);
+    messages.load();
+    return messages.history_snapshot();
+}
+
 size_t Agent::pending_steer_count() const noexcept
 {
     return impl_->pending_steer_count();

@@ -899,30 +899,10 @@ std::optional<daedalus::AgentStats> ChatController::stats() const {
     return agent_->stats();
 }
 
-// §HISTORY-SNAPSHOT (daedalus 2b25f27, our REQ-2). Called once from
-// ChatPanel at startup, main thread, before any turn exists. Builds the
-// agent when needed — daedalus restores its persisted session on build,
-// so the snapshot is the same conversation the agent resumes, not a
-// host-side parallel copy.
 // §MSG-HEADERS — GLib's get_user_name() (getpwuid), NOT the $USER env:
-// a sudo/su shell can leave $USER pointing at the previous account, and
-// the stamped source is what the model sees on the wire.
+// a sudo/su shell can leave $USER pointing at the previous account.
 std::string ChatController::interactive_source() {
     return "user:" + Glib::get_user_name();
-}
-
-std::vector<daedalus::HistoryEntry> ChatController::history_snapshot(
-    const std::string& model_display) {
-    try {
-        ensure_agent(model_display);
-    } catch (const std::exception& e) {
-        // No model configured / provider incomplete — same as an empty
-        // history: the panel shows the welcome screen.
-        Logger::instance().error(
-            std::string("history_snapshot: agent build skipped: ") + e.what());
-        return {};
-    }
-    return agent_->history_snapshot();
 }
 
 // §8 — status-bar stats. Called from sink callbacks (agent thread) and the
@@ -978,7 +958,12 @@ void ChatController::cancel() {
     // the turn thread emits finished("cancelled") and resets to Idle
 }
 
+void ChatController::restore_history(AgentHistoryLoader::Callback callback) {
+    history_loader_.restore(services_.files.workspace(), std::move(callback));
+}
+
 void ChatController::clear(bool wipe_session) {
+    history_loader_.cancel();
     sink_->cancel_all_approvals();
     if (agent_) agent_->cancel();
     if (turn_thread_.joinable()) turn_thread_.join();

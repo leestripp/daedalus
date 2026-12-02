@@ -4,6 +4,7 @@
 #include "monkeybyte/backend/SpeechStream.h"
 
 #include <gtkmm.h>
+#include <cstdint>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <memory>
@@ -119,6 +120,9 @@ private:
     std::string current_model_display();
 
     void restore_history();
+    void render_history_batch(std::uint64_t generation);
+    void load_earlier_history();
+    void update_load_earlier_button();
     // Tear the messages box back to empty (bubbles, tool cards, welcome,
     // history_) WITHOUT touching the persisted session — clear_history
     // wipes it; this only rebuilds the view (§RESTORE-RETRY).
@@ -197,6 +201,20 @@ private:
         std::string received_at;
     };
     std::vector<HistoryEntry> history_;
+
+    // Persisted history is parsed on a worker. Only the newest page becomes
+    // GTK widgets initially; older pages are prepended on demand so GTK never
+    // measures thousands of off-screen bubbles during a workspace switch.
+    // Only the GTK thread touches these fields. The generation invalidates
+    // stale worker/batch callbacks after a clear or another workspace switch.
+    std::uint64_t history_generation_ = 0;
+    bool history_loading_ = false;
+    std::vector<daedalus::HistoryEntry> pending_history_;
+    std::size_t history_render_offset_ = 0; // next older entry to render
+    std::size_t history_render_remaining_ = 0;
+    bool history_scroll_after_render_ = false;
+    Gtk::Button* load_earlier_button_ = nullptr; // managed by messages_
+
     int user_turns_ = 0;
     int total_messages_ = 0;
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "monkeybyte/backend/AgentHistoryLoader.h"
+
 #include <daedalus/Agent.h>
 #include <daedalus/types/AgentStats.h>
 #include <daedalus/types/HistoryEntry.h>
@@ -66,21 +68,17 @@ public:
     // wipe_session=false (settings rebuild, chat kept) preserves it.
     void clear(bool wipe_session);
 
+    // Worker-thread, read-only persisted-history restoration. The callback
+    // runs on the history worker; ChatPanel marshals it to GTK. No live Agent
+    // is built and no agent subsystem is initialized on the UI thread.
+    void restore_history(AgentHistoryLoader::Callback callback);
+
     ChatState state() const;
 
     // §7.8 — user commands. Idle-only, main-thread accessors; return
     // empty/nullopt when no agent session exists yet.
     bool has_agent() const { return agent_ != nullptr; }
     std::optional<daedalus::AgentStats> stats() const;
-    // §HISTORY-SNAPSHOT (daedalus 2b25f27, our REQ-2) — the conversation
-    // the agent actually sees (post-restore, post-compression,
-    // post-sanitization; tool calls elided), for rendering the transcript
-    // at startup. Builds the agent for `model_display` when none exists —
-    // daedalus restores its persisted session on build, which is where the
-    // snapshot comes from. Main thread, idle only; returns {} when no
-    // model is configured (ensure_agent throws) or the session is empty.
-    std::vector<daedalus::HistoryEntry> history_snapshot(
-        const std::string& model_display);
     // §7.2 — last terminal on_error text of the current/last turn (""
     // when none): the same string the error banner shows. Exposed for the
     // UiControl chat.send hook so a headless caller gets the real cause.
@@ -174,6 +172,7 @@ private:
     AppServices& services_;
     std::shared_ptr<PanelSink> sink_;
     std::unique_ptr<daedalus::Agent> agent_;
+    AgentHistoryLoader history_loader_;
     std::jthread turn_thread_;
 
     std::string active_model_display_;
