@@ -163,7 +163,7 @@ Component MakeAgentTab(AppContext& ctx)
     auto compression_dropdown = Dropdown(&st->compression_ratio_entries,
                                          &st->compression_ratio_index);
     auto row_compression = Renderer(compression_dropdown, [compression_dropdown] {
-        return hbox({text("old history to compress "), compression_dropdown->Render()});
+        return hbox({text("old history tokens to compress "), compression_dropdown->Render()});
     });
     auto row_brain_dir  = FormRow("second_brain_directory (absolute)", &st->second_brain_directory, false, save);
     auto row_max_iter   = FormRow("max_agent_iterations", &st->max_agent_iterations, false, save);

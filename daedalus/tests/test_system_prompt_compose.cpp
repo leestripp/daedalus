@@ -121,17 +121,44 @@ TEST_SUITE("Host prompt passes through verbatim") {
 
 TEST_SUITE("Dynamic adders") {
 
-    TEST_CASE("Tool definitions appear as fenced JSON block") {
+    TEST_CASE("Tool definitions stay out of the duplicated system prompt") {
         SystemPromptOptions options;
         options.system_prompt = "Host text.";
         options.tool_definitions = R"({"name":"foo","description":"foo tool"})";
         std::string prompt = SystemPromptBuilder::compose(options);
 
         CHECK(prompt.find("Host text.") != std::string::npos);
-        CHECK(prompt.find("# Tool Definitions") != std::string::npos);
-        CHECK(prompt.find("```json") != std::string::npos);
-        CHECK(prompt.find("foo tool") != std::string::npos);
-        CHECK(prompt.find("```") != std::string::npos);
+        CHECK(prompt.find("# Tool Definitions") == std::string::npos);
+        CHECK(prompt.find("foo tool") == std::string::npos);
+        CHECK(prompt.find("Host text.") != std::string::npos);
+    }
+
+    TEST_CASE("Legacy duplicated tool schemas are stripped on resume") {
+        SystemPromptOptions options;
+        options.system_prompt = "Host text.";
+        options.mcp_servers = "- **server**";
+        options.tool_definitions = R"([{"name":"large_schema"}])";
+        options.active_skills = "active skills";
+        const std::string legacy = SystemPromptBuilder::getToolDefinitionsSection(
+            options.tool_definitions);
+        std::string prompt = options.system_prompt + "\n\n" +
+            SystemPromptBuilder::getMcpServersSection(options.mcp_servers) +
+            "\n\n" + legacy + "\n\n" +
+            SystemPromptBuilder::getActiveSkillsSection(options.active_skills);
+
+        CHECK(SystemPromptBuilder::stripLegacyToolDefinitions(prompt));
+        CHECK(prompt.find("large_schema") == std::string::npos);
+        CHECK(prompt.find("Host text.") != std::string::npos);
+        CHECK(prompt.find("# Active MCP Servers") != std::string::npos);
+        CHECK(prompt.find("# Active Skills") != std::string::npos);
+        CHECK_FALSE(SystemPromptBuilder::stripLegacyToolDefinitions(prompt));
+    }
+
+    TEST_CASE("Malformed legacy schema block is not destructively stripped") {
+        std::string prompt = "before\n# Tool Definitions (JSON Schema)\n```json\n[truncated";
+        const std::string original = prompt;
+        CHECK_FALSE(SystemPromptBuilder::stripLegacyToolDefinitions(prompt));
+        CHECK(prompt == original);
     }
 
     TEST_CASE("Active skills appear as a list, names only") {
@@ -218,14 +245,11 @@ TEST_SUITE("Section order") {
 
         // Verify ordering: each section marker appears AFTER the host text.
         size_t host_pos  = prompt.find("AAAA_HOST_TEXT");
-        size_t tools_pos = prompt.find("# Tool Definitions");
         size_t act_pos   = prompt.find("# Active Skills");
         size_t avail_pos = prompt.find("# Available Skills");
         size_t mem_pos   = prompt.find("# Session Memory");
 
         CHECK(host_pos == 0);
-        CHECK(host_pos < tools_pos);
-        CHECK(tools_pos < act_pos);
         CHECK(act_pos < avail_pos);
         CHECK(avail_pos < mem_pos);
     }
@@ -351,7 +375,7 @@ TEST_SUITE("State machine section") {
         std::string prompt = SystemPromptBuilder::compose(options);
 
         CHECK(prompt.find("host prompt")                  != std::string::npos);
-        CHECK(prompt.find("# Tool Definitions")           != std::string::npos);
+        CHECK(prompt.find("# Tool Definitions")           == std::string::npos);
         CHECK(prompt.find("# Active Skills")              != std::string::npos);
         CHECK(prompt.find("# Available Skills (catalog)") != std::string::npos);
         CHECK(prompt.find("# Session Memory")             != std::string::npos);

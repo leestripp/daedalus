@@ -53,11 +53,19 @@ struct MessageCompressionConfig {
     // Compression output
     size_t max_compress_output = 1500;        // Max tokens in LLM summary
 
-    // Split ratio: compress the FIRST (compress_ratio * 100)% of messages,
-    // keep the LAST ((1 - compress_ratio) * 100)% intact.
-    // Default: compress oldest 80%, keep newest 20%. Hosts expose this as
-    // a choice of 50/60/70/80/90 percent through SettingsStore.
-    float compress_ratio = 0.80f;             // Compress first 80%, keep last 20%
+    // Split ratio: summarize the OLDEST (compress_ratio * 100)% of
+    // non-system history TOKENS, retaining the recent token suffix intact.
+    // The cut still lands on a whole message and may move forward to finish
+    // a tool chain or backward to preserve a live background result. Hosts
+    // expose 50/60/70/80/90 percent through SettingsStore.
+    float compress_ratio = 0.80f;
+
+    // Return true while a background tool result is still represented by a
+    // live process (or a queued completion). When unset, all placeholders
+    // are conservatively treated as live. LLMClient installs the process-
+    // aware callback; restored placeholders with no process can then be
+    // summarized instead of pinning every future compression at index 1.
+    std::function<bool(std::string_view process_id)> background_process_active;
     
     // What to keep intact (messages, not including system at index 0)
     // Note: keep_head_count and keep_tail_count are DEPRECATED - we now compress ALL non-system messages
@@ -107,6 +115,11 @@ struct MessageCompressionConfig {
     // accurate between streaming turns (SSE is always usage=null).
     // Signature: void(int, int, int) — set by LLMClient::initialize().
     std::function<void(int, int, int)> on_compression_tokens;
+
+    // Provider-specific shaping for the standalone compression request.
+    // Installed by LLMClient so Messages remains provider-agnostic. Strata,
+    // for example, marks this request one-shot and disables xhigh thinking.
+    std::function<void(json& payload)> mutate_compression_request;
 };
 
 /**

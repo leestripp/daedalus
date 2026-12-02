@@ -1493,16 +1493,32 @@ float Messages::get_compression_ratio(size_t current_tokens) const {
 // Both split_messages() and get_compression_indices() previously duplicated
 // this logic and had already drifted slightly. Now they share one source.
 size_t Messages::compute_safe_split() const {
-    // Count non-system messages (index 0 is always system)
-    size_t total_non_system = 0;
-    for (size_t i = 1; i < messages_.size(); ++i) {
-        total_non_system++;
-    }
+    // `target` is a COUNT of selected non-system messages, not an absolute
+    // index: selected absolute indices are [1, target], and the retained
+    // suffix begins at target + 1. Index 0 is always the pinned system msg.
+    const size_t total_non_system = messages_.empty() ? 0 : messages_.size() - 1;
     if (total_non_system == 0) return 0;
 
-    // Target compress_ratio of non-system messages
-    size_t target = static_cast<size_t>(total_non_system * config_.compress_ratio);
-    if (target == 0) return 0;
+    // A message-count ratio is not a compression guarantee: one retained
+    // tool result can outweigh hundreds of small messages. Select the
+    // smallest whole-message prefix reaching the requested share of
+    // serialized history. JSON bytes are the same deterministic proxy used
+    // by estimate_tokens(), so split diagnostics and savings use one unit.
+    size_t total_history_bytes = 0;
+    for (size_t i = 1; i < messages_.size(); ++i) {
+        total_history_bytes += messages_[i].dump().size();
+    }
+    const float ratio = std::clamp(config_.compress_ratio, 0.0f, 1.0f);
+    const auto target_bytes = static_cast<size_t>(std::ceil(
+        static_cast<long double>(total_history_bytes) * ratio));
+    if (target_bytes == 0) return 0;
+
+    size_t target = 0;
+    size_t selected_bytes = 0;
+    while (target < total_non_system && selected_bytes < target_bytes) {
+        selected_bytes += messages_[target + 1].dump().size();
+        ++target;
+    }
 
     // Collect tool_call ids from assistant messages in the [1, target] range
     std::unordered_set<std::string> first_ids;
@@ -1569,6 +1585,14 @@ size_t Messages::compute_safe_split() const {
             || content.value("process_id", "").empty()) {
             continue;
         }
+        const std::string process_id = content.value("process_id", "");
+        if (config_.background_process_active &&
+            !config_.background_process_active(process_id)) {
+            // A restored placeholder has no process that can ever finalize
+            // it. Let the normal summary/fallback path retire it instead of
+            // pinning all future splits before this early tool chain.
+            continue;
+        }
 
         const std::string call_id = message.value("tool_call_id", "");
         for (size_t parent = i; parent-- > 1;) {
@@ -1593,8 +1617,8 @@ size_t Messages::compute_safe_split() const {
 }
 
 void Messages::split_messages(json& prefix, json& middle, json& suffix) const {
-    // Split at (compress_ratio * 100)% / ((1 - compress_ratio) * 100)%.
-    // Default: 80% / 20% — compress the oldest 80%, keep the newest 20%.
+    // Split at the oldest requested share of history tokens, retaining the
+    // recent token suffix. Default: oldest 80%, newest 20%.
     //
     // CRITICAL: Ensure we don't split in the middle of a tool call pair.
     // A tool call pair is:
@@ -1696,6 +1720,9 @@ std::string Messages::call_llm_for_summary(const std::string& prompt) {
     // "compression request carries provider-clamped temperature" green.
     request_payload["temperature"] = config_.temperature;
     request_payload["max_tokens"] = config_.max_compress_output;
+    if (config_.mutate_compression_request) {
+        config_.mutate_compression_request(request_payload);
+    }
 
     std::string request_body = request_payload.dump();
 
@@ -1849,6 +1876,8 @@ CompressResult Messages::compress() {
     // call below runs unlocked; messages_ is re-locked for the
     // mutation afterwards.
     size_t start_idx, end_idx, middle_count, before_count;
+    size_t selected_bytes = 0;
+    size_t retained_bytes = 0;
     json middle_copy;
     {
         std::lock_guard<std::mutex> lk(messages_mutex_);
@@ -1865,6 +1894,11 @@ CompressResult Messages::compress() {
 
         middle_count = end_idx - start_idx;
         before_count = messages_.size();
+        for (size_t i = 1; i < messages_.size(); ++i) {
+            const size_t bytes = messages_[i].dump().size();
+            if (i >= start_idx && i < end_idx) selected_bytes += bytes;
+            else retained_bytes += bytes;
+        }
 
         // Make a COPY of messages to compress (do NOT delete originals yet)
         middle_copy = json::array();
@@ -1876,6 +1910,11 @@ CompressResult Messages::compress() {
     if (middle_copy.empty()) {
         return {CompressOutcome::NothingToCompress, {}};
     }
+
+    LOG_CERR(INFO, "[CONTEXT] Compression split: selected " << middle_count
+              << "/" << (before_count - 1) << " non-system messages, "
+              << selected_bytes << " serialized bytes; retaining "
+              << retained_bytes << " bytes in the recent suffix" << '\n');
 
     // Write debug files if enabled
     if (config_.debug_output) {

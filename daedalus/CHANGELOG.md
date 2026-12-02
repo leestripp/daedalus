@@ -38,6 +38,23 @@
 
 ### Fixed
 
+- **Context compression now follows token share rather than message count.**
+  The 50–90% setting selects the oldest whole messages reaching that share of
+  serialized history, so one large recent tool result cannot defeat a 90%
+  compression. Tool chains remain intact, genuinely live background results
+  remain finalizable, and stale/restored placeholders no longer pin the cutoff.
+  Compaction estimates include native tool-schema overhead, resumed sessions
+  migrate legacy duplicate tool schemas out of the system prompt, and fresh
+  system prompts no longer duplicate the native `tools` payload. Compression
+  logs report selected and retained history sizes.
+
+- **Added first-class Strata compression and thinking-level integration.**
+  Qwen3.8-Flash-Next exposes None/Low/High through the provider plugin.
+  Standalone summaries use `strata_checkpoint: false` and disable thinking,
+  avoiding conversation-checkpoint pollution and reasoning-only empty
+  summaries. Live Icarus 128K acceptance runs reduced 128,918 to 14,580 tokens
+  and then 120,467 to 14,923 tokens with coherent non-empty summaries.
+
 - **MonkeyByte always starts on Workspace.** Startup no longer restores the
   previously active sidebar panel, so closing the app with Settings open cannot
   make Settings the next launch's opening page. Panel selection during a session

@@ -12,6 +12,7 @@
 #include "core/SkillManager.h"
 #include "core/Logger.h"
 #include "core/SystemPromptBuilder.h"
+#include "core/BackgroundProcessManager.h"
 #include "tools/ToolHandler.h"
 #include "tools/ToolFactory.h"
 #include "tools/BashTool.h"
@@ -387,6 +388,19 @@ LLMClient::LLMClient(const AppConfig& config, daedalus::SettingsStore* settings_
             [this](int pt, int ct, int tt) {
                 report_compression_token_usage(pt, ct, tt);
             };
+        messages_config.mutate_compression_request =
+            [this](json& payload) {
+                daedalus::ProviderChatContext pctx;
+                pctx.model_id = config_.model;
+                pctx.model_name = config_.model_name;
+                pctx.provider = config_.provider;
+                pctx.base_url = config_.base_url;
+                pctx.stream = false;
+                pctx.one_shot = true;
+                pctx.temperature = config_.temperature;
+                pctx.thinking_level = config_.thinking_level;
+                plugin_->mutate_chat_payload(payload, pctx);
+            };
 
         // §Phase 8.8 / §Phase 16: resolve the per-agent namespace dir.
         // Empty agent_name yields `<project>/.daedalus/daedalus/`.
@@ -405,9 +419,44 @@ LLMClient::LLMClient(const AppConfig& config, daedalus::SettingsStore* settings_
             [this](int pt, int ct, int tt) {
                 report_compression_token_usage(pt, ct, tt);
             };
+        messages_config.mutate_compression_request =
+            [this](json& payload) {
+                daedalus::ProviderChatContext pctx;
+                pctx.model_id = config_.model;
+                pctx.model_name = config_.model_name;
+                pctx.provider = config_.provider;
+                pctx.base_url = config_.base_url;
+                pctx.stream = false;
+                pctx.one_shot = true;
+                pctx.temperature = config_.temperature;
+                pctx.thinking_level = config_.thinking_level;
+                plugin_->mutate_chat_payload(payload, pctx);
+            };
         messages_ = std::make_unique<Messages>(
             daedalus::resolve_agent_dir(config.target_directory, config.agent_name),
             messages_config);
+    }
+
+    // A background placeholder is safe to summarize once no live manager
+    // entry or queued completion can update it. Without this callback every
+    // restored status="background" result looks active forever and can pin
+    // the compression cutoff near the beginning of history.
+    {
+        auto mc = messages_->get_config();
+        mc.background_process_active = [this](std::string_view process_id) {
+            {
+                std::lock_guard lk(steer_mutex_);
+                const auto pending = std::find_if(
+                    pending_steer_messages_.begin(), pending_steer_messages_.end(),
+                    [&](const PendingSteerMessage& item) {
+                        return item.background_process_id == process_id;
+                    });
+                if (pending != pending_steer_messages_.end()) return true;
+            }
+            return BackgroundProcessManager::get_instance()
+                .get_process_info(std::string(process_id)).has_value();
+        };
+        messages_->set_config(mc);
     }
 
     // §18/§18.9 — at startup, refresh the MCP tool surface from the
@@ -3053,14 +3102,35 @@ void LLMClient::cancel() noexcept {
 // hold turn_mutex_ (or be inside a turn): run_one_turn() caches a
 // reference to messages_' array across cycles, so an unguarded compress
 // would dangle it.
+std::string LLMClient::current_tool_definitions_json() const {
+    return tool_filter_
+        ? ToolHandler::get_tool_definitions_filtered(*tool_filter_)
+        : ToolHandler::get_tool_definitions();
+}
+
+size_t LLMClient::estimate_request_tokens(const std::string& tool_definitions) const {
+    const size_t history_tokens = messages_ ? messages_->estimate_tokens() : 0;
+    // Match Messages::estimate_tokens()'s documented bytes/4 approximation.
+    // The small JSON field wrapper is intentionally negligible here; this is
+    // a pressure estimate, not a replacement for provider-reported usage.
+    return history_tokens + (tool_definitions.size() + 3) / 4;
+}
+
+size_t LLMClient::estimate_request_tokens(const json& tool_definitions) const {
+    return estimate_request_tokens(tool_definitions.dump());
+}
+
 CompressOutcome LLMClient::compress_now_unlocked() {
     if (!messages_) return CompressOutcome::NothingToCompress;
-    const size_t before_tokens = messages_->estimate_tokens();
+    const std::string tool_definitions = current_tool_definitions_json();
+    const size_t before_tokens = estimate_request_tokens(tool_definitions);
     auto result = messages_->compress();
+    const size_t after_tokens = estimate_request_tokens(tool_definitions);
     switch (result.outcome) {
     case CompressOutcome::Compressed:
         messages_->replace_messages(result.compressed_json);
-        if (sink_) sink_->on_compaction(before_tokens, messages_->estimate_tokens());
+        last_total_tokens_ = static_cast<int>(after_tokens);
+        if (sink_) sink_->on_compaction(before_tokens, after_tokens);
         LOG_INFO("[CONTEXT] Compressed successfully (host request).");
         break;
     case CompressOutcome::FallbackDeleted:
@@ -3069,7 +3139,8 @@ CompressOutcome LLMClient::compress_now_unlocked() {
         // on_compaction so host stats/UI don't go stale (hosts keying
         // success off on_compaction otherwise misreport this as a
         // failure even though the context shrank).
-        if (sink_) sink_->on_compaction(before_tokens, messages_->estimate_tokens());
+        last_total_tokens_ = static_cast<int>(after_tokens);
+        if (sink_) sink_->on_compaction(before_tokens, after_tokens);
         LOG_WARNING("[CONTEXT] Summary failed; oldest messages deleted as "
                     "fallback (host request). Context reduced without summary.");
         break;
@@ -3372,12 +3443,12 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
     // §Phase 14: SystemPromptBuilder::compose() is now a thin composer.
     // The host's full system_prompt (from AgentConfig) is taken verbatim
     // as the first section; the library appends ONLY the dynamic adders
-    // (MCP server status, tool definitions, skills catalog, session
+    // (MCP server status, skills catalog, session
     // memory, runtime stats). No identity / rules / workflow prose
     // lives in the library.
     //
     // §Phase 14 fix: refresh_mcp_tools() MUST happen BEFORE compose()
-    // so the MCP status prose and tool_definitions both reflect the
+    // so the MCP status prose and native tool definitions both reflect the
     // live tool surface. (Previously compose() ran first, then
     // refresh_mcp_tools() updated the JSON schema AFTER system_instruction
     // was already built — the MCP server status prose was never added
@@ -3392,9 +3463,8 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
         options.system_info_note = config_.system_info_note;
     }
 
-    // MCP server status prose. The MCP **tools** also appear in the
-    // JSON schema block below; this is the human-readable "what servers
-    // are connected and what they offer" summary.
+    // MCP server status prose. Callable schemas remain in the native
+    // request tools field; this is only the human-readable summary.
     if (mcp_manager_) {
         const auto connected = mcp_manager_->list_connected_servers();
         if (!connected.empty()) {
@@ -3420,17 +3490,6 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                 mcp_block << "\n";
             }
             options.mcp_servers = mcp_block.str();
-        }
-    }
-
-    // Live tool JSON schema (post-MCP-refresh). Empty if no tools are
-    // registered (degenerate — the agent has nothing to call).
-    {
-        std::string defs = tool_filter_
-            ? ToolHandler::get_tool_definitions_filtered(*tool_filter_)
-            : ToolHandler::get_tool_definitions();
-        if (!defs.empty() && defs != "[]") {
-            options.tool_definitions = std::move(defs);
         }
     }
 
@@ -3496,6 +3555,20 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
         Messages::stamp(sys_msg, "system");
         messages.push_back(std::move(sys_msg));
     }
+    // One-time migration for sessions written before tool schemas moved to
+    // native-request-only delivery. The system message remains pinned, but
+    // its obsolete duplicate schema block must not consume the window on
+    // every resumed turn.
+    if (!messages.empty() && messages[0].is_object() &&
+        messages[0].value("role", "") == "system" &&
+        messages[0].contains("content") && messages[0]["content"].is_string()) {
+        std::string content = messages[0]["content"].get<std::string>();
+        if (SystemPromptBuilder::stripLegacyToolDefinitions(content)) {
+            messages[0]["content"] = std::move(content);
+            LOG_INFO("[CONTEXT] Removed legacy duplicate tool schemas from "
+                     "the resumed system message");
+        }
+    }
     if (!user_message.empty()) {
         // §B19 fix: clean up a dangling tool result from an interrupted turn.
         // If the last message is a tool result, the previous turn ended mid-cycle
@@ -3548,9 +3621,11 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
     // BEFORE this turn's first API response, and 0 reads as "context
     // was reset" to the model (it wasn't; the message history persists
     // across turns). Seed from the live history estimate instead; the
-    // first real response replaces it with the provider's count.
-    last_total_tokens_ = messages_
-        ? static_cast<int>(messages_->estimate_tokens()) : 0;
+    // first real response replaces it with the provider's count. Include
+    // native tools as well as persistent messages so idle/manual compaction
+    // and the first turn start from the same full-request accounting.
+    last_total_tokens_ = static_cast<int>(
+        estimate_request_tokens(current_tool_definitions_json()));
     last_cached_tokens_ = 0;
     consecutive_compress_count_ = 0;  // §BUG-COMPRESS-LOOP
 
@@ -3700,17 +3775,16 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                 }
                 if (messages_) {
                     messages_->set_messages(messages);
-                    // §COMPRESS-REPORT-UNITS (2026-12-01): on_compaction's
-                    // after value is Messages::estimate_tokens(), so its
-                    // before value must use the same estimator. The provider's
-                    // last_total_tokens_ uses different accounting and made
-                    // host before → after bubbles compare unrelated numbers.
-                    const size_t before_tokens = messages_->estimate_tokens();
+                    // Compare full estimated requests on both sides: history
+                    // plus the native tool array. Provider usage later adds
+                    // exact transient/completion accounting, but there is no
+                    // artificial history-only before/after mismatch.
+                    const size_t before_tokens = estimate_request_tokens(tool_defs);
                     auto compress_result = messages_->compress();
                     if (compress_result.outcome == CompressOutcome::Compressed) {
                         messages_->replace_messages(compress_result.compressed_json);
                         messages = messages_->get_messages();
-                        const size_t after_tokens = messages_->estimate_tokens();
+                        const size_t after_tokens = estimate_request_tokens(tool_defs);
                         if (sink_) sink_->on_compaction(before_tokens, after_tokens);
                         LOG_INFO("[CONTEXT] Compressed successfully. Continuing...");
                     } else if (compress_result.outcome == CompressOutcome::FallbackDeleted) {
@@ -3718,7 +3792,7 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                         // still reduced the context — report it so host
                         // stats/UI stay in sync.
                         messages = messages_->get_messages();
-                        const size_t after_tokens = messages_->estimate_tokens();
+                        const size_t after_tokens = estimate_request_tokens(tool_defs);
                         if (sink_) sink_->on_compaction(before_tokens, after_tokens);
                         LOG_WARNING("[COMPRESS] Summary failed; oldest messages "
                                     "deleted as fallback. Continuing...");
@@ -3733,8 +3807,8 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                 // §CTX-ZERO-RESET: same seed after a compaction cycle — the
                 // estimate reflects the freshly reduced history rather than
                 // a bogus 0 for the post-compress status block.
-                last_total_tokens_ = messages_
-                    ? static_cast<int>(messages_->estimate_tokens()) : 0;
+                last_total_tokens_ = static_cast<int>(
+                    estimate_request_tokens(tool_defs));
                 last_cached_tokens_ = 0;
                 continue;
             }

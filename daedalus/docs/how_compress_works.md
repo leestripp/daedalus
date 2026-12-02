@@ -1,31 +1,26 @@
 # How Context Compression Works
 
-daedalus has a context compression system that keeps conversations manageable during long tasks. Its **configurable split** summarizes the oldest non-system messages while retaining the newest messages verbatim. The default is **80/20**: compress 80%, keep 20%.
+daedalus has a context compression system that keeps conversations manageable during long tasks. Its **configurable split** summarizes the oldest non-system history while retaining the newest history verbatim. The default is **80/20**: select approximately 80% of serialized history bytes (the same bytes/4 proxy used by the token estimator), keep the remaining 20%. Whole messages are never cut.
 
 MonkeyByte's Agent settings provide a slider and icarus's Agent settings provide a dropdown. Both offer **50%, 60%, 70%, 80%, and 90%** in the shared `compression_ratio_percent` setting. The percentage controls the old-history portion, not the 90%-of-tokens automatic trigger.
 
-The split is always moved forward when necessary to preserve complete tool-call chains. Correct provider message structure takes precedence over hitting the requested percentage exactly.
+The split moves forward when necessary to preserve complete tool-call chains, or backward to retain a genuinely active background process result that can still be finalized. Correct provider message structure and finalizable jobs take precedence over hitting the requested percentage exactly. Completed calls and stale/restored background placeholders are never skipped merely because they are large.
 
 ---
 
 ## Algorithm Overview
 
 ```
-BEFORE: [system, msg1, msg2, ..., msgN*0.8, msgN*0.8+1, ..., msgN]
-              ───────────────────────────────────────────────
-                 OLDER 80% (DEFAULT)      NEWER 20% (DEFAULT)
-                       ↓                       ↓
-                CONVERT TO PLAIN TEXT      KEEP INTACT
-                       ↓                       ↓
-                  PASS TO LLM             (stays in messages)
+BEFORE: [system, oldest whole messages ..., newest whole messages ...]
+              ─── about 80% of history bytes ─── ─── remaining 20% ───
+                       ↓                                      ↓
+                CONVERT TO PLAIN TEXT                    KEEP INTACT
+                       ↓                                      ↓
+                  PASS TO LLM                          (stays in messages)
                        ↓
                   GET SUMMARY
                        ↓
-AFTER:  [system, user(summary), msgN*0.8+1, ..., msgN]
-            ───────   ──────────────   ─────────────────
-            SYSTEM    OLDER 80%        NEWER 20% KEPT
-                      SUMMARIZED
-                      (replaced)
+AFTER:  [system, user(summary), retained recent suffix]
 ```
 
 | Region | Action | Why |
@@ -57,32 +52,26 @@ If we split between these two, the tool result becomes orphaned (its tool_call_i
 ### Algorithm
 
 ```cpp
-// 1. Calculate the requested split from the configured ratio.
-size_t target = static_cast<size_t>(total_non_system * config_.compress_ratio);
+// 1. Measure every non-system message using the same serialized JSON
+//    bytes/4 proxy as estimate_tokens(). Select the smallest whole-message
+//    prefix reaching ratio * total_history_bytes.
+target = whole_message_prefix_reaching(config_.compress_ratio * total_bytes);
 
-// 2. Find every tool_call id in the candidate compressed prefix.
-std::unordered_set<std::string> prefix_tool_call_ids;
-for (size_t i = 1; i <= target && i < messages_.size(); ++i) {
-    if (messages_[i] is an assistant with tool_calls) {
-        prefix_tool_call_ids.insert(each tool_call id);
-    }
-}
+// 2. Extend the prefix FORWARD until every result paired with one of its
+//    assistant tool_calls is also selected. Never orphan a role=tool result.
 
-// 3. Extend the prefix FORWARD until every result paired with one of
-//    those calls is also inside it. Never leave a role=tool result in
-//    the retained suffix without its assistant parent.
-while (a matching result lies beyond target) {
-    target = absolute index of that result;
-}
+// 3. Move the cutoff BACKWARD before an assistant/tool chain containing a
+//    status="background" result only while its process is genuinely live
+//    or has a queued completion. A restored stale placeholder is eligible
+//    for summarization and cannot pin the cutoff forever.
 
-// 4. Both split_messages() and get_compression_indices() use this same
-//    compute_safe_split() result.
-return std::min(target, total_non_system);
+// 4. split_messages() and get_compression_indices() share this result.
+return target; // count of selected non-system messages
 ```
 
 ### Edge Case: Insufficient Safe Split
 
-If a tool chain crosses the requested boundary, the split moves forward beyond the configured target. The effective compressed percentage can therefore be higher than requested. This is intentional: always preserve a valid chain rather than an exact percentage.
+If a tool chain crosses the requested boundary, the split moves forward beyond the configured target. A live background chain can instead move it backward. The effective compressed percentage can therefore differ from the setting. This is intentional: preserve a valid chain and a finalizable background result rather than an exact percentage. The compression log reports selected message counts plus selected/retained serialized bytes.
 
 ---
 
@@ -103,6 +92,8 @@ If a tool chain crosses the requested boundary, the split moves forward beyond t
    │
    ├── Build compression prompt
    └── call_llm_for_summary(prompt), up to 3 attempts
+       (fresh request: one user message, no chat history or tool schemas;
+        the complete selected plain-text prefix is sent without size skipping)
 
 4. IF LLM SUCCEEDS
    │
@@ -284,7 +275,7 @@ struct MessageCompressionConfig {
     size_t max_context_size = 1000000;     // API token limit
     float compress_threshold = 0.9f;       // Trigger at 90%
     size_t max_compress_output = 1500;     // Max tokens in summary
-    float compress_ratio = 0.80f;          // Default: compress first 80%, keep last 20%
+    float compress_ratio = 0.80f;          // Oldest 80% of history bytes; keep recent 20%
     std::string model = "MiniMax-M2.7";
     std::string api_url;
     std::string api_key;
@@ -313,16 +304,10 @@ struct MessageCompressionConfig {
 
 ```cpp
 get_compression_indices():
-    total_non_system = messages_.size() - 1  // exclude system
-    target_split = total_non_system * config_.compress_ratio
-    
-    // Find tool_call_ids in target middle range
-    prefix_tool_call_ids = {tool_call_ids from assistants in [1, target_split]}
-    
-    // Check if any tool result in [1, target_split] references prefix_tool_call_ids
-    // If so, adjust safe_split_point before that tool result
-    
-    return (1, 1 + safe_split_point)  // start=1, end=exclusive
+    // Prefix [1, end) is selected by serialized history bytes, not by
+    // message count. Adjust only at whole-message safe boundaries as above.
+    target = compute_safe_split()
+    return (1, 1 + target)  // start=1, end=exclusive
 ```
 
 ### Step 2: Summarize First, Delete After
@@ -359,6 +344,14 @@ four endings (`Compressed`, `NothingToCompress`, `FallbackDeleted`,
 `Failed`). Callers fire `on_compaction()` for both `Compressed` and
 `FallbackDeleted` — the fallback delete is a real context reduction and
 hosts must see it — and do not schedule a retry after a fallback delete.
+
+---
+
+## Request overhead and provider-specific summarization
+
+Compaction before/after estimates include both persistent history and the native request tool-schema bytes. Tool JSON is sent only in the native `tools` field; it is not duplicated into the persistent system prompt. Resumed sessions remove the legacy duplicate schema block once. This keeps fixed request overhead visible instead of attributing it to conversation history.
+
+The summarization HTTP request is independent of the ongoing chat: it contains one user prompt, no previous `messages` array and no tool schemas. Provider plugins can shape that request. For Strata, Daedalus sends `strata_checkpoint: false` and disables Qwen thinking for the one-shot summary so the request does not create conversation checkpoints or consume its entire output budget on `reasoning_content`.
 
 ---
 
@@ -480,7 +473,7 @@ The summary rides inside a synthetic leading **user** message:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `compress_threshold` | 0.9 | Trigger auto-compress at 90% |
-| `compress_ratio` | 0.80 | Compress first 80%, keep last 20%; selectable 0.50–0.90 in 0.10 steps |
+| `compress_ratio` | 0.80 | Select oldest 80% of serialized history bytes, keep recent 20%; selectable 0.50–0.90 in 0.10 steps |
 | `max_compress_output` | 1500 | Max tokens in LLM summary |
 | `compression_timeout` | 30 | Base seconds per LLM attempt; 3 attempts use base, 2x, 4x (default 30s/60s/120s) |
 

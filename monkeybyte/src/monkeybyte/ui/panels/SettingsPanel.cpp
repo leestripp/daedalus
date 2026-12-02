@@ -1397,7 +1397,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     compression_scale->set_value_pos(Gtk::PositionType::RIGHT);
     compression_scale->set_value(registry.get_compression_ratio_percent());
     compression_scale->set_tooltip_text(
-        "Percentage of old history to summarize (50–90%, in steps of 10). "
+        "Percentage of old history tokens to summarize (50–90%, in steps of 10). "
         "The remaining recent history is kept intact.");
     compression_scale->signal_value_changed().connect(
         [this, compression_scale] {
@@ -1414,10 +1414,10 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
             });
             signal_agent_config_changed_.emit();
         });
-    box->append(*field_row("Old history to compress (%)", *compression_scale));
+    box->append(*field_row("Old history tokens to compress (%)", *compression_scale));
     auto* compression_hint = Gtk::make_managed<Gtk::Label>(
-        "Default 80/20: summarize 80%, keep 20%. The safe split may move "
-        "forward to preserve complete tool-call chains.");
+        "Default 80/20: summarize about 80% of history tokens, keep 20%. "
+        "The safe split may move to preserve complete tool calls and live jobs.");
     compression_hint->set_halign(Gtk::Align::START);
     compression_hint->set_wrap(true);
     compression_hint->add_css_class("dim-label");

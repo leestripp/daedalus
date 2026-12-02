@@ -83,6 +83,24 @@ json make_msg(const std::string& role, const std::string& content) {
     return json{{"role", role}, {"content", content}};
 }
 
+// Independent expected-value helper for the token-based split contract.
+// Returns the COUNT of selected non-system messages (not an absolute index).
+size_t expected_token_prefix(const json& history, float ratio) {
+    size_t total_bytes = 0;
+    for (size_t i = 1; i < history.size(); ++i) {
+        total_bytes += history[i].dump().size();
+    }
+    const auto target = static_cast<size_t>(std::ceil(
+        static_cast<long double>(total_bytes) * ratio));
+    size_t count = 0;
+    size_t selected = 0;
+    while (count + 1 < history.size() && selected < target) {
+        selected += history[count + 1].dump().size();
+        ++count;
+    }
+    return count;
+}
+
 // ============================================================================
 // Test Suite: Message Addition
 // ============================================================================
@@ -248,8 +266,8 @@ TEST_SUITE("Split Messages - Basic Split") {
         
         // NEW 70/30 split: prefix=1 (system), middle=4 (first 70%), suffix=2 (last 30%)
         CHECK(prefix_size == 1);    // system only
-        CHECK(middle_size == 4);    // first 70% of non-system
-        CHECK(suffix_size == 2);   // last 30% of non-system
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));    // first 70% of non-system
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);   // last 30% of non-system
         cleanup_test_project(proj);
     }
 
@@ -273,8 +291,8 @@ TEST_SUITE("Split Messages - Basic Split") {
         
         // NEW 50/50 split: prefix=1, middle=2, suffix=2
         CHECK(prefix_size == 1);     // system only
-        CHECK(middle_size == 2);     // first half of non-system
-        CHECK(suffix_size == 2);     // second half of non-system
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));     // first half of non-system
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);     // second half of non-system
         cleanup_test_project(proj);
     }
     
@@ -297,8 +315,8 @@ TEST_SUITE("Split Messages - Basic Split") {
         
         // NEW 70/30 split: prefix=1, middle=2, suffix=1
         CHECK(prefix_size == 1);     // system only
-        CHECK(middle_size == 2);     // first 70% of non-system
-        CHECK(suffix_size == 1);     // last 30% of non-system
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));     // first 70% of non-system
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);     // last 30% of non-system
         cleanup_test_project(proj);
     }
     
@@ -320,8 +338,8 @@ TEST_SUITE("Split Messages - Basic Split") {
         
         // NEW 50/50 split: prefix=1 (system), middle=1, suffix=1
         CHECK(prefix_size == 1);
-        CHECK(middle_size == 1);
-        CHECK(suffix_size == 1);
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);
         cleanup_test_project(proj);
     }
 }
@@ -358,8 +376,8 @@ TEST_SUITE("Split Messages - Custom Config") {
         
         // NEW 70/30 split: prefix=1 (system), middle=4 (first 70%), suffix=3 (last 30%)
         CHECK(prefix_size == 1);    // system only
-        CHECK(middle_size == 4);    // first 70% of non-system
-        CHECK(suffix_size == 3);   // last 30% of non-system
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));    // first 70% of non-system
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);   // last 30% of non-system
         cleanup_test_project(proj);
     }
 
@@ -387,8 +405,8 @@ TEST_SUITE("Split Messages - Custom Config") {
         
         // NEW 70/30 split: prefix=1 (system), middle=6, suffix=3
         CHECK(prefix_size == 1);     // system only
-        CHECK(middle_size == 6);     // first 70% of non-system
-        CHECK(suffix_size == 3);     // last 30% of non-system
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));     // first 70% of non-system
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);     // last 30% of non-system
         cleanup_test_project(proj);
     }
     
@@ -416,8 +434,8 @@ TEST_SUITE("Split Messages - Custom Config") {
         
         // NEW 70/30 split: prefix=1 (system), middle=6 (first 70%), suffix=3 (last 30%)
         CHECK(prefix_size == 1);     // system only
-        CHECK(middle_size == 6);     // first 70% of non-system
-        CHECK(suffix_size == 3);     // last 30% of non-system
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));     // first 70% of non-system
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);     // last 30% of non-system
         cleanup_test_project(proj);
     }
 }
@@ -587,8 +605,8 @@ TEST_SUITE("Edge Cases") {
         
         // NEW 50/50 split: 2 non-system → 1 middle, 1 suffix
         CHECK(prefix_size == 1);
-        CHECK(middle_size == 1);
-        CHECK(suffix_size == 1);
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);
         cleanup_test_project(proj);
     }
     
@@ -609,8 +627,8 @@ TEST_SUITE("Edge Cases") {
         
         // NEW 70/30 split: prefix=1 (system), middle=70, suffix=30
         CHECK(prefix_size == 1);
-        CHECK(middle_size == 70);
-        CHECK(suffix_size == 30);
+        CHECK(middle_size == expected_token_prefix(msgs.get_messages(), msgs.get_config().compress_ratio));
+        CHECK(suffix_size == msgs.get_messages().size() - 1 - middle_size);
         cleanup_test_project(proj);
     }
 }
@@ -1915,7 +1933,7 @@ TEST_SUITE("Compression Regression - Safe Split with Tool Calls") {
 
         // 70% of 100 = 70, so end = 1 + 70 = 71
         CHECK(start == 1);
-        CHECK(end == 71);
+        CHECK(end == 1 + expected_token_prefix(test_msgs, 0.70f));
 
         cleanup_test_project(proj);
     }
@@ -1951,8 +1969,9 @@ TEST_SUITE("Compression Regression - Safe Split with Tool Calls") {
         // 70% of 100 = 70, so end should be ~71
         // All 20 tool call messages are in the first 20, well within 70%
         CHECK(start == 1);
-        CHECK(end >= 70);
-        CHECK(end <= 72);
+        const size_t expected = 1 + expected_token_prefix(test_msgs, 0.70f);
+        CHECK(end >= expected);
+        CHECK(end <= expected + 1);
 
         cleanup_test_project(proj);
     }
@@ -1986,7 +2005,7 @@ TEST_SUITE("Configurable Compression Ratio") {
         msgs.set_messages(history);
         const auto [start, end] = msgs.get_compression_indices();
         CHECK(start == 1);
-        CHECK(end == 81);  // 80 non-system messages, exclusive end
+        CHECK(end == 1 + expected_token_prefix(history, 0.80f));
         cleanup_test_project(proj);
     }
 
@@ -2007,9 +2026,35 @@ TEST_SUITE("Configurable Compression Ratio") {
             msgs.set_messages(history);
             const auto [start, end] = msgs.get_compression_indices();
             CHECK(start == 1);
-            CHECK(end == static_cast<size_t>(percent + 1));
+            CHECK(end == 1 + expected_token_prefix(
+                history, static_cast<float>(percent) / 100.0f));
             cleanup_test_project(proj);
         }
+    }
+
+    TEST_CASE("Token-skewed history cannot hide a huge result in the recent suffix") {
+        auto proj = create_test_project();
+        MessageCompressionConfig config;
+        config.compress_ratio = 0.90f;
+        config.auto_flush_enabled = false;
+        config.debug_output = false;
+        Messages msgs(proj / ".daedalus" / "daedalus", config);
+
+        json history = json::array({make_msg("system", "System prompt")});
+        for (int i = 0; i < 100; ++i) {
+            history.push_back(make_msg("user", "small"));
+        }
+        // By message count this one recent result would be retained by a 90%
+        // split, preserving almost all tokens. Token-based selection must
+        // cross the message boundary and include it in the summary input.
+        history.push_back(make_msg("tool", std::string(40000, 'X')));
+        msgs.set_messages(history);
+
+        const auto [start, end] = msgs.get_compression_indices();
+        CHECK(start == 1);
+        CHECK(end == history.size());
+        CHECK(end - 1 == expected_token_prefix(history, 0.90f));
+        cleanup_test_project(proj);
     }
 
     TEST_CASE("Every supported percentage extends across a straddling tool pair") {
@@ -2133,6 +2178,34 @@ TEST_SUITE("Background Placeholder Compression") {
         const auto [final_start, final_end] = msgs.get_compression_indices();
         CHECK(final_start == 1);
         CHECK(final_end > end);
+        cleanup_test_project(proj);
+    }
+
+    TEST_CASE("stale background placeholder releases the compression cutoff") {
+        auto proj = create_test_project();
+        MessageCompressionConfig config;
+        config.compress_ratio = 0.90f;
+        config.auto_flush_enabled = false;
+        config.debug_output = false;
+        config.background_process_active = [](std::string_view id) {
+            return id != "restored_bg";
+        };
+        Messages msgs(proj / ".daedalus" / "daedalus", config);
+
+        json history = json::array({make_msg("system", "System prompt")});
+        history.push_back(background_tool_call("restored-call"));
+        history.push_back(background_tool_result(
+            "restored-call",
+            R"({"status":"background","process_id":"restored_bg"})"));
+        for (int i = 0; i < 30; ++i) {
+            history.push_back(make_msg("user", "Later " + std::to_string(i)));
+        }
+        msgs.set_messages(history);
+
+        const auto [start, end] = msgs.get_compression_indices();
+        CHECK(start == 1);
+        CHECK(end > 2); // restored_bg cannot pin the split at the first call
+        CHECK(end == 1 + expected_token_prefix(history, 0.90f));
         cleanup_test_project(proj);
     }
 }

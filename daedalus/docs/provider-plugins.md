@@ -1,7 +1,7 @@
 # Provider Plugins
 
 daedalus talks to LLM providers through a **plugin system**. Each provider
-(MiniMax, Moonshot AI/Kimi, LM Studio, generic OpenAI-compatible, or your
+(MiniMax, Moonshot AI/Kimi, LM Studio, Strata, generic OpenAI-compatible, or your
 own) is described by a `ProviderPlugin` that encapsulates everything that
 differs between providers, while `LLMClient` remains the single engine
 (retry/backoff, compression triggers, size caps, token accounting, tool
@@ -37,6 +37,7 @@ The active plugin for a running session is logged
 | `openai-compatible` (default) | — (fallback) | `stream_options.include_usage` when streaming; classic SSE parser; classic error mapping. |
 | `minimax` | name `minimax`, host containing `minimax` | Adds `reasoning_split: true` (§BUG-MINIMAX-105) and `stream_options.continuous_usage_stats`; static M3/M2.x context-size table. |
 | `moonshot` | name `moonshot`, host containing `moonshot` or `kimi` | Forces `temperature = 1.0` for K3.1 Pro, `kimi-k2.7-code`, and the constrained Kimi Code IDs; sends `prompt_cache_key` from the agent name; static table for the pay-as-you-go platform (`api.moonshot.ai`/`api.moonshot.cn`: `kimi-k3.1-pro[-highspeed]`, `kimi-k3`, k2.x, moonshot-v1) **and** Kimi Code (`api.kimi.com`/`api.kimi.ai` `/coding/v1`: `k3.1-pro[-highspeed]`, `k3`, `k3-256k`, `kimi-for-coding[-highspeed]`). |
+| `strata` | name `strata`, host containing `strata` | `requires_auth() = false`; Qwen3.8-Flash-Next discovery is marked reasoning-capable and exposes **None / Low / High** (`High` maps to 0.1.x's `xhigh` alias). Standalone compression sends `strata_checkpoint: false` plus `chat_template_kwargs.enable_thinking: false`, preventing checkpoint retention and empty reasoning-only summaries. |
 | `lmstudio` | name `lmstudio`, loopback hosts (`localhost`, `127.0.0.1`) | `requires_auth() = false`; strips extension fields (`reasoning_split`, `prompt_cache_key`, `thinking`, `reasoning_effort`) so local servers get a plain OpenAI payload, **but** forces `stream_options.include_usage` when streaming — token accounting and auto-compression depend on the usage chunk; no static model table (discovery is the source of truth). |
 
 ## The hook interface
@@ -53,7 +54,7 @@ The active plugin for a running session is logged
 | `requires_auth()` | `true` | `false` for key-less providers (e.g. local LM Studio). |
 | `known_models()` | `{}` | Static model table; empty = discovery is the source of truth. |
 | `context_size_for(model_id)` | `0` (unknown) | Context window lookup; consulted by `SettingsStore::get_max_context_size_for_model()` after the user-set value and before the legacy built-in map. |
-| `mutate_chat_payload(payload, ctx)` | no-op | Shape the request before send (thinking switches, cache keys, stripping). `ctx` carries model id/name, provider, base URL, `cache_key` (agent name), stream flag, temperature, and the host-selected `thinking_level`. |
+| `mutate_chat_payload(payload, ctx)` | no-op | Shape the request before send (thinking switches, cache keys, stripping). `ctx` carries model id/name, provider, base URL, `cache_key` (agent name), stream flag, `one_shot` flag, temperature, and the host-selected `thinking_level`. |
 | `clamp_temperature(model_id, t)` | `t` | Force model-specific sampling constraints. **Applies to BOTH request paths** — the main chat path (`LLMClient::run_agent_cycle`) and the compression summary path (LLMClient clamps before writing `MessageCompressionConfig::temperature`; see §BUG-COMPRESS-TEMP below). |
 | `sanitize_history(messages)` | no-op | Enforce conversation rules before send. |
 | `create_stream_parser(sink)` | `nullptr` | SSE parser for streaming requests (see below). |

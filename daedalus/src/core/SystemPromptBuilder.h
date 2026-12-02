@@ -44,7 +44,9 @@ struct SystemPromptOptions {
 
     // The library-generated, dynamic sections (all formatted by the library):
 
-    // JSON Schema dump of the live tool surface (ToolHandler::get_tool_definitions()).
+    // Deprecated compatibility input. Native chat requests already carry the
+    // complete tool surface in their `tools` field; compose() deliberately
+    // does not duplicate these schemas into the persistent system message.
     std::string tool_definitions;
 
     // §Phase 14: Active MCP server status (name + transport + tool list).
@@ -96,8 +98,14 @@ public:
     /// `# Available Skills\n<catalog>\n\n" + load_skill instruction.
     static std::string getAvailableSkillsSection(const std::string& skills);
 
-    /// `# Tool Definitions (JSON Schema)\n\`\`\`json\n<defs>\n\`\`\``.
+    /// Legacy formatter retained for focused migration tests. New prompts do
+    /// not call it: schemas belong only in the native request `tools` field.
     static std::string getToolDefinitionsSection(const std::string& tool_defs);
+
+    /// Remove the legacy duplicated schema block from a resumed system
+    /// message. Returns true only when a complete, well-formed block was
+    /// removed; malformed/truncated content is left untouched.
+    static bool stripLegacyToolDefinitions(std::string& prompt);
 
     /// `# Active MCP Servers\n<status>` — names, transports, and tool list per server.
     static std::string getMcpServersSection(const std::string& status);

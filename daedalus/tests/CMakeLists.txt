@@ -1360,6 +1360,21 @@ target_link_libraries(daedalus_provider_lmstudio_plugin_tests PRIVATE
 )
 add_test(NAME provider_lmstudio_plugin_tests COMMAND daedalus_provider_lmstudio_plugin_tests)
 
+# Strata: one-shot compression and Qwen3.8 thinking-level integration.
+add_executable(daedalus_provider_strata_plugin_tests
+    test_provider_strata_plugin.cpp
+)
+target_include_directories(daedalus_provider_strata_plugin_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
+    ${nlohmann_json_INCLUDE_DIR}
+)
+target_link_libraries(daedalus_provider_strata_plugin_tests PRIVATE
+    daedalus
+    pthread
+)
+add_test(NAME provider_strata_plugin_tests COMMAND daedalus_provider_strata_plugin_tests)
+
 # §ThinkingLevel: user-selectable thinking levels (Moonshot effort +
 # on/off, MiniMax M3 on/off, LmStudio stripping, capability matrix).
 add_executable(daedalus_thinking_levels_tests

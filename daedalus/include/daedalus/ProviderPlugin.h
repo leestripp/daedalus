@@ -63,6 +63,9 @@ struct ProviderChatContext {
                               ///< caches (e.g. Moonshot prompt_cache_key);
                               ///< empty = don't send one
     bool        stream = true;
+    /// Standalone work such as history summarization, not a chat turn.
+    /// Providers with conversation caches use this to avoid retaining it.
+    bool        one_shot = false;
     double      temperature = 0.0;
     /// Host-selected thinking level. Default = send nothing. Plugins map
     /// supported levels to provider parameters and ignore the rest.

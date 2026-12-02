@@ -273,6 +273,7 @@ set(API_SOURCES
 	src/api/providers/MiniMaxPlugin.cpp        # §ProviderPlugins Phase 3
 	src/api/providers/MoonshotPlugin.cpp       # §ProviderPlugins Phase 4
 	src/api/providers/LmStudioPlugin.cpp       # §ProviderPlugins Phase 5
+	src/api/providers/StrataPlugin.cpp         # Strata one-shot + thinking levels
 )
 
 set(MCP_SOURCES

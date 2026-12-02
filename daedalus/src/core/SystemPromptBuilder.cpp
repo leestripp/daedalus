@@ -78,6 +78,30 @@ std::string SystemPromptBuilder::getToolDefinitionsSection(const std::string& to
     return oss.str();
 }
 
+bool SystemPromptBuilder::stripLegacyToolDefinitions(std::string& prompt) {
+    static constexpr std::string_view marker =
+        "# Tool Definitions (JSON Schema)\n```json\n";
+    const size_t marker_pos = prompt.find(marker);
+    if (marker_pos == std::string::npos) return false;
+
+    const size_t schema_pos = marker_pos + marker.size();
+    const size_t fence_pos = prompt.find("\n```", schema_pos);
+    if (fence_pos == std::string::npos) return false;
+
+    size_t erase_begin = marker_pos;
+    size_t erase_end = fence_pos + 4;  // newline plus the three backticks
+    // compose() joins sections with a blank line. Consume exactly one of
+    // those joins so stripping the block does not accumulate whitespace.
+    if (prompt.compare(erase_end, 2, "\n\n") == 0) {
+        erase_end += 2;
+    } else if (erase_begin >= 2 &&
+               prompt.compare(erase_begin - 2, 2, "\n\n") == 0) {
+        erase_begin -= 2;
+    }
+    prompt.erase(erase_begin, erase_end - erase_begin);
+    return true;
+}
+
 std::string SystemPromptBuilder::getMcpServersSection(const std::string& status) {
     if (status.empty()) return "";
     return "# Active MCP Servers\n" + status;
@@ -271,17 +295,16 @@ std::string SystemPromptBuilder::compose(const SystemPromptOptions& options) {
 
     // 3. Active MCP servers — names + transports + tools. Built by the
     //    caller from McpServerManager::list_connected_servers() and
-    //    get_all_tools(). The MCP **tools** also appear in the next section
-    //    (tool_definitions JSON schema); this is the human-readable "what
-    //    servers are connected and what they offer" summary.
+    //    get_all_tools(). This is only the human-readable connection summary;
+    //    callable schemas are sent once in the native request tools field.
     if (!options.mcp_servers.empty()) {
         sections.push_back(getMcpServersSection(options.mcp_servers));
     }
 
-    // 4. Tool JSON schema — the live tool surface.
-    if (!options.tool_definitions.empty()) {
-        sections.push_back(getToolDefinitionsSection(options.tool_definitions));
-    }
+    // 4. Tool schemas are intentionally NOT appended here. Every supported
+    //    chat provider receives them through the request's native `tools`
+    //    field. Repeating the same JSON in this persistent message doubled
+    //    fixed overhead and, with full MCP, consumed most of a 128K window.
 
     // 5. Active skills (currently loaded) — SUMMARY (table of name + description).
     //    Full SKILL.md content is fetched on demand via the get_skill_context tool.

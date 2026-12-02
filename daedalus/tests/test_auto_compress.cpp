@@ -679,6 +679,55 @@ TEST_CASE("compression request carries provider-clamped temperature") {
 }
 
 
+TEST_CASE("Strata compression is an independent non-thinking one-shot request") {
+    CompressionFakeServer server;
+    fs::path home = make_temp_home("strata-one-shot");
+    {
+        auto store = daedalus::SettingsStore::for_home(home);
+        daedalus::ProviderConfig p;
+        p.name = "strata";
+        p.host = server.base_url();
+        p.chat_endpoint = "/v1/chat/completions";
+        p.plugin = "strata";
+        store.upsert_provider(p);
+
+        daedalus::ModelConfig m;
+        m.name = "qwen";
+        m.provider = "strata";
+        m.model_id = "qwen3.8-flash-next-iq3_xxs";
+        m.max_context_size = 10000;
+        store.upsert_model(m);
+        store.set_default_model_name("qwen");
+    }
+
+    fs::path project = home / "project";
+    fs::create_directories(project);
+    daedalus::AgentConfig cfg;
+    cfg.project_root = project;
+    cfg.daedalus_home = home;
+    cfg.session_id = "strata-one-shot-e2e";
+    cfg.stream = false;
+    cfg.memory_enabled = true;
+    cfg.mcp_enabled = false;
+    cfg.thinking_level = daedalus::ThinkingLevel::High;
+    seed_history(project, 12);
+
+    daedalus::Agent agent(std::move(cfg), nullptr);
+    agent.initialize();
+    agent.submit_user_message("hello");
+    agent.run_one_turn();
+    agent.shutdown();
+
+    REQUIRE(server.compression_requests() == 1);
+    const json body = json::parse(server.last_compression_body());
+    CHECK(body.value("strata_checkpoint", true) == false);
+    REQUIRE(body.contains("chat_template_kwargs"));
+    CHECK(body["chat_template_kwargs"].value("enable_thinking", true) == false);
+    CHECK(!body.contains("reasoning_effort"));
+    fs::remove_all(home);
+}
+
+
 TEST_CASE("Agent::compress_context triggers compression below threshold") {
     // §AutoCompress: host-facing trigger. Usage stays LOW (100/100000), so
     // the 90% auto-trigger can never fire — compression happens only
@@ -816,6 +865,7 @@ TEST_CASE("Agent::compress_context compresses immediately when idle") {
         // outweighs the removed stub messages). Message-count shrink is
         // asserted on the transcript below.
         CHECK(sink->errors.empty());
+        CHECK(agent.stats().total_tokens == sink->compactions[0].after);
     }
     CHECK(server.compression_requests() == 1);
     CHECK(server.main_requests() == 3);   // no extra turn was run
@@ -829,9 +879,12 @@ TEST_CASE("Agent::compress_context compresses immediately when idle") {
         std::ifstream f(transcript);
         const json history = json::parse(f);
         REQUIRE(history.size() >= 2);
-        // Eight messages before compression (including context-status):
-        // seven non-system at 50% -> three removed, four retained + summary.
-        CHECK(history.size() == 6);  // system + summary + four retained
+        // Token-based selection may cross a message-count midpoint when a
+        // serialized message is larger than its siblings. Require a real
+        // reduction and the valid system + summary + recent-suffix shape,
+        // rather than the obsolete exact 50%-by-count result.
+        CHECK(history.size() < 8);
+        REQUIRE(history.size() >= 2);
         CHECK(history[0].value("role", "") == "system");
         CHECK(history[1].value("role", "") == "user");
     }

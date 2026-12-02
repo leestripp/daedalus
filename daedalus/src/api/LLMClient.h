@@ -213,6 +213,13 @@ private:
     ///        see it (§COMPRESS-REPORT).
     CompressOutcome compress_now_unlocked();
 
+    // The native request tool array is the only schema source. Include its
+    // serialized size when estimating request pressure so history-only
+    // estimates cannot masquerade as full-context before/after measurements.
+    std::string current_tool_definitions_json() const;
+    size_t estimate_request_tokens(const std::string& tool_definitions) const;
+    size_t estimate_request_tokens(const json& tool_definitions) const;
+
     // §fix (2026-07-30, hardened 2026-08-01): circuit breaker for repeated
     // FATAL API errors. EVERY fatal-classified cycle increments the counter
     // (not just identical signatures — alternating 400 shapes each inject a
