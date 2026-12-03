@@ -1435,6 +1435,10 @@ void test_model_bridge_thinking_levels() {
     add("code31", "https://api.kimi.com/coding/v1", "", "k3.1-pro");
     add("code31hs", "https://api.kimi.ai/coding/v1", "", "k3.1-pro-highspeed");
     add("plain", "https://api.example.com", "", "gpt-x");    // openai-compatible
+    // Exact pre-Strata saved-row shape: the generic plugin was pinned before
+    // the Strata plugin existed, and the local host has no "strata" substring.
+    add("strata", "http://ubuntu-pc:8083", "openai-compatible",
+        "qwen3.8-flash-next-iq3_xxs");
 
     const auto mm = mb::supported_thinking_levels(registry, prompts, "mm - MiniMax-M3");
     check(mm.size() == 1 && mm[0] == ThinkingLevel::None, "MiniMax-M3 offers None");
@@ -1457,6 +1461,13 @@ void test_model_bridge_thinking_levels() {
                   levels[1] == ThinkingLevel::High && levels[2] == ThinkingLevel::Max,
               std::string(display) + " offers Low/High/Max");
     }
+
+    const auto strata = mb::supported_thinking_levels(
+        registry, prompts, "strata - qwen3.8-flash-next-iq3_xxs");
+    check(strata == std::vector<ThinkingLevel>({ThinkingLevel::None,
+                                                ThinkingLevel::Low,
+                                                ThinkingLevel::High}),
+          "legacy generic Strata row offers None/Low/High");
 
     check(mb::supported_thinking_levels(registry, prompts, "plain - gpt-x").empty(),
           "openai-compatible model has no levels");

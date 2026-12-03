@@ -140,7 +140,14 @@ std::shared_ptr<ProviderPlugin> plugin_for_row(std::string_view hint,
                                                std::string_view host)
 {
     if (!hint.empty()) {
-        if (auto pl = ProviderRegistry::plugin_for_name(hint)) return pl;
+        if (auto pl = ProviderRegistry::plugin_for_name(hint)) {
+            // Compatibility for providers saved before Strata existed: their
+            // explicit generic hint must not hide the now-specific plugin.
+            // Other generic pins (notably Ollama/loopback) remain authoritative.
+            if (hint != "openai-compatible" ||
+                ProviderRegistry::resolve(name, host)->name() != "strata")
+                return pl;
+        }
     }
     return ProviderRegistry::resolve(name, host);
 }

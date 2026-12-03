@@ -131,8 +131,15 @@ supported_thinking_levels(daedalus::SettingsStore& store,
     // Mirror daedalus's plugin_for_row: explicit hint, then name/host
     // auto-detect (resolve always falls back to openai-compatible).
     std::shared_ptr<daedalus::ProviderPlugin> plugin;
-    if (!p->plugin.empty())
+    if (!p->plugin.empty()) {
         plugin = daedalus::ProviderRegistry::plugin_for_name(p->plugin);
+        // Providers created before Strata was registered may have the generic
+        // plugin pinned explicitly. Let that legacy value rediscover Strata,
+        // but keep it pinned for Ollama/other intentionally generic hosts.
+        if (p->plugin == "openai-compatible" && plugin &&
+            daedalus::ProviderRegistry::resolve(p->name, p->host)->name() == "strata")
+            plugin.reset();
+    }
     if (!plugin)
         plugin = daedalus::ProviderRegistry::resolve(p->name, p->host);
     return plugin->supported_thinking_levels(m->model_id);

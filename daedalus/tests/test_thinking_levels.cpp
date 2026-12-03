@@ -16,6 +16,7 @@
 //       rebuilding the client.
 //   T8. Moonshot K3.1 Pro/Highspeed: Low/High/Max on platform and Kimi
 //       Code, always top-level reasoning_effort; None/Default send nothing.
+//   T9. Pre-Strata generic provider rows rediscover Strata capabilities.
 
 #include <filesystem>
 #include <iostream>
@@ -332,6 +333,30 @@ void test_t7_runtime_toggle() {
     std::cout << "[ok] T7: runtime thinking-level toggle\n";
 }
 
+void test_t9_legacy_strata_row() {
+    const auto scratch = std::filesystem::temp_directory_path() /
+                         "thinking-levels-t9-strata";
+    std::filesystem::create_directories(scratch);
+
+    AppConfig cfg;
+    cfg.model            = "qwen3.8-flash-next-iq3_xxs";
+    cfg.provider         = "strata";
+    cfg.base_url         = "http://ubuntu-pc:8083";
+    cfg.plugin           = "openai-compatible";
+    cfg.memory_disabled  = true;
+    cfg.target_directory = scratch.string();
+
+    LLMClient client(cfg);
+    EXPECT(client.supported_thinking_levels() ==
+           std::vector<ThinkingLevel>({ThinkingLevel::None,
+                                       ThinkingLevel::Low,
+                                       ThinkingLevel::High}));
+
+    std::error_code ec;
+    std::filesystem::remove_all(scratch, ec);
+    std::cout << "[ok] T9: legacy generic Strata provider row\n";
+}
+
 } // namespace
 
 int main() {
@@ -343,6 +368,7 @@ int main() {
     test_t6_capability_query();
     test_t7_runtime_toggle();
     test_t8_moonshot_k31();
+    test_t9_legacy_strata_row();
     if (failures > 0) {
         std::cerr << failures << " failure(s)\n";
         return 1;

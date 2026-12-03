@@ -278,9 +278,17 @@ static LastToolCall find_last_tool_call(const json& messages,
 // label/host; unknown names fall back to auto-detect with a warning.
 static std::shared_ptr<daedalus::ProviderPlugin> resolve_provider_plugin(const AppConfig& c) {
     if (!c.plugin.empty()) {
-        if (auto p = daedalus::ProviderRegistry::plugin_for_name(c.plugin)) return p;
-        LOG_WARNING("[ProviderPlugin] providers row names unknown plugin '" + c.plugin +
-                    "' — falling back to auto-detect");
+        if (auto p = daedalus::ProviderRegistry::plugin_for_name(c.plugin)) {
+            // A pre-Strata provider could have the generic plugin pinned in
+            // its row. Rediscover only that specific legacy case; an explicit
+            // generic pin remains authoritative everywhere else.
+            if (c.plugin != "openai-compatible" ||
+                daedalus::ProviderRegistry::resolve(c.provider, c.base_url)->name() != "strata")
+                return p;
+        } else {
+            LOG_WARNING("[ProviderPlugin] providers row names unknown plugin '" + c.plugin +
+                        "' — falling back to auto-detect");
+        }
     }
     return daedalus::ProviderRegistry::resolve(c.provider, c.base_url);
 }
