@@ -10,7 +10,7 @@
 #include "monkeybyte/ui/StatusBar.h"
 #include "monkeybyte/ui/UiControl.h"
 #include "monkeybyte/ui/UiGuard.h"
-#include "monkeybyte/ui/chat/ChatPanel.h"
+#include "monkeybyte/ui/chat/AgentPanel.h"
 #include "monkeybyte/ui/HtmlView.h"
 #include "monkeybyte/ui/panels/SettingsPanel.h"
 
@@ -323,7 +323,7 @@ void MainWindow::build_layout() {
     activity_bar_ = Gtk::make_managed<ActivityBar>();
     sidebar_ = Gtk::make_managed<Sidebar>(services_);
     editor_area_ = Gtk::make_managed<EditorArea>(services_);
-    chat_panel_ = Gtk::make_managed<ChatPanel>(services_);
+    chat_panel_ = Gtk::make_managed<AgentPanel>(services_);
     status_bar_ = Gtk::make_managed<StatusBar>();
 
     // Nested GtkPaned splitters (the canonical GTK resizable-panel widget —
@@ -907,6 +907,38 @@ void MainWindow::register_ui_commands() {
                 std::clamp(args.value("timeout_s", 120), 5, 600);
             return chat_panel_->send_message_sync(text, model, timeout_s);
         });
+    ctl.register_command("chat.state",
+        "Read-only agent conversation/layout diagnostics (cached snapshot) {}",
+        [this](const nlohmann::json&) {
+            return chat_panel_->cached_conversation_state();
+        },
+        false);
+    ctl.register_command("chat.clear",
+        "Clear the visible and persisted agent conversation {}",
+        [this](const nlohmann::json&) {
+            chat_panel_->clear_history();
+            return nlohmann::json{{"ok", true}};
+        });
+    ctl.register_command("chat.scroll",
+        "Scroll the conversation {destination: top|latest}",
+        [this](const nlohmann::json& args) {
+            const std::string destination = args.value("destination", "latest");
+            if (destination != "top" && destination != "latest")
+                return nlohmann::json{{"error", "destination must be top or latest"}};
+            chat_panel_->scroll_conversation(destination);
+            return nlohmann::json{{"ok", true}};
+        });
+    ctl.register_command("workspace.open",
+        "Switch to an existing workspace through the normal UI path {path}",
+        [this](const nlohmann::json& args) {
+            const std::filesystem::path path = args.value("path", "");
+            std::error_code ec;
+            if (path.empty() || !std::filesystem::is_directory(path, ec))
+                return nlohmann::json{{"error", "workspace is not a directory"}};
+            on_workspace_changed(std::filesystem::absolute(path).string());
+            return nlohmann::json{{"ok", true},
+                                  {"path", services_.files.workspace()}};
+        });
     ctl.register_command("chat.cancel",
         "Cancel the in-flight turn (same path as the Stop button) {}",
         [this](const nlohmann::json&) {
@@ -1075,7 +1107,7 @@ void MainWindow::on_panel_selected(ActivityBar::Panel panel) {
 void MainWindow::on_workspace_changed(const std::string& path) {
     // Design §12.1: cancel a running agent before switching workspaces.
     chat_panel_->cancel_session();
-    chat_panel_->clear_history();
+    chat_panel_->leave_workspace();
 
     ui_guard("on_workspace_changed",
              [&] { services_.store.set("workspace", path); });

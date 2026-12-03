@@ -153,7 +153,7 @@ public:
         }
         // §7.3 — tell_user carries a user-facing message: surface it as
         // its own assistant bubble instead of a raw-JSON tool card (the
-        // panel skips the card for this tool; see ChatPanel).
+        // panel skips the card for this tool; see AgentPanel).
         if (name == "tell_user") {
             if (const auto content = result.value("content", ""); !content.empty())
                 controller_.tell_user_message.emit(content);
@@ -248,7 +248,7 @@ public:
             line += "\nCheck the API key in Settings → Providers.";
         else if (kind == daedalus::ErrorKind::RateLimited)
             line += "\nProvider rate limit — retry shortly or switch model.";
-        // New terminal error: surface it live (ChatPanel marshals the
+        // New terminal error: surface it live (AgentPanel marshals the
         // signal onto the GTK main loop).
         controller_.error_message.emit(std::move(line));
     }
@@ -370,7 +370,7 @@ public:
 
     void on_turn_requested(std::string_view source) noexcept override {
         (void)source;
-        // Do not start a jthread from the process monitor. ChatPanel
+        // Do not start a jthread from the process monitor. AgentPanel
         // marshals this signal to the GTK main thread first.
         controller_.turn_request_received.emit();
     }
@@ -548,7 +548,7 @@ void ChatController::ensure_agent(const std::string& model_display) {
     // host-approved command into its session cache, making plain "Approve"
     // sticky for exact repeats. Disable it so the dialog's Approve means
     // "this once" and only "Always" skips future prompts (tracked by
-    // ChatPanel). Process-wide switch (daedalus Agent.h note).
+    // AgentPanel). Process-wide switch (daedalus Agent.h note).
     agent_->set_remember_approvals(false);
     // Let the agent drive the app UI (sizers, panels, geometry, open files).
     // daedalus's ToolFactory is PROCESS-GLOBAL; before daedalus 0.9.7

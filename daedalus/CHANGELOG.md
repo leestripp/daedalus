@@ -1,3 +1,16 @@
+## [1.7.0] — 2026-12-03
+
+### Changed
+
+- **MonkeyByte's agent chat is now a bounded, virtualized conversation surface.**
+  `AgentPanel` composes `ConversationModel` and a `Gtk::ListView`-backed
+  `ConversationView`, so restored histories bind only visible/near-visible rows
+  instead of constructing a widget per message. History preparation stays on
+  its worker, large jumps use an adjustment first, one controller owns tail
+  following, and read-only `chat.state` control polls serve a GTK-published
+  cached snapshot off the HTTP worker. The 3,000-row acceptance run passed
+  43/43 UI checks with control-state p95 1.70 ms / worst 2.58 ms.
+
 # Changelog
 
 ## [1.6.0] — 2026-11-24

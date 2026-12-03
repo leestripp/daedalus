@@ -15,7 +15,7 @@ namespace monkeybyte {
 struct AppServices;
 class Sidebar;
 class EditorArea;
-class ChatPanel;
+class AgentPanel;
 class StatusBar;
 
 // Single top-level window (design §2). Owns all panels as direct children.
@@ -58,7 +58,7 @@ private:
     ActivityBar* activity_bar_ = nullptr;
     Sidebar* sidebar_ = nullptr;
     EditorArea* editor_area_ = nullptr;
-    ChatPanel* chat_panel_ = nullptr;
+    AgentPanel* chat_panel_ = nullptr;
     StatusBar* status_bar_ = nullptr;
     Gtk::Paned* outer_paned_ = nullptr; // [activity+sidebar] | inner
     Gtk::Paned* inner_paned_ = nullptr; // [editor] | chat

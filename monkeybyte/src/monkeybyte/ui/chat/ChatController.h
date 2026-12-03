@@ -1,6 +1,7 @@
 #pragma once
 
 #include "monkeybyte/backend/AgentHistoryLoader.h"
+#include "monkeybyte/ui/chat/ConversationModel.h"
 
 #include <daedalus/Agent.h>
 #include <daedalus/types/AgentStats.h>
@@ -30,22 +31,10 @@ class PanelSink;
 // §7.6 — agent lifecycle state machine.
 enum class ChatState { Idle, Processing, Cancelling, Error };
 
-// One tool call's lifecycle data (§7.3).
-struct ToolInfo {
-    std::string id;
-    std::string name;
-    std::string args;    // raw JSON
-    std::string result;  // raw JSON (on done)
-    std::string status;  // "running" / "done (450ms)" / progress text
-    std::string live_output; // sanitised stdout/stderr tail while running (§7.3)
-    bool done = false;
-    bool success = false;
-};
-
 // Drives an in-process daedalus::Agent (design §10, single-process variant).
 // The agent runs turns on a worker thread; sink callbacks arrive on the
 // agent/HTTP threads, so UI receivers MUST marshal to the GTK main loop
-// (ChatPanel does this via Glib::signal_idle().connect_once).
+// (AgentPanel does this via Glib::signal_idle().connect_once).
 class ChatController {
 public:
     explicit ChatController(AppServices& services);
@@ -69,7 +58,7 @@ public:
     void clear(bool wipe_session);
 
     // Worker-thread, read-only persisted-history restoration. The callback
-    // runs on the history worker; ChatPanel marshals it to GTK. No live Agent
+    // runs on the history worker; AgentPanel marshals it to GTK. No live Agent
     // is built and no agent subsystem is initialized on the UI thread.
     void restore_history(AgentHistoryLoader::Callback callback);
 
@@ -145,7 +134,7 @@ public:
     sigc::signal<void(std::string)> error_message;
     sigc::signal<void(std::string)> finished;          // done reason
     // Worker thread: a library-originated pending message needs a turn.
-    // ChatPanel marshals this to run_pending_turn() on the GTK main loop.
+    // AgentPanel marshals this to run_pending_turn() on the GTK main loop.
     sigc::signal<void()> turn_request_received;
     // §7.6/§7.3/§7.8 — context compression (daedalus does it — the 90%
     // auto-compress loop or a host-triggered Agent::compress(), §7.8):

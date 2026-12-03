@@ -19,7 +19,8 @@ Gtk::Application / MainWindow (GTK main thread)
 │   ├── FileService / ProjectTypeLibrary / ThemeManager
 │   └── VoiceService → ChimpFlow + PipeWire
 ├── Workspace tree, search, Git panel, editor, previews
-├── ChatPanel → ChatController → daedalus::Agent
+├── AgentPanel → ConversationModel / ConversationView
+│   └── ChatController → daedalus::Agent
 │   ├── AppUiTool      (app_ui_control)
 │   ├── WebFetchTool   (web_fetch)
 │   └── core web_search, execute_bash, memory, MCP, …
@@ -120,19 +121,36 @@ not be cleaned up as ordinary project cruft.
 
 ## 4. Agent and chat lifecycle
 
-`ChatController` owns the Daedalus agent and a turn worker. `ChatPanel` owns
+`ChatController` owns the Daedalus agent and a turn worker. `AgentPanel` owns
 presentation. Agent callbacks can arrive on worker/HTTP threads and are
 marshalled to GTK with dispatchers; widgets are only touched on the GTK main
 thread.
+
+`ConversationModel` is the single ordered store for user, assistant, tool,
+info, and welcome rows. `ConversationView` renders that store through one
+`Gtk::ListView`; its signal factory creates and binds row widgets only for the
+visible/near-visible window, rather than realizing an entire restored history.
+History parsing and logical-row preparation run on the history worker, followed
+by one GTK-thread store splice. User messages remain complete, wrapped rows.
+
+The transcript scroller expands inside the panel; the activity strip and
+composer are separate fixed regions below it. `ConversationView` owns the only
+tail-following controller. Appends and streaming updates follow only while the
+user is at the tail; manual scrolling disengages following and exposes **Jump
+to latest**, which restores the tail. Large history/jump positioning uses the
+adjustment first so `Gtk::ListView` does not measure its way across thousands
+of rows. Read-only `chat.state` control polls use a GTK-published cached
+snapshot and never inspect widgets from an HTTP worker.
 
 The agent configuration is rebuilt when relevant provider/model, MCP, prompt,
 skill, tool policy, or validation settings change. The worker → verifier
 supervisor is controlled by **Settings → Agent → Validation step** (default off),
 persisted as Daedalus's shared `verification_enabled` preference. Both roles use
 the selected model, tools, and shared transcript. A rebuild normally preserves the persisted
-conversation. `/clear`, the clear button, and workspace changes additionally
-wipe the persisted transcript and crash/temp mirrors so old messages cannot
-reappear on the next agent construction.
+conversation. `/clear` and the clear button wipe the active workspace's
+persisted transcript and crash/temp mirrors. Workspace changes cancel and join
+the old agent, clear the visible model, and preserve that workspace's persisted
+session for the next visit.
 
 ### Input queue and cancellation
 
@@ -263,7 +281,7 @@ The complete HTTP API is:
 |---|---|---|
 | `GET` | `/api/ui/geometry` | Execute `app.geometry` |
 | `GET` | `/api/ui/commands` | Execute `app.commands` |
-| `POST` | `/api/ui/control` | Body `{"command":"name","args":{...}}`; execute on GTK main thread |
+| `POST` | `/api/ui/control` | Body `{"command":"name","args":{...}}`; execute on the GTK main thread unless explicitly registered as a thread-safe read-only snapshot |
 
 Example:
 
@@ -343,8 +361,19 @@ while a turn can still access the old workspace.
 ## 10. Tests and verification
 
 Tests are an assert-based C++ runner in `tests/test_main.cpp`, registered with
-CTest. They cover services and non-interactive UI logic, with GTK tests using
-the project's offscreen/X11/Wayland setup as appropriate.
+CTest. They cover services and non-interactive UI logic. `conversation_view_tests`
+adds real-Xvfb coverage for 3,000-row virtualization, tail following, manual
+scroll/jump, complete user/streaming rows, tool updates, workspace reset, and
+transcript/activity/composer geometry, using `tests/run_with_xvfb.sh` to own the
+display lifetime.
+
+2026-12-03 agent-UI acceptance evidence (private Xvfb, isolated home/workspace):
+43/43 scripted UI-control checks passed across a 3,000-row restore, 12 workspace
+switches, clear-during-load, and chat scroll/latest/top commands. Control-plane
+latency was p95 1.67 ms / worst 1.91 ms for `chat.state`; geometry was p95
+0.58 ms / worst 0.74 ms. The restored 3,000-row conversation bound 3 row
+widgets, and `MonkeyByteConversationTests`, `MonkeyByteTests`, and the
+`static_analysis` target passed.
 
 From the monorepo root:
 

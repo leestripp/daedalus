@@ -138,7 +138,9 @@ The side-panel chat is a full agent session, not a one-shot prompt box:
 - **Session continuity** — the conversation persists across restarts
   (per workspace). On startup the transcript you see is the agent's own
   restored history, so what you read is exactly what the model sees —
-  even after context compression has rewritten the middle of it.
+  even after context compression has rewritten the middle of it. The
+  transcript is virtualized for long sessions; scrolling up pauses automatic
+  following, and **Jump to latest** returns to the newest activity.
 - **/commands** — via the `/` button: `/help`, `/clear`, `/init`,
   `/compress`, `/usage`, `/tools`, `/skills`, `/mcp`. `/compress` reports
   what actually happened (compressed, too short, deferred to the next

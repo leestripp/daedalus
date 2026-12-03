@@ -9,7 +9,7 @@ namespace monkeybyte {
 
 // §7.8 — in-session user commands ("/init", "/compress", …), inspired by
 // the icarus CLI's in-session commands. This registry is GTK-free so the
-// parser is unit-testable; execution lives in ChatPanel::run_command.
+// parser is unit-testable; execution lives in AgentPanel::run_command.
 struct UserCommand {
     std::string name;        // without the leading '/'
     std::string description;

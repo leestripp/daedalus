@@ -90,6 +90,15 @@ ToolCard::ToolCard(const ToolInfo& info) : Gtk::Box(Gtk::Orientation::VERTICAL) 
     update(info);
 }
 
+void ToolCard::bind(const ToolInfo& info) {
+    id_ = info.id;
+    name_.clear();
+    expanded_ = false;
+    revealer_.set_reveal_child(false);
+    body_.set_text("");
+    update(info);
+}
+
 void ToolCard::update(const ToolInfo& info) {
     if (!info.name.empty()) { // progress updates carry no name
         name_ = info.name;

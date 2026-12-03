@@ -164,12 +164,16 @@ void ChatMessage::show_copy_menu(double x, double y) {
 void ChatMessage::set_origin(const std::string& source,
                              const std::string& received_at) {
     const std::string label = origin_label(source, received_at);
-    if (label.empty()) return; // this origin needs no header
     origin_label_.set_text(label);
-    origin_label_.set_visible(true);
+    origin_label_.set_visible(!label.empty());
 }
 
 void ChatMessage::set_text(const std::string& text) {
+    // ListView recycles rows: clear all state belonging to the previous item.
+    caret_timer_.disconnect();
+    streaming_ = false;
+    caret_on_ = false;
+    label_.set_selectable(true);
     raw_ = text;
     if (role_ == Role::User) {
         show_user_text(text); // plain + thumbnails, newlines preserved (§7.3)

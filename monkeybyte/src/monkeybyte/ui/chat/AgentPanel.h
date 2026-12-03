@@ -2,12 +2,13 @@
 
 #include "monkeybyte/ui/chat/ChatController.h"
 #include "monkeybyte/backend/SpeechStream.h"
+#include "monkeybyte/ui/chat/ConversationView.h"
 
 #include <gtkmm.h>
 #include <cstdint>
-#include <map>
 #include <nlohmann/json.hpp>
 #include <memory>
+#include <mutex>
 #include <sigc++/sigc++.h>
 #include <string>
 #include <unordered_set>
@@ -16,17 +17,18 @@ namespace monkeybyte {
 
 struct AppServices;
 enum class DictationState;
-class ChatMessage;
-class ToolCard;
 
 // §7 — right-docked agent chat.
-class ChatPanel : public Gtk::Box {
+class AgentPanel : public Gtk::Box {
 public:
-    explicit ChatPanel(AppServices& services);
-    ~ChatPanel() override;
+    explicit AgentPanel(AppServices& services);
+    ~AgentPanel() override;
 
     void cancel_session(); // §12.1 — safe when idle
     void clear_history();
+    // Leave the current workspace without deleting its persisted session.
+    void leave_workspace();
+    void scroll_conversation(const std::string& destination);
     // §RESTORE-RETRY — re-run the session restore after teardown; used
     // when the workspace switches and the new workspace's history should
     // replace the current view. Safe when nothing was restored yet.
@@ -55,6 +57,12 @@ public:
     nlohmann::json send_message_sync(const std::string& text,
                                      const std::string& model,
                                      int timeout_s);
+    // Read-only UI-control diagnostics for layout/virtualization acceptance.
+    // conversation_state() samples GTK widgets and must run on the main
+    // thread; cached_conversation_state() is the thread-safe control-plane
+    // view of the latest sample.
+    nlohmann::json conversation_state() const;
+    nlohmann::json cached_conversation_state() const;
 
     sigc::signal<void(const std::string&)> signal_model_changed() {
         return signal_model_changed_;
@@ -71,7 +79,7 @@ private:
     void build_header();
     void build_volume_controls();
     void update_volume_controls();
-    void build_messages();
+    void build_conversation();
     void build_input();
     void wire_controller();
     void wire_voice();
@@ -81,16 +89,10 @@ private:
     void populate_thinking_levels();
     void on_thinking_level_changed();
 
-    ChatMessage& ensure_assistant_bubble();
-    // §7.3 — close the streaming bubble (tool call / turn end / summary).
-    // Assistant text that arrives afterwards opens a fresh bubble below.
     void finalize_active_bubble();
     void add_tool_card(const ToolInfo& info);
     void update_tool_card(const ToolInfo& info);
     void finalize_turn();
-    void scroll_to_bottom(); // pins only while stick_to_bottom_ (§7.3)
-    // Pin regardless of the latch (own message, history restore).
-    void scroll_to_bottom_forced();
     void set_processing(bool processing);
     void show_error(const std::string& message);
     void on_send();
@@ -120,15 +122,8 @@ private:
     std::string current_model_display();
 
     void restore_history();
-    void render_history_batch(std::uint64_t generation);
-    void load_earlier_history();
-    void update_load_earlier_button();
-    // Tear the messages box back to empty (bubbles, tool cards, welcome,
-    // history_) WITHOUT touching the persisted session — clear_history
-    // wipes it; this only rebuilds the view (§RESTORE-RETRY).
-    void teardown_messages();
-    void build_messages_welcome_only();
     void refresh_counts();
+    void update_state_cache() const;
 
     template <typename T>
     void marshal(sigc::signal<void(T)>& sig, std::function<void(T)> handler);
@@ -151,72 +146,45 @@ private:
     Gtk::Button mute_btn_;
     bool updating_volume_ = false;
 
-    // banner + messages
+    // banner + virtualized transcript
     Gtk::Label error_banner_;
-    Gtk::ScrolledWindow scroller_;
-    Gtk::Box messages_;
-    Gtk::Box* welcome_ = nullptr;
+    ConversationModel conversation_model_;
+    ConversationView* conversation_view_ = nullptr;
 
     // input
     Gtk::TextView input_;
+    Gtk::Box* composer_bar_ = nullptr;
+    Gtk::ScrolledWindow* input_scroller_ = nullptr;
     Gtk::Button send_btn_;
     Gtk::Button steer_btn_;
     Gtk::MenuButton commands_btn_; // §7.8 — "/" user commands
     Gtk::Button attach_btn_;       // §READ-IMAGE — image attachment
     Gtk::Button mic_btn_;          // §CHIMPFLOW — dictation toggle
 
-    ChatMessage* active_assistant_ = nullptr;
     SpeechStreamSegmenter speech_stream_; // §CHIMPFLOW-STREAM
-    std::map<std::string, ToolCard*> tool_cards_;
     bool processing_ = false;
     bool verifier_active_ = false;
     bool updating_models_ = false;
     bool updating_thinking_ = false; // suppress emissions during refill
-    // §7.3 — pinned-to-bottom tracking. The latch expresses USER intent
-    // only: programmatic set_value() calls (scroll_to_bottom's idle, the
-    // changed re-pin) are wrapped in programmatic_scroll_ so transient
-    // mid-layout states can't move it (§7.3 "Scroll pinning").
-    bool stick_to_bottom_ = true;
-    bool programmatic_scroll_ = false;
-    // Monotonic-time deadline until which value_changed may not CLEAR the
-    // latch. scroll_to_bottom_forced sets it: inertial (touchpad fling)
-    // scroll events can keep moving the value for a few hundred ms after
-    // the user hits Enter, and those residual non-programmatic changes
-    // otherwise flipped the latch back off before the new bubble's layout
-    // pass, leaving the view stuck at the old bottom (bubble top sliver).
-    gint64 stick_lock_until_us_ = 0;
-
     // §7.6 — activity strip (fixed above the input bar)
     Gtk::Box activity_row_{Gtk::Orientation::HORIZONTAL, 8};
     Gtk::Spinner activity_spinner_;
     Gtk::Label activity_label_;
     std::string activity_text_ = "Ready";
 
-    // §MSG-HEADERS — host-side mirror entry; source/received_at drive the
-    // origin header when a bubble is (re)built from history_.
-    struct HistoryEntry {
-        std::string role;
-        std::string content;
-        std::string source;
-        std::string received_at;
-    };
-    std::vector<HistoryEntry> history_;
-
-    // Persisted history is parsed on a worker. Only the newest page becomes
-    // GTK widgets initially; older pages are prepended on demand so GTK never
-    // measures thousands of off-screen bubbles during a workspace switch.
-    // Only the GTK thread touches these fields. The generation invalidates
-    // stale worker/batch callbacks after a clear or another workspace switch.
+    // Persisted history is read and sanitized on AgentHistoryLoader. The
+    // generation rejects results from a cleared or previous workspace.
     std::uint64_t history_generation_ = 0;
     bool history_loading_ = false;
-    std::vector<daedalus::HistoryEntry> pending_history_;
-    std::size_t history_render_offset_ = 0; // next older entry to render
-    std::size_t history_render_remaining_ = 0;
-    bool history_scroll_after_render_ = false;
-    Gtk::Button* load_earlier_button_ = nullptr; // managed by messages_
 
     int user_turns_ = 0;
     int total_messages_ = 0;
+
+    // Latest conversation_state() sample, published for thread-safe control
+    // reads. Refreshed on the GTK thread; HTTP workers never touch widgets.
+    mutable std::mutex state_cache_mutex_;
+    mutable nlohmann::json state_cache_;
+    sigc::connection state_cache_timer_;
 
     // Commands the user approved with "Always" — exact-match, scoped to
     // this panel's lifetime (session). Checked before prompting so these

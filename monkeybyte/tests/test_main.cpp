@@ -28,6 +28,7 @@
 #include "monkeybyte/ui/HtmlView.h"
 #include "monkeybyte/ui/chat/AppUiTool.h"
 #include "monkeybyte/ui/chat/ChatDrainPolicy.h"
+#include "monkeybyte/ui/chat/ConversationModel.h"
 #include "monkeybyte/ui/chat/Markdown.h"
 #include "monkeybyte/ui/chat/ScrollPin.h"
 #include "monkeybyte/ui/chat/ToolResultPolicy.h"
@@ -2421,6 +2422,110 @@ void test_tool_result_policy() {
           "tool cards: unknown process completion cannot target another call");
 }
 
+void test_conversation_model() {
+    using monkeybyte::ConversationKind;
+    using monkeybyte::ConversationModel;
+    using monkeybyte::ToolInfo;
+
+    ConversationModel model;
+    check(model.size() == 1 && model.message_count() == 0 &&
+              model.user_turns() == 0,
+          "conversation starts with one welcome row and zero messages");
+    const auto welcome_id = model.item_at(0)->id;
+
+    const auto user_id = model.append_user("hello", "user:test", "now");
+    check(model.size() == 1 && model.item_at(0)->id == user_id &&
+              model.item_at(0)->id != welcome_id &&
+              model.item_at(0)->kind == ConversationKind::User &&
+              model.item_at(0)->source == "user:test" &&
+              model.item_at(0)->received_at == "now",
+          "first user row replaces welcome and keeps origin metadata");
+    check(model.user_turns() == 1 && model.message_count() == 1,
+          "user row updates conversation counts");
+
+    const auto revision = model.revision();
+    const auto assistant_id = model.ensure_active_assistant();
+    check(assistant_id == model.ensure_active_assistant() &&
+              model.active_assistant_id() == assistant_id,
+          "active assistant identity is stable across streaming binds");
+    model.append_assistant_delta("Hello");
+    model.append_assistant_delta(" **world**");
+    check(model.item_at(1)->text == "Hello **world**" &&
+              model.item_at(1)->streaming &&
+              model.revision() > revision,
+          "streaming deltas mutate the logical row and advance revisions");
+    model.finalize_active_assistant();
+    const auto finalized_revision = model.revision();
+    model.finalize_active_assistant();
+    check(!model.item_at(1)->streaming &&
+              model.active_assistant_id() == 0 &&
+              model.message_count() == 2 &&
+              model.revision() == finalized_revision,
+          "assistant finalization is idempotent and counted once");
+
+    ToolInfo tool;
+    tool.id = "call-1";
+    tool.name = "execute_bash";
+    tool.args = R"({"command":"printf ok"})";
+    tool.status = "running";
+    const auto tool_id = model.append_tool(tool);
+    tool.live_output = "partial";
+    tool.status = "working";
+    check(model.update_tool(tool) && model.item_at(2)->id == tool_id &&
+              model.item_at(2)->tool.live_output == "partial" &&
+              model.item_at(2)->tool.args == tool.args,
+          "tool updates retain identity and ordered row contents");
+    tool.done = true;
+    tool.success = true;
+    tool.result = "ok";
+    tool.status = "done";
+    check(model.update_tool(tool) && model.item_at(2)->tool.done &&
+              model.item_at(2)->tool.success &&
+              model.item_at(2)->tool.result == "ok",
+          "tool completion replaces running state in the same row");
+    ToolInfo unknown;
+    unknown.id = "missing";
+    check(!model.update_tool(unknown),
+          "unknown tool update is rejected without creating a row");
+
+    model.append_info("Context compressed");
+    model.append_assistant("Summary", "system:context-status");
+    check(model.size() == 5 && model.message_count() == 3 &&
+              model.user_turns() == 1 &&
+              model.item_at(2)->kind == ConversationKind::Tool &&
+              model.item_at(3)->kind == ConversationKind::Info &&
+              model.item_at(4)->kind == ConversationKind::Assistant,
+          "info notices do not affect counts and assistant summaries stay ordered");
+
+    std::vector<daedalus::HistoryEntry> history;
+    history.push_back({"system", "persistent instructions", "", ""});
+    for (int i = 0; i < 3000; ++i) {
+        const bool user = i % 2 == 0;
+        history.push_back({user ? "user" : "assistant",
+                           "message-" + std::to_string(i),
+                           user ? "user:test" : "", "timestamp"});
+    }
+    history.push_back({"assistant", "", "", ""});
+    model.replace_history(history);
+    check(model.size() == 3000 && model.message_count() == 3000 &&
+              model.user_turns() == 1500 &&
+              model.item_at(0)->text == "message-0" &&
+              model.item_at(2999)->text == "message-2999",
+          "3,000-message history projection preserves every logical row");
+    check(model.item_at(0)->source == "user:test" &&
+              model.item_at(0)->received_at == "timestamp" &&
+              model.item_at(2999)->id > assistant_id,
+          "history projection preserves metadata and monotonic IDs");
+
+    const auto old_latest_id = model.item_at(2999)->id;
+    model.clear();
+    check(model.size() == 1 && model.user_turns() == 0 &&
+              model.message_count() == 0 &&
+              model.item_at(0)->kind == ConversationKind::Welcome &&
+              model.item_at(0)->id > old_latest_id,
+          "clear resets counts and welcome without reusing stable IDs");
+}
+
 void test_chat_drain_policy() {
     std::cout << "Chat drain policy\n";
     using monkeybyte::chat_drain::Action;
@@ -2489,6 +2594,7 @@ int main() {
     test_markdown_to_html();
     test_file_icons();
     test_user_commands();
+    test_conversation_model();
     test_chat_drain_policy();
     test_tool_result_policy();
     test_html_to_text();

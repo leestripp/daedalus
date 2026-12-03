@@ -1,12 +1,9 @@
-#include "monkeybyte/ui/chat/ChatPanel.h"
+#include "monkeybyte/ui/chat/AgentPanel.h"
 
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/backend/ChimpFlowClient.h"
 #include "monkeybyte/backend/ModelBridge.h"
 #include "monkeybyte/backend/VoiceService.h"
-#include "monkeybyte/ui/chat/ChatMessage.h"
-#include "monkeybyte/ui/chat/ScrollPin.h"
-#include "monkeybyte/ui/chat/ToolCard.h"
 #include "monkeybyte/ui/chat/UserCommands.h"
 #include "monkeybyte/ui/UiGuard.h"
 
@@ -25,8 +22,6 @@ using nlohmann::json;
 
 namespace {
 
-constexpr std::size_t kHistoryPageSize = 80;
-
 // 950 → "950", 12800 → "12.8k", 250000 → "250k" (same style as StatusBar)
 std::string kformat(int n) {
     char buf[32];
@@ -38,7 +33,7 @@ std::string kformat(int n) {
 
 } // namespace
 
-ChatPanel::ChatPanel(AppServices& services)
+AgentPanel::AgentPanel(AppServices& services)
     : Gtk::Box(Gtk::Orientation::VERTICAL), services_(services) {
     add_css_class("chat-panel");
 
@@ -72,7 +67,7 @@ ChatPanel::ChatPanel(AppServices& services)
                 // Heap context so the async callback can both answer the
                 // gate and record an "Always" choice.
                 struct ApprovalRequest {
-                    ChatPanel* self;
+                    AgentPanel* self;
                     std::shared_ptr<bool> alive;
                     std::string command;
                     std::function<void(bool)> respond;
@@ -107,14 +102,22 @@ ChatPanel::ChatPanel(AppServices& services)
         });
 
     build_header();
-    build_messages();
+    build_conversation();
     build_input();
     wire_controller();
     wire_voice();
+    update_state_cache();
+    state_cache_timer_ = Glib::signal_timeout().connect(
+        [this] {
+            update_state_cache();
+            return true;
+        },
+        50);
     restore_history();
 }
 
-ChatPanel::~ChatPanel() {
+AgentPanel::~AgentPanel() {
+    state_cache_timer_.disconnect();
     ++history_generation_;
     *alive_ = false;
     services_.voice->stop_all();
@@ -122,7 +125,7 @@ ChatPanel::~ChatPanel() {
 
 // (Re)fill the model dropdown from the settings store, preserving the
 // current selection when possible (§7.1).
-void ChatPanel::populate_models() {
+void AgentPanel::populate_models() {
     ui_guard("populate_models", [this] {
     std::string current;
     if (auto item = model_dropdown_.get_selected_item())
@@ -166,7 +169,7 @@ void ChatPanel::populate_models() {
 // §ThinkingLevel — (re)fill the thinking dropdown for the selected model.
 // Always visible: a model without thinking support gets a single "None"
 // entry (inert — daedalus silently ignores the setting for it).
-void ChatPanel::populate_thinking_levels() {
+void AgentPanel::populate_thinking_levels() {
     ui_guard("populate_thinking_levels", [this] {
     const std::string display = current_model_display();
     auto& registry = daedalus::SettingsStore::instance();
@@ -210,7 +213,7 @@ void ChatPanel::populate_thinking_levels() {
     });
 }
 
-void ChatPanel::on_thinking_level_changed() {
+void AgentPanel::on_thinking_level_changed() {
     if (updating_thinking_) return;
     ui_guard("on_thinking_level_changed", [this] {
     auto item = thinking_dropdown_.get_selected_item();
@@ -235,7 +238,7 @@ void ChatPanel::on_thinking_level_changed() {
 // The alive_ guard drops callbacks that land after the panel is gone
 // (shutdown mid-turn): the widgets they would touch are already destroyed.
 template <typename T>
-void ChatPanel::marshal(sigc::signal<void(T)>& sig, std::function<void(T)> handler) {
+void AgentPanel::marshal(sigc::signal<void(T)>& sig, std::function<void(T)> handler) {
     sig.connect([this, alive = alive_, handler = std::move(handler)](T value) {
         Glib::signal_idle().connect_once(
             [this, alive, handler, value = std::move(value)]() mutable {
@@ -246,7 +249,7 @@ void ChatPanel::marshal(sigc::signal<void(T)>& sig, std::function<void(T)> handl
 }
 
 // ── header (§7.1) ───────────────────────────────────────────────────
-void ChatPanel::build_header() {
+void AgentPanel::build_header() {
     auto* header = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     header->add_css_class("chat-header");
 
@@ -281,7 +284,7 @@ void ChatPanel::build_header() {
         // configured in Settings); the map is the first moment both are
         // certain to be ready. Skipped when history already rendered so a
         // live conversation is never rebuilt.
-        if (history_.empty() && !history_loading_) restore_history();
+        if (conversation_model_.message_count() == 0 && !history_loading_) restore_history();
     });
 
     {
@@ -323,7 +326,7 @@ void ChatPanel::build_header() {
     append(error_banner_);
 }
 
-void ChatPanel::build_volume_controls() {
+void AgentPanel::build_volume_controls() {
     volume_btn_.set_always_show_arrow(false);
     volume_btn_.set_tooltip_text("Speech volume");
 
@@ -365,7 +368,7 @@ void ChatPanel::build_volume_controls() {
     update_volume_controls();
 }
 
-void ChatPanel::update_volume_controls() {
+void AgentPanel::update_volume_controls() {
     const float volume = services_.voice->playback_volume();
     const int percent = static_cast<int>(std::lround(volume * 100.0F));
     volume_label_.set_text(std::to_string(percent) + "%");
@@ -376,64 +379,20 @@ void ChatPanel::update_volume_controls() {
 }
 
 // ── messages (§7.3) ─────────────────────────────────────────────────
-void ChatPanel::build_messages() {
-    messages_.set_orientation(Gtk::Orientation::VERTICAL);
-    messages_.set_margin(8);
-
-    welcome_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
-    welcome_->set_valign(Gtk::Align::CENTER);
-    welcome_->set_vexpand(true);
-    auto* hi = Gtk::make_managed<Gtk::Label>("👋 Welcome to MonkeyByte!");
-    auto* sub = Gtk::make_managed<Gtk::Label>(
-        "I'm monkey-agent, your AI coding assistant.");
-    sub->add_css_class("muted");
-    welcome_->append(*hi);
-    welcome_->append(*sub);
-    messages_.append(*welcome_);
-
-    scroller_.set_vexpand(true);
-    // Never scroll horizontally: bubbles wrap to the panel width.
-    scroller_.set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
-    scroller_.set_child(messages_);
-
-    // §7.3 — keep the view pinned to the bottom as content grows.
-    // stick_to_bottom_ tracks USER intent only: value changes caused by our
-    // own set_value() calls (scroll_to_bottom, the re-pin below) are wrapped
-    // in programmatic_scroll_ and skipped here. Transient mid-layout states
-    // (a wrapped bubble renegotiating height-for-width across several layout
-    // passes) used to land the value >12 px above a stale bottom and flip
-    // the latch off, after which the re-pin below stopped firing and bubbles
-    // no longer scrolled the view.
-    auto vadj = scroller_.get_vadjustment();
-    vadj->signal_value_changed().connect([this] {
-        if (programmatic_scroll_) return;
-        auto adj = scroller_.get_vadjustment();
-        // 12 px tolerance: fractional layouts drift a few px short of the
-        // bottom (§7.3). Reaching the bottom always re-engages following;
-        // leaving it only counts outside the stick-lock window (residual
-        // inertial scroll after a forced pin must not unfollow — §7.3).
-        if (adj->get_value() >= adj->get_upper() - adj->get_page_size() - 12)
-            stick_to_bottom_ = true;
-        else if (g_get_monotonic_time() > stick_lock_until_us_)
-            stick_to_bottom_ = false;
-    });
-    vadj->signal_changed().connect([this] {
-        if (!stick_to_bottom_) return;
-        auto adj = scroller_.get_vadjustment();
-        programmatic_scroll_ = true;
-        adj->set_value(adj->get_upper() - adj->get_page_size());
-        programmatic_scroll_ = false;
-    });
-
-    append(scroller_);
+void AgentPanel::build_conversation() {
+    conversation_view_ = Gtk::make_managed<ConversationView>(conversation_model_);
+    conversation_view_->set_vexpand(true);
+    conversation_view_->set_hexpand(true);
+    append(*conversation_view_);
 }
 
 // ── input bar (§7.5) ────────────────────────────────────────────────
-void ChatPanel::build_input() {
+void AgentPanel::build_input() {
     // §7.6 — activity strip: fixed above the input bar (outside the
     // scroller, so it can never be clipped). Always visible: the label
     // shows the current agent state ("Ready", "Thinking…", "Done", …)
     // and the spinner spins while a turn is running.
+    activity_row_.set_name("agent-activity");
     activity_row_.add_css_class("chat-activity");
     activity_label_.add_css_class("muted");
     activity_label_.set_text("Ready");
@@ -445,12 +404,19 @@ void ChatPanel::build_input() {
     append(activity_row_);
 
     auto* bar = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    composer_bar_ = bar;
+    bar->set_name("agent-composer");
+    bar->set_valign(Gtk::Align::END);
+    bar->set_vexpand(false);
     bar->add_css_class("chat-input");
 
     auto* input_scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+    input_scroller_ = input_scroll;
+    input_scroll->set_name("agent-input-scroller");
     input_scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
     input_scroll->set_hexpand(true);
     input_scroll->set_child(input_);
+    input_.set_name("agent-input");
     input_.set_wrap_mode(Gtk::WrapMode::WORD_CHAR);
     input_.set_accepts_tab(false);
     input_scroll->set_min_content_height(32);
@@ -471,10 +437,14 @@ void ChatPanel::build_input() {
         false);
     input_.add_controller(keys);
 
+    send_btn_.set_name("agent-send");
+    send_btn_.set_valign(Gtk::Align::END);
     send_btn_.set_label("Send");
     send_btn_.add_css_class("suggested-action");
     send_btn_.signal_clicked().connect([this] { on_send(); });
 
+    steer_btn_.set_name("agent-steer");
+    steer_btn_.set_valign(Gtk::Align::END);
     steer_btn_.set_label("Steer");
     steer_btn_.add_css_class("suggested-action");
     steer_btn_.set_tooltip_text(
@@ -531,7 +501,7 @@ void ChatPanel::build_input() {
 }
 
 // ── controller wiring ───────────────────────────────────────────────
-void ChatPanel::wire_controller() {
+void AgentPanel::wire_controller() {
     marshal<ChatState>(controller_->state_changed, [this](ChatState s) {
         set_processing(s == ChatState::Processing || s == ChatState::Cancelling);
         if (s == ChatState::Idle || s == ChatState::Error)
@@ -554,68 +524,38 @@ void ChatPanel::wire_controller() {
             show_activity("Thinking…");
     });
 
-    marshal<std::string>(controller_->user_message_sent, [this](std::string text) {
-        if (welcome_) {
-            messages_.remove(*welcome_);
-            welcome_ = nullptr;
-        }
-        auto* bubble = Gtk::make_managed<ChatMessage>(ChatMessage::Role::User);
-        bubble->set_text(text);
-        // §MSG-HEADERS — same origin the controller stamps into `_meta`,
-        // so this live bubble and its restored copy read identically.
+    marshal<std::string>(controller_->user_message_sent, [this](const std::string& text) {
         const std::string origin = ChatController::interactive_source();
-        bubble->set_origin(origin, "");
-        messages_.append(*bubble);
-        active_assistant_ = nullptr;
-        history_.push_back({"user", text, origin, ""});
+        conversation_model_.append_user(text, origin);
         refresh_counts();
-        scroll_to_bottom_forced(); // your own message always pins (§7.3)
+        // Own Send/Steer submissions always reveal their complete new row.
+        conversation_view_->jump_to_latest();
     });
 
     marshal<std::string>(controller_->text_delta, [this](const std::string& delta) {
         activity_text_ = "Streaming…";
         poke_activity();
-        ensure_assistant_bubble().append_text(delta);
+        conversation_model_.append_assistant_delta(delta);
         // §CHIMPFLOW-STREAM — speak complete sentences while the model is
         // still writing. The final bubble close flushes only the remainder.
         for (const auto& chunk : speech_stream_.append(delta))
             services_.voice->speak(chunk);
-        scroll_to_bottom();
+        conversation_view_->follow_tail();
     });
 
-    marshal<std::string>(controller_->agent_summary, [this](std::string summary) {
-        // §7.3 — stop-tool summary: its own finalized assistant bubble,
-        // persisted to history so it survives a restart (unlike streamed
-        // assistant bodies, which are session-only).
+    marshal<std::string>(controller_->agent_summary, [this](const std::string& summary) {
         finalize_active_bubble();
-        auto* bubble = Gtk::make_managed<ChatMessage>(ChatMessage::Role::Assistant);
-        bubble->set_text(summary);
-        // §MSG-HEADERS — the summary is a context-compression artifact
-        // (daedalus stamps `system:context-status`), not the model's
-        // voice; label it so it can't masquerade as a fresh reply.
-        bubble->set_origin("system:context-status", "");
-        bubble->finalize();
-        messages_.append(*bubble);
-        history_.push_back({"assistant", summary, "system:context-status", ""});
+        conversation_model_.append_assistant(summary, "system:context-status");
         refresh_counts();
-        scroll_to_bottom();
+        conversation_view_->follow_tail();
     });
 
-    marshal<std::string>(controller_->tell_user_message, [this](std::string msg) {
-        // §7.3 — tell_user message: its own finalized assistant bubble,
-        // persisted to history like the stop-tool summary (no tool card —
-        // the output is user-facing prose, not raw-JSON tool noise).
+    marshal<std::string>(controller_->tell_user_message, [this](const std::string& msg) {
         finalize_active_bubble();
-        auto* bubble = Gtk::make_managed<ChatMessage>(ChatMessage::Role::Assistant);
-        bubble->set_text(msg);
-        bubble->finalize();
-        // tell_user creates a complete bubble directly (no text_delta), so
-        // it needs its own narration path. This was the silent-chat gap.
+        conversation_model_.append_assistant(msg);
         services_.voice->speak(msg);
-        messages_.append(*bubble);
-        history_.push_back({"assistant", msg, "", ""});
         refresh_counts();
-        scroll_to_bottom();
+        conversation_view_->follow_tail();
     });
 
     marshal<ToolInfo>(controller_->tool_started,
@@ -637,19 +577,15 @@ void ChatPanel::wire_controller() {
             poke_activity();
         }
         update_tool_card(t);
-        if (!t.live_output.empty()) scroll_to_bottom(); // follow live output
+        if (!t.live_output.empty()) conversation_view_->follow_tail(); // follow live output
     });
 
-    marshal<std::string>(controller_->error_message, [this](std::string msg) {
+    marshal<std::string>(controller_->error_message, [this](const std::string& msg) {
         show_error(msg);
-        auto& bubble = ensure_assistant_bubble();
-        // Keep the error on its own line — streamed text rarely ends with \n.
-        bubble.append_text((bubble.has_text() ? "\n❌ " : "❌ ") + msg);
-        bubble.finalize();
-        // §7.2 — errors can now arrive mid-turn (on_error is live): let any
-        // subsequent assistant text start a fresh bubble.
-        active_assistant_ = nullptr;
-        scroll_to_bottom();
+        conversation_model_.append_assistant_delta(
+            (conversation_model_.active_assistant_has_text() ? "\n❌ " : "❌ ") + msg);
+        conversation_model_.finalize_active_assistant();
+        conversation_view_->follow_tail();
     });
 
     // §8 — forward live agent stats to the status bar.
@@ -670,13 +606,10 @@ void ChatPanel::wire_controller() {
                       : reason == "error"   ? "Error"
                                             : "Done");
         finalize_turn();
-        if (reason == "cancelled") {
-            auto* note = Gtk::make_managed<ChatMessage>(ChatMessage::Role::Assistant);
-            note->set_text("⚠️ Operation cancelled by user.");
-            messages_.append(*note);
-        }
+        if (reason == "cancelled")
+            conversation_model_.append_info("⚠️ Operation cancelled by user.");
         refresh_counts();
-        scroll_to_bottom();
+        conversation_view_->follow_tail();
     });
 
     // §7.6/§7.3/§7.8 — context compression feedback (daedalus 90% loop and
@@ -702,7 +635,7 @@ void ChatPanel::wire_controller() {
         });
 }
 
-void ChatPanel::wire_voice() {
+void AgentPanel::wire_voice() {
     auto& voice = *services_.voice;
     voice.signal_dictation_state_changed().connect(
         [this, alive = alive_](DictationState state) {
@@ -737,11 +670,11 @@ void ChatPanel::wire_voice() {
     refresh_microphone();
 }
 
-void ChatPanel::on_microphone() {
+void AgentPanel::on_microphone() {
     services_.voice->toggle_dictation();
 }
 
-void ChatPanel::refresh_microphone() {
+void AgentPanel::refresh_microphone() {
     if (services_.voice->dictation_state() != DictationState::Idle) return;
     const auto config = services_.voice->settings();
     const bool enabled = config.enabled && config.dictation_enabled &&
@@ -753,7 +686,7 @@ void ChatPanel::refresh_microphone() {
                 : "Enable ChimpFlow, dictation, a scoped key and STT model in Settings");
 }
 
-void ChatPanel::update_microphone(DictationState state) {
+void AgentPanel::update_microphone(DictationState state) {
     switch (state) {
     case DictationState::Idle:
         mic_btn_.remove_css_class("destructive-action");
@@ -778,110 +711,58 @@ void ChatPanel::update_microphone(DictationState state) {
     }
 }
 
-ChatMessage& ChatPanel::ensure_assistant_bubble() {
-    if (!active_assistant_) {
-        speech_stream_.clear();
-        active_assistant_ = Gtk::make_managed<ChatMessage>(ChatMessage::Role::Assistant);
-        messages_.append(*active_assistant_);
-    }
-    return *active_assistant_;
-}
-
-// §7.3 — close the streaming bubble. The empty history entry keeps the
-// message counts consistent; the body itself stays session-only (skipped
-// on restore, as before).
-void ChatPanel::finalize_active_bubble() {
-    if (!active_assistant_) return;
-    active_assistant_->finalize();
+void AgentPanel::finalize_active_bubble() {
+    if (conversation_model_.active_assistant_id() == 0) return;
+    conversation_model_.finalize_active_assistant();
     services_.voice->speak(speech_stream_.take_remainder());
-    history_.push_back({"assistant", "", "", ""});
-    active_assistant_ = nullptr;
 }
 
-void ChatPanel::add_tool_card(const ToolInfo& info) {
-    // tool cards append below the just-finalized assistant bubble (§7.3)
-    auto* card = Gtk::make_managed<ToolCard>(info);
-    tool_cards_[info.id] = card;
-    messages_.append(*card);
-    scroll_to_bottom();
+void AgentPanel::add_tool_card(const ToolInfo& info) {
+    conversation_model_.append_tool(info);
+    conversation_view_->follow_tail();
 }
 
 // §7.6 — activity strip (fixed above the input bar). Always visible: the
 // label mirrors the agent state and the spinner spins while a turn runs.
-void ChatPanel::show_activity(const std::string& text) {
+void AgentPanel::show_activity(const std::string& text) {
     activity_text_ = text;
     poke_activity();
 }
 
-void ChatPanel::poke_activity() {
+void AgentPanel::poke_activity() {
     activity_label_.set_text(activity_text_);
     activity_spinner_.start();
 }
 
-void ChatPanel::stop_activity(const std::string& idle_text) {
+void AgentPanel::stop_activity(const std::string& idle_text) {
     activity_spinner_.stop();
     activity_text_ = idle_text;
     activity_label_.set_text(idle_text);
 }
 
-void ChatPanel::update_tool_card(const ToolInfo& info) {
-    auto it = tool_cards_.find(info.id);
-    if (it != tool_cards_.end()) it->second->update(info);
+void AgentPanel::update_tool_card(const ToolInfo& info) {
+    conversation_model_.update_tool(info);
 }
-
-void ChatPanel::finalize_turn() {
+void AgentPanel::finalize_turn() {
     finalize_active_bubble();
     set_processing(false);
 }
 
-// §7.3 — follow new content only while the user is at the bottom; someone
-// who scrolled up during streaming is not yanked back down.
-void ChatPanel::scroll_to_bottom() {
-    if (!stick_to_bottom_) return;
-    scroll_to_bottom_forced();
-}
-
-void ChatPanel::scroll_to_bottom_forced() {
-    stick_to_bottom_ = true;
-    // §SCROLL-KINETIC — a forced pin must cancel active deceleration, not just
-    // protect the latch. Otherwise GTK's next deceleration tick moves the
-    // viewport back above the new bubble after the idle/timeout pins.
-    cancel_scroller_deceleration(scroller_);
-    // §7.3 — protect the pin against residual inertial-scroll value changes
-    // (touchpad fling on Wayland) that arrive right after Enter.
-    stick_lock_until_us_ = g_get_monotonic_time() + G_USEC_PER_SEC;
-    auto pin = [this] {
-        auto adj = scroller_.get_vadjustment();
-        programmatic_scroll_ = true;
-        adj->set_value(adj->get_upper() - adj->get_page_size());
-        programmatic_scroll_ = false;
-    };
-    Glib::signal_idle().connect_once(pin);
-    // Second pass after late multi-pass layouts (a wrapping bubble's height
-    // can settle one frame after the idle) and kinetic scroll drift.
-    Glib::signal_timeout().connect_once(pin, 150);
-}
-
-void ChatPanel::set_processing(bool processing) {
+void AgentPanel::set_processing(bool processing) {
     processing_ = processing;
-    // §7.5 — daedalus has message-queue support (ChatController queues
-    // mid-turn sends host-side and the turn thread drains them), so the
-    // input area is NEVER disabled: the user can add tasks while the
-    // agent works and they are picked up when its loop exits. Only the
-    // Stop button still reflects the state. Commands stay idle-gated in
-    // run_command() (with feedback) — /help and /compress work mid-turn.
+    // Send stays available while a turn runs: mid-turn submissions queue
+    // host-side. Only restore_history() temporarily disables it. Stop mirrors
+    // the worker state, including the short Cancelling phase.
     stop_btn_.set_visible(processing);
-    if (load_earlier_button_)
-        load_earlier_button_->set_sensitive(!processing && !history_loading_);
+    send_btn_.set_sensitive(!history_loading_);
 }
 
-void ChatPanel::show_error(const std::string& message) {
+void AgentPanel::show_error(const std::string& message) {
     error_banner_.set_text(message);
     error_banner_.set_visible(true);
 }
 
-// ── actions ─────────────────────────────────────────────────────────
-void ChatPanel::on_send() {
+void AgentPanel::on_send() {
     const auto text = input_.get_buffer()->get_text();
     if (text.empty()) return; // §7.5 — mid-turn sends queue, never block
     if (text.find_first_not_of(" \t\n\r") == Glib::ustring::npos) return;
@@ -912,7 +793,7 @@ void ChatPanel::on_send() {
     controller_->send_message(text, current_model_display());
 }
 
-void ChatPanel::on_steer() {
+void AgentPanel::on_steer() {
     const auto text = input_.get_buffer()->get_text();
     if (text.empty()
         || text.find_first_not_of(" \t\n\r") == Glib::ustring::npos)
@@ -929,7 +810,7 @@ void ChatPanel::on_steer() {
     }
 }
 
-nlohmann::json ChatPanel::send_message_sync(const std::string& text,
+nlohmann::json AgentPanel::send_message_sync(const std::string& text,
                                             const std::string& model,
                                             int timeout_s) {
     if (processing_ || history_loading_)
@@ -1010,9 +891,73 @@ nlohmann::json ChatPanel::send_message_sync(const std::string& text,
     return out;
 }
 
+void AgentPanel::update_state_cache() const {
+    auto snapshot = conversation_state();
+    std::lock_guard lock(state_cache_mutex_);
+    state_cache_ = std::move(snapshot);
+}
+
+nlohmann::json AgentPanel::cached_conversation_state() const {
+    std::lock_guard lock(state_cache_mutex_);
+    if (state_cache_.is_object()) return state_cache_;
+    return {{"model_size", 0},
+            {"message_count", 0},
+            {"history_loading", true},
+            {"processing", false},
+            {"following", true},
+            {"bound_rows", 0},
+            {"visible_text", nlohmann::json::array()},
+            {"regions", nlohmann::json::object()}};
+}
+
+nlohmann::json AgentPanel::conversation_state() const {
+    const auto started = g_get_monotonic_time();
+    const auto bound_rows = conversation_view_->bound_row_count();
+    const auto bound_done = g_get_monotonic_time();
+    auto visible_text = conversation_view_->mapped_label_text();
+    const auto labels_done = g_get_monotonic_time();
+    auto rect = [this](const Gtk::Widget& widget) {
+        const auto bounds = widget.compute_bounds(*this);
+        if (!bounds) return nlohmann::json{{"valid", false}};
+        return nlohmann::json{{"valid", true},
+                              {"x", bounds->get_x()},
+                              {"y", bounds->get_y()},
+                              {"width", bounds->get_width()},
+                              {"height", bounds->get_height()}};
+    };
+    auto regions = nlohmann::json{
+        {"transcript", rect(conversation_view_->scroller())},
+        {"activity", rect(activity_row_)},
+        {"composer", rect(*composer_bar_)},
+        {"input", rect(*input_scroller_)}};
+    const auto regions_done = g_get_monotonic_time();
+    const auto adjustment = conversation_view_->scroller().get_vadjustment();
+    return {
+        {"model_size", conversation_model_.size()},
+        {"revision", conversation_model_.revision()},
+        {"user_turns", conversation_model_.user_turns()},
+        {"message_count", conversation_model_.message_count()},
+        {"history_loading", history_loading_},
+        {"processing", processing_},
+        {"following", conversation_view_->following()},
+        {"unseen_count", conversation_view_->unseen_count()},
+        {"bound_rows", bound_rows},
+        {"visible_text", std::move(visible_text)},
+        {"scroll", {{"value", adjustment->get_value()},
+                    {"upper", adjustment->get_upper()},
+                    {"page_size", adjustment->get_page_size()}}},
+        {"regions", std::move(regions)},
+        {"diagnostic_ms", {
+            {"bound", (bound_done - started) / 1000.0},
+            {"labels", (labels_done - bound_done) / 1000.0},
+            {"regions", (regions_done - labels_done) / 1000.0},
+            {"total", (regions_done - started) / 1000.0}}},
+    };
+}
+
 // §READ-IMAGE — gated on the plugin's vision table so a text-only model
 // gets a clear note here instead of daedalus silently dropping the image.
-void ChatPanel::on_attach_image() {
+void AgentPanel::on_attach_image() {
     if (!current_model_supports_vision()) {
         add_info_bubble("The selected model (" + current_model_display() +
                         ") doesn't support image input.");
@@ -1064,7 +1009,7 @@ void ChatPanel::on_attach_image() {
     });
 }
 
-bool ChatPanel::current_model_supports_vision() {
+bool AgentPanel::current_model_supports_vision() {
     const std::string display = current_model_display();
     if (display.empty()) return true;
 
@@ -1095,27 +1040,19 @@ bool ChatPanel::current_model_supports_vision() {
     return true; // not in the plugin table — assumed vision-capable
 }
 
-std::string ChatPanel::current_model_display() {
+std::string AgentPanel::current_model_display() {
     if (auto item = model_dropdown_.get_selected_item())
         return std::dynamic_pointer_cast<Gtk::StringObject>(item)->get_string();
     return {};
 }
 
 // Transient assistant-style note; not persisted to history (§7.8).
-void ChatPanel::add_info_bubble(const std::string& text) {
-    if (welcome_) {
-        messages_.remove(*welcome_);
-        welcome_ = nullptr;
-    }
-    auto* bubble = Gtk::make_managed<ChatMessage>(ChatMessage::Role::Assistant);
-    bubble->set_text(text);
-    bubble->finalize();
-    messages_.append(*bubble);
-    active_assistant_ = nullptr;
-    scroll_to_bottom();
+void AgentPanel::add_info_bubble(const std::string& text) {
+    conversation_model_.append_info(text);
+    conversation_view_->follow_tail();
 }
 
-void ChatPanel::run_command(const std::string& name) {
+void AgentPanel::run_command(const std::string& name) {
     error_banner_.set_visible(false);
     // §7.5 — input is no longer disabled mid-turn, so commands are
     // reachable while the agent works. Most are idle-only (they inspect
@@ -1270,214 +1207,140 @@ void ChatPanel::run_command(const std::string& name) {
     add_info_bubble("Unknown command /" + name + " — try /help");
 }
 
-void ChatPanel::cancel_session() {
+void AgentPanel::cancel_session() {
     if (controller_) controller_->cancel();
 }
 
-void ChatPanel::reset_agent() {
+void AgentPanel::reset_agent() {
     services_.voice->stop_all();
     // Agent teardown only; chat AND the persisted daedalus session are
     // kept so the rebuilt agent resumes the visible conversation.
     if (controller_) controller_->clear(false);
 }
 
-void ChatPanel::clear_history() {
-    ++history_generation_; // invalidate worker and batched-render callbacks
+void AgentPanel::clear_history() {
+    ++history_generation_;
     history_loading_ = false;
-    pending_history_.clear();
-    history_render_offset_ = 0;
-    history_render_remaining_ = 0;
-    history_scroll_after_render_ = false;
     send_btn_.set_sensitive(true);
     services_.voice->stop_all();
-    // Also wipes daedalus's persisted session (§7.8) so the next agent
-    // build doesn't silently restore the cleared conversation.
+    speech_stream_.clear();
     if (controller_) controller_->clear(true);
     stop_activity();
-    tool_cards_.clear();
-    active_assistant_ = nullptr;
-    load_earlier_button_ = nullptr;
-    while (auto* child = messages_.get_first_child())
-        messages_.remove(*child);
-    history_.clear();
+    conversation_view_->reset_for_workspace();
+    conversation_model_.clear();
     refresh_counts();
-    build_messages_welcome_only();
+    update_state_cache();
 }
 
-void ChatPanel::build_messages_welcome_only() {
-    welcome_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
-    welcome_->set_valign(Gtk::Align::CENTER);
-    welcome_->set_vexpand(true);
-    auto* hi = Gtk::make_managed<Gtk::Label>("👋 Welcome to MonkeyByte!");
-    auto* sub = Gtk::make_managed<Gtk::Label>(
-        "I'm monkey-agent, your AI coding assistant.");
-    sub->add_css_class("muted");
-    welcome_->append(*hi);
-    welcome_->append(*sub);
-    messages_.append(*welcome_);
+void AgentPanel::leave_workspace() {
+    ++history_generation_;
+    history_loading_ = false;
+    send_btn_.set_sensitive(true);
+    services_.voice->stop_all();
+    speech_stream_.clear();
+    // Join and shut down the old agent BEFORE FileService changes roots, but
+    // preserve that workspace's persisted conversation for the next visit.
+    if (controller_) controller_->clear(false);
+    stop_activity();
+    conversation_view_->reset_for_workspace();
+    conversation_model_.clear();
+    refresh_counts();
+    update_state_cache();
 }
 
-// Restore from the same sanitized snapshot the live agent uses, but do the
-// disk/JSON work through a read-only worker. No live Agent is constructed
-// here: agent/MCP/scheduler initialization stays on the normal turn worker.
-// Only the newest page becomes widgets; older pages are loaded on demand.
-void ChatPanel::restore_history() {
+void AgentPanel::scroll_conversation(const std::string& destination) {
+    if (destination == "latest") {
+        conversation_view_->jump_to_latest();
+    } else if (destination == "top") {
+        conversation_view_->scroll_to_top();
+    }
+    update_state_cache();
+    // ListView binds the newly exposed rows on the following frame. Publish a
+    // second snapshot after that frame so read-only control clients never
+    // retain the previous viewport until the periodic refresh happens.
+    Glib::signal_timeout().connect_once(
+        [this, alive = alive_] {
+            if (*alive) update_state_cache();
+        },
+        100);
+}
+
+// Disk/JSON parsing runs on AgentHistoryLoader, which also projects logical
+// rows. GTK performs one model splice; ListView binds visible rows lazily,
+// independently of total history size.
+void AgentPanel::restore_history() {
     const auto generation = ++history_generation_;
-    pending_history_.clear();
-    history_render_offset_ = 0;
-    history_render_remaining_ = 0;
-    history_scroll_after_render_ = true;
+    conversation_view_->reset_for_workspace();
+    conversation_model_.clear();
+    refresh_counts();
 
     const auto workspace = services_.files.workspace();
     if (workspace.empty()) {
         history_loading_ = false;
         send_btn_.set_sensitive(true);
         stop_activity();
+        update_state_cache();
         return;
     }
 
     history_loading_ = true;
     send_btn_.set_sensitive(false);
     show_activity("Restoring conversation…");
+    update_state_cache();
     controller_->restore_history(
         [this, alive = alive_, generation](
-            AgentHistoryLoader::Snapshot snapshot, const std::string& error) mutable {
+            const AgentHistoryLoader::Snapshot& snapshot, const std::string& error) mutable {
             if (!error.empty())
                 Logger::instance().error(
                     "asynchronous history restore failed: " + error);
+            // Prepare every logical display row on the loader worker. GTK only
+            // receives the immutable prepared model and performs one splice.
+            auto prepared = ConversationModel::prepare_history(snapshot);
             Glib::signal_idle().connect_once(
-                [this, alive, generation, snapshot = std::move(snapshot)]() mutable {
+                [this, alive, generation,
+                 prepared = std::move(prepared)]() mutable {
                     if (!*alive || generation != history_generation_) return;
-                    pending_history_ = std::move(snapshot);
-                    history_render_offset_ = pending_history_.size();
-                    history_render_remaining_ = kHistoryPageSize;
-                    teardown_messages();
-                    // Keep the complete logical transcript for counts and for
-                    // the next live turn, independently of the visible page.
-                    for (const auto& e : pending_history_) {
-                        if (e.role != "system" && !e.content.empty())
-                            history_.push_back(
-                                {e.role, e.content, e.source, e.received_at});
+                    conversation_model_.replace_history(std::move(prepared));
+                    refresh_counts();
+                    conversation_view_->restore_latest();
+                    // Keep history_loading_ set until the tail follow has
+                    // actually settled. Otherwise control clients can observe
+                    // "loaded" while a large ListView jump is still queued,
+                    // and a scroll/send issued then races the pending follow.
+                    auto finish_restore = [this, alive, generation] {
+                        if (!*alive || generation != history_generation_) return;
+                        history_loading_ = false;
+                        send_btn_.set_sensitive(true);
+                        stop_activity("Ready");
+                        refresh_counts();
+                        update_state_cache();
+                    };
+                    if (!conversation_view_->tail_scroll_pending()) {
+                        finish_restore();
+                    } else {
+                        Glib::signal_timeout().connect(
+                            [this, alive, generation, finish_restore]() mutable {
+                                if (!*alive || generation != history_generation_)
+                                    return false;
+                                if (conversation_view_->tail_scroll_pending())
+                                    return true;
+                                finish_restore();
+                                return false;
+                            },
+                            16);
                     }
-                    render_history_batch(generation);
                 });
         });
 }
 
-void ChatPanel::render_history_batch(std::uint64_t generation) {
-    if (generation != history_generation_) return;
-
-    // Walk backwards and prepend, producing chronological order while opening
-    // on the latest messages. A single message always makes progress; the
-    // count cap and time budget bound every other main-loop callback.
-    constexpr std::size_t kMaxEntriesPerBatch = 12;
-    constexpr auto kBatchBudget = std::chrono::milliseconds(8);
-    const auto deadline = std::chrono::steady_clock::now() + kBatchBudget;
-    std::size_t visited = 0;
-    while (history_render_offset_ > 0 && history_render_remaining_ > 0) {
-        const auto& e = pending_history_[--history_render_offset_];
-        if (e.role != "system" && !e.content.empty()) {
-            auto* bubble = Gtk::make_managed<ChatMessage>(
-                e.role == "user" ? ChatMessage::Role::User
-                                 : ChatMessage::Role::Assistant);
-            bubble->set_text(e.content);
-            bubble->set_origin(e.source, e.received_at);
-            bubble->finalize();
-            if (load_earlier_button_)
-                messages_.insert_after(*bubble, *load_earlier_button_);
-            else
-                messages_.prepend(*bubble);
-            --history_render_remaining_;
-        }
-        if (++visited >= kMaxEntriesPerBatch ||
-            std::chrono::steady_clock::now() >= deadline) {
-            break;
-        }
-    }
-
-    if (history_render_offset_ > 0 && history_render_remaining_ > 0) {
-        Glib::signal_idle().connect_once(
-            [this, generation] { render_history_batch(generation); });
-        return;
-    }
-
-    history_loading_ = false;
-    send_btn_.set_sensitive(true);
-    update_load_earlier_button();
-    refresh_counts();
-    if (history_.empty() && !messages_.get_first_child())
-        build_messages_welcome_only();
-    stop_activity("Ready");
-
-    if (!history_scroll_after_render_) return;
-    history_scroll_after_render_ = false;
-    // Pin only after the latest page is complete, never while older pages are
-    // being prepended. The restored view opens on the latest messages.
-    if (scroller_.get_mapped()) {
-        scroll_to_bottom_forced();
-    } else {
-        scroller_.signal_map().connect(
-            [this] { scroll_to_bottom_forced(); });
-    }
-}
-
-void ChatPanel::load_earlier_history() {
-    if (history_loading_ || processing_ || history_render_offset_ == 0) return;
-    history_loading_ = true;
-    history_render_remaining_ = kHistoryPageSize;
-    history_scroll_after_render_ = false;
-    send_btn_.set_sensitive(false);
-    update_load_earlier_button();
-    show_activity("Loading earlier messages…");
-    render_history_batch(history_generation_);
-}
-
-void ChatPanel::update_load_earlier_button() {
-    if (history_render_offset_ == 0) {
-        if (load_earlier_button_) {
-            messages_.remove(*load_earlier_button_);
-            load_earlier_button_ = nullptr;
-        }
-        return;
-    }
-
-    if (!load_earlier_button_) {
-        load_earlier_button_ = Gtk::make_managed<Gtk::Button>();
-        load_earlier_button_->add_css_class("flat");
-        load_earlier_button_->signal_clicked().connect(
-            [this] { load_earlier_history(); });
-        messages_.prepend(*load_earlier_button_);
-    }
-    const auto remaining = std::count_if(
-        pending_history_.begin(),
-        pending_history_.begin() +
-            static_cast<std::ptrdiff_t>(history_render_offset_),
-        [](const auto& e) { return e.role != "system" && !e.content.empty(); });
-    load_earlier_button_->set_label(
-        "Load earlier messages (" + std::to_string(remaining) + ")");
-    load_earlier_button_->set_sensitive(!history_loading_ && !processing_);
-}
-
-void ChatPanel::reload_history() {
+void AgentPanel::reload_history() {
     services_.voice->stop_all();
     restore_history();
 }
 
-void ChatPanel::teardown_messages() {
-    speech_stream_.clear();
-    tool_cards_.clear();
-    active_assistant_ = nullptr;
-    while (auto* child = messages_.get_first_child())
-        messages_.remove(*child);
-    history_.clear();
-    welcome_ = nullptr; // removed with the other children
-}
-
-void ChatPanel::refresh_counts() {
-    const int users = static_cast<int>(std::count_if(
-        history_.begin(), history_.end(),
-        [](const auto& h) { return h.role == "user"; }));
-    const int msgs = static_cast<int>(history_.size());
+void AgentPanel::refresh_counts() {
+    const int users = conversation_model_.user_turns();
+    const int msgs = conversation_model_.message_count();
     if (users != user_turns_ || msgs != total_messages_) {
         user_turns_ = users;
         total_messages_ = msgs;

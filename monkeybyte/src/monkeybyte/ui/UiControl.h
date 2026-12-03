@@ -27,7 +27,8 @@ public:
     static void mark_main_thread();
 
     // Called once from MainWindow (main thread).
-    void register_command(std::string name, std::string description, Handler handler);
+    void register_command(std::string name, std::string description,
+                          Handler handler, bool requires_main_thread = true);
 
     std::vector<std::string> list_commands() const;
     std::string describe(const std::string& name) const;
@@ -40,6 +41,7 @@ private:
     struct Command {
         std::string description;
         Handler handler;
+        bool requires_main_thread = true;
     };
     mutable std::mutex mutex_;
     std::map<std::string, Command> commands_;

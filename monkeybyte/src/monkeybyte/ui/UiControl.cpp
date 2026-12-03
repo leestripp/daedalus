@@ -22,9 +22,11 @@ UiControl& UiControl::instance() {
 }
 
 void UiControl::register_command(std::string name, std::string description,
-                                 Handler handler) {
+                                 Handler handler, bool requires_main_thread) {
     std::lock_guard lock(mutex_);
-    commands_[std::move(name)] = Command{std::move(description), std::move(handler)};
+    commands_[std::move(name)] = Command{std::move(description),
+                                         std::move(handler),
+                                         requires_main_thread};
 }
 
 std::vector<std::string> UiControl::list_commands() const {
@@ -43,12 +45,25 @@ std::string UiControl::describe(const std::string& name) const {
 nlohmann::json UiControl::execute(const std::string& name,
                                   const nlohmann::json& args) {
     Handler handler;
+    bool requires_main_thread = true;
     {
         std::lock_guard lock(mutex_);
         const auto it = commands_.find(name);
         if (it == commands_.end())
             return {{"error", "unknown command: " + name}};
         handler = it->second.handler;
+        requires_main_thread = it->second.requires_main_thread;
+    }
+
+    // Thread-safe read-only commands (cached snapshots) must not wait behind
+    // GTK frames: a 3k-row restore can legitimately keep the main loop busy
+    // while the control plane should still answer polls immediately.
+    if (!requires_main_thread) {
+        try {
+            return handler(args);
+        } catch (const std::exception& e) {
+            return {{"error", e.what()}};
+        }
     }
 
     // Already on the main thread (e.g. D-Bus action): run directly —

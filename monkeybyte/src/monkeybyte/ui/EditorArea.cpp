@@ -631,7 +631,7 @@ bool EditorArea::confirm_discard(const std::string& name,
     gtk_alert_dialog_choose(
         GTK_ALERT_DIALOG(dialog),
         [] (Gtk::Widget& w) -> GtkWindow* {
-            // wrapper -> C object (see ChatPanel approval dialog note)
+            // wrapper -> C object (see AgentPanel approval dialog note)
             auto* rw = dynamic_cast<Gtk::Window*>(w.get_root());
             return rw ? GTK_WINDOW(rw->gobj()) : nullptr;
         }(*this), nullptr,
@@ -735,7 +735,7 @@ void EditorArea::delete_active() {
     gtk_alert_dialog_choose(
         GTK_ALERT_DIALOG(dialog),
         [] (Gtk::Widget& w) -> GtkWindow* {
-            // wrapper -> C object (see ChatPanel approval dialog note)
+            // wrapper -> C object (see AgentPanel approval dialog note)
             auto* rw = dynamic_cast<Gtk::Window*>(w.get_root());
             return rw ? GTK_WINDOW(rw->gobj()) : nullptr;
         }(*this), nullptr,

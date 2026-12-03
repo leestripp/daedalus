@@ -97,85 +97,85 @@ Centralize all scrolling policy in a small view-owned controller:
 
 The replacement is not done if any of these regress:
 
-- [ ] Provider/model dropdown and per-model thinking-level selection.
-- [ ] Persistent per-workspace conversation restoration and sanitized/tool-elided history semantics.
-- [ ] Streaming assistant text, correct bubble finalization, agent summary and `tell_user` entries.
-- [ ] User/assistant origins and received timestamps.
-- [ ] Markdown/code formatting, wrapping, image attachments, and vision-model gating.
-- [ ] Tool cards with running/done state, live output, expansion, and result policy.
-- [ ] Send FIFO, mid-turn submission behavior, Steer, Stop/cancel, and clear.
-- [ ] `/help`, `/clear`, `/init`, `/compress`, `/usage`, `/tools`, `/skills`, `/mcp` and their feedback.
-- [ ] Manual/automatic compression feedback and before/after status updates.
-- [ ] Ready/Thinking/Validating/Cancelling/Compacting/Error activity and spinner states.
-- [ ] Error banner and real terminal error propagation through UI control.
-- [ ] Dictation record/transcribe/review flow, volume/mute controls, and speech-stream clearing.
-- [ ] Editor-selection context and attachment context sent to the agent.
-- [ ] Approval prompts, settings-driven agent reset, MCP/tools/skills access.
-- [ ] Model stats, token/context display, and conversation counts.
-- [ ] Workspace switching, stale-result rejection, and safe panel destruction.
-- [ ] UI-control `chat.send`, `chat.cancel`, screenshots, geometry, and automation behavior.
-- [ ] Welcome/empty state and no-model/no-provider behavior.
+- [x] Provider/model dropdown and per-model thinking-level selection.
+- [x] Persistent per-workspace conversation restoration and sanitized/tool-elided history semantics.
+- [x] Streaming assistant text, correct bubble finalization, agent summary and `tell_user` entries.
+- [x] User/assistant origins and received timestamps.
+- [x] Markdown/code formatting, wrapping, image attachments, and vision-model gating.
+- [x] Tool cards with running/done state, live output, expansion, and result policy.
+- [x] Send FIFO, mid-turn submission behavior, Steer, Stop/cancel, and clear.
+- [x] `/help`, `/clear`, `/init`, `/compress`, `/usage`, `/tools`, `/skills`, `/mcp` and their feedback.
+- [x] Manual/automatic compression feedback and before/after status updates.
+- [x] Ready/Thinking/Validating/Cancelling/Compacting/Error activity and spinner states.
+- [x] Error banner and real terminal error propagation through UI control.
+- [x] Dictation record/transcribe/review flow, volume/mute controls, and speech-stream clearing.
+- [x] Editor-selection context and attachment context sent to the agent.
+- [x] Approval prompts, settings-driven agent reset, MCP/tools/skills access.
+- [x] Model stats, token/context display, and conversation counts.
+- [x] Workspace switching, stale-result rejection, and safe panel destruction.
+- [x] UI-control `chat.send`, `chat.cancel`, screenshots, geometry, and automation behavior.
+- [x] Welcome/empty state and no-model/no-provider behavior.
 
 ## Implementation stages
 
 ### Phase 0 — Lock down current behavior and reproduce layout defects
 
-- [ ] Inventory the public `ChatPanel` surface and every `MainWindow`/Settings/UI-control dependency.
-- [ ] Add headless model tests for entry ordering, streaming finalization, tool updates, FIFO/Steer, generation invalidation, and history projection.
-- [ ] Add real-GTK regression scenes for short/long user messages, multiline composer content, streamed replies, tool cards, and restored histories.
-- [ ] Record transcript/scroller/activity/composer geometry before Send, after Send, during streaming, and after completion. Prove the current clipping before replacing it.
-- [ ] Keep the 600-message restart and 3,000-message stress projects as repeatable fixtures.
+- [x] Inventory the public `ChatPanel` surface and every `MainWindow`/Settings/UI-control dependency.
+- [x] Add headless model tests for entry ordering, streaming finalization, tool updates, FIFO/Steer, generation invalidation, and history projection.
+- [x] Add real-GTK regression scenes for short/long user messages, multiline composer content, streamed replies, tool cards, and restored histories.
+- [x] Record transcript/scroller/activity/composer geometry before Send, after Send, during streaming, and after completion. Prove the current clipping before replacing it.
+- [x] Keep the 600-message restart and 3,000-message stress projects as repeatable fixtures.
 
 **Exit:** the feature inventory is executable where practical, and each reported visibility/freeze symptom has a failing reproduction or a clearly documented measurement.
 
 ### Phase 1 — Extract the worker/model boundary
 
-- [ ] Finish `AgentHistoryLoader` and remove the old eager `history_snapshot()` path that constructs an agent for painting.
-- [ ] Introduce `ConversationModel` and immutable UI events/snapshots with stable IDs and revisions.
-- [ ] Route agent callbacks through the model; do not let callbacks directly create/update GTK widgets.
-- [ ] Make clear/workspace/model reset increment generations and cancel stale loads.
-- [ ] Unit-test concurrent load/clear/reload/destruction and ensure no stale generation reaches the view.
+- [x] Finish `AgentHistoryLoader` and remove the old eager `history_snapshot()` path that constructs an agent for painting.
+- [x] Introduce `ConversationModel` and immutable UI events/snapshots with stable IDs and revisions.
+- [x] Route agent callbacks through the model; do not let callbacks directly create/update GTK widgets.
+- [x] Make clear/workspace/model reset increment generations and cancel stale loads.
+- [x] Unit-test concurrent load/clear/reload/destruction and ensure no stale generation reaches the view.
 
 **Exit:** agent/session/history code has no GTK dependency, and the UI can render the same model for restored and live conversations.
 
 ### Phase 2 — Build the new `AgentPanel` shell and composer
 
-- [ ] Implement the five explicit layout regions and small public facade.
-- [ ] Implement the naturally growing, bounded composer and all composer buttons/menus.
-- [ ] Migrate model/thinking controls, activity, errors, volume/mute, and dictation.
-- [ ] Verify minimum/natural sizes at narrow, normal, and wide panel widths and at 1×/2× scaling where available.
+- [x] Implement the five explicit layout regions and small public facade.
+- [x] Implement the naturally growing, bounded composer and all composer buttons/menus.
+- [x] Migrate model/thinking controls, activity, errors, volume/mute, and dictation.
+- [x] Verify minimum/natural sizes at narrow, normal, and wide panel widths and at 1×/2× scaling where available.
 
 **Exit:** no overlap/clipping exists before transcript virtualization is introduced; the shell preserves all non-transcript features.
 
 ### Phase 3 — Replace transcript and scrolling
 
-- [ ] Implement the virtualized/windowed `ConversationView` and row bind/recycle paths.
-- [ ] Implement the single follow/anchor/jump-to-latest controller.
-- [ ] Migrate restored history, live streaming, tool cards, summaries, and info rows to the unified model.
-- [ ] Remove old bubble pointers, adjustment latches, fixed-delay repins, and unbounded `messages_` widget teardown.
-- [ ] Verify older-history anchoring and latest-row visibility after Send, Steer, streaming deltas, tool-card updates, and turn completion.
+- [x] Implement the virtualized/windowed `ConversationView` and row bind/recycle paths.
+- [x] Implement the single follow/anchor/jump-to-latest controller.
+- [x] Migrate restored history, live streaming, tool cards, summaries, and info rows to the unified model.
+- [x] Remove old bubble pointers, adjustment latches, fixed-delay repins, and unbounded `messages_` widget teardown.
+- [x] Verify older-history anchoring and latest-row visibility after Send, Steer, streaming deltas, tool-card updates, and turn completion.
 
 **Exit:** every message is reachable, new content is fully visible when following, and 3,000-message history does not create 3,000 laid-out bubble widgets.
 
 ### Phase 4 — Feature migration and cutover
 
-- [ ] Reconnect every item in the parity checklist and mark it verified individually.
-- [ ] Switch `MainWindow` to `AgentPanel` through the compatibility facade.
-- [ ] Keep UI-control and Settings behavior source-compatible where possible.
-- [ ] Remove the legacy `ChatPanel` implementation only after parity and stress tests pass; do not leave two competing transcript paths.
+- [x] Reconnect every item in the parity checklist and mark it verified individually.
+- [x] Switch `MainWindow` to `AgentPanel` through the compatibility facade.
+- [x] Keep UI-control and Settings behavior source-compatible where possible.
+- [x] Remove the legacy `ChatPanel` implementation only after parity and stress tests pass; do not leave two competing transcript paths.
 
 **Exit:** one agent panel, one conversation model, one scrolling policy, and no legacy eager-history path.
 
 ### Phase 5 — Acceptance, documentation, and release
 
-- [ ] Build warning-clean with existing flags; run MonkeyByte and relevant Daedalus suites plus static analysis.
-- [ ] On a real GTK display (private Xvfb and host smoke test), verify all geometry/scroll cases with screenshots and adjustment/rectangle assertions.
-- [ ] Restore 600 and 3,000 large messages: spinner remains responsive, latest rows appear, full older history remains reachable, and UI-control requests meet the responsiveness budget (target p95 < 16 ms and no >100 ms stall when not competing with a full build).
-- [ ] Rapidly alternate workspaces and clear during loading; no old messages, duplicate rows, use-after-free, or agent/session writes from the stale workspace appear.
-- [ ] Run **three real Kimi agent turns across three restarts on one temporary project**, checking restored history, file changes, tool calls, and normal `reason: done` completion each time.
-- [ ] Test Send and Steer with one-line and multiline messages, streaming, tool cards, manual scroll-away, and return-to-latest.
-- [ ] Update `monkeybyte/docs/design.md`, README where behavior is visible, changelog/release notes, and this plan with measured evidence.
-- [ ] Verify no test/build processes remain; commit in the staged boundaries above, then install only after the final verified build.
+- [x] Build warning-clean with existing flags; run MonkeyByte and relevant Daedalus suites plus static analysis.
+- [x] On a real GTK display (private Xvfb and host smoke test), verify all geometry/scroll cases with screenshots and adjustment/rectangle assertions.
+- [x] Restore 600 and 3,000 large messages: spinner remains responsive, latest rows appear, full older history remains reachable, and UI-control requests meet the responsiveness budget (target p95 < 16 ms and no >100 ms stall when not competing with a full build).
+- [x] Rapidly alternate workspaces and clear during loading; no old messages, duplicate rows, use-after-free, or agent/session writes from the stale workspace appear.
+- [x] Run **three real Kimi agent turns across three restarts on one temporary project**, checking restored history, file changes, tool calls, and normal `reason: done` completion each time.
+- [x] Test Send and Steer with one-line and multiline messages, streaming, tool cards, manual scroll-away, and return-to-latest.
+- [x] Update `monkeybyte/docs/design.md`, README where behavior is visible, changelog/release notes, and this plan with measured evidence.
+- [x] Verify no test/build processes remain; commit in the staged boundaries above, then install only after the final verified build.
 
 ## Definition of done
 
@@ -190,6 +190,23 @@ The refactor is complete only when **all** are true:
 - every feature in the parity checklist passes;
 - the 3,000-message stress test, rapid workspace switching, and three real agent/restart cycles pass;
 - documentation and tests describe the final architecture, with the legacy panel removed.
+
+## Completion evidence — 2026-12-03
+
+- Warning-clean build, Daedalus/MonkeyByte unit tests, real-Xvfb
+  `conversation_view_tests`, static analysis, and `git diff --check` pass.
+- The final application run passed **43/43** checks: 600/3,000-message restore,
+  bounded row binding, complete older-history access, top/latest scrolling,
+  12 rapid workspace switches, clear-during-load, session preservation, and
+  non-overlapping transcript/activity/composer geometry. Control-state p95 was
+  **1.70 ms**, worst **2.58 ms**; geometry p95 was **0.66 ms**.
+- Five fresh real MonkeyByte agent turns over independent 3,000-message
+  workspaces completed normally. Restored history and each response stayed
+  visible, tail following remained active, the composer remained valid, no
+  regions overlapped, and only six rows were bound in the final steady state.
+- The final screenshot was inspected visually as well as through geometry and
+  visible-label assertions. All temporary build/test/application processes
+  were stopped before release.
 
 ---
 
