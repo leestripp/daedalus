@@ -372,7 +372,7 @@ display lifetime.
 switches, clear-during-load, and chat scroll/latest/top commands. Control-plane
 latency was p95 1.67 ms / worst 1.91 ms for `chat.state`; geometry was p95
 0.58 ms / worst 0.74 ms. The restored 3,000-row conversation bound 3 row
-widgets, and `MonkeyByteConversationTests`, `MonkeyByteTests`, and the
+widgets, and `conversation_view_tests`, `unit_tests`, and the
 `static_analysis` target passed.
 
 From the monorepo root:

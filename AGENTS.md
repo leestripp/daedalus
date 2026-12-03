@@ -1423,8 +1423,9 @@ src/monkeybyte/
                            oversized presets get scrollbars, undersized ones
                            sit centered (§6))
     panels/                WorkspacePanel, SearchPanel, GitPanel, SettingsPanel
-    chat/                  ChatPanel, ChatController (agent state machine §7.6),
-                           ChatMessage, ToolCard, Markdown (md → Pango §7.4),
+    chat/                  AgentPanel, ConversationModel, ConversationView,
+                           ChatController (agent state machine §7.6), ChatMessage, ToolCard,
+                           Markdown (md → Pango §7.4),
                            UserCommands (slash-command registry §7.8), AppUiTool,
                            WebFetchTool, WebSearchTool (tab-less research, §6)
     dialogs/               WorkspacePickerDialog, NewFolderDialog, ModelEditDialog,
@@ -1682,13 +1683,14 @@ re-configure (`CONFIGURE_DEPENDS`).
   provider payload. monkeybyte still registers its host tools
   (`AppUiTool`, `WebFetchTool`) on agent construction. Web search is the core
   unified failover `web_search` tool, not a separate MonkeyByte search tool.
-- `/clear`, the 🗑 button, and workspace change (`ChatPanel::
-  clear_history` → `ChatController::clear(true)`) also wipe daedalus's
-  **persisted** message chain via `wipe_agent_session()`
-  (`messages.json` + `.tmp`/`.crash` mirrors + the SQLite mirror row
-  under `<workspace>/.daedalus/daedalus/`). daedalus restores that chain
-  on every agent build (`Messages::load`), so a UI-only clear lets the
-  old conversation silently resume. daedalus 0.9.7 (§CRASH-6) fixed
+- `/clear` and the 🗑 button (`AgentPanel` clear →
+  `ChatController::clear(true)`) wipe the active workspace's **persisted**
+  message chain via `wipe_agent_session()` (`messages.json` + `.tmp`/`.crash`
+  mirrors + the SQLite mirror row under `<workspace>/.daedalus/daedalus/`).
+  daedalus restores that chain on every agent build (`Messages::load`), so a
+  UI-only clear lets the old conversation silently resume. Workspace changes
+  instead cancel/join the old agent, clear the visible model, and preserve
+  that workspace's persisted session for the next visit. daedalus 0.9.7 (§CRASH-6) fixed
   `Messages::clear()` to persist, but no public
   `Agent::clear_messages()` exists yet — the wipe uses the public
   `resolve_agent_dir` + `SettingsStore::delete_messages_json`. The
@@ -1747,8 +1749,8 @@ re-configure (`CONFIGURE_DEPENDS`).
   `EditorArea::retarget_tabs` (via WorkspacePanel → Sidebar → MainWindow
   signals).
 - The settings panel hides editor + chat when active; the chat history is
-  per-session and wiped on workspace change; editor tabs survive workspace
-  changes.
+  per-workspace and preserved across workspace changes; editor tabs survive
+  workspace changes.
 - **Startup always selects the Workspace panel.** `MainWindow` calls
   `on_panel_selected(ActivityBar::Workspace)` at launch and `Sidebar` shows
   Workspace from its constructor. The `active-panel` GSettings key is still

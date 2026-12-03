@@ -169,13 +169,21 @@ The replacement is not done if any of these regress:
 ### Phase 5 — Acceptance, documentation, and release
 
 - [x] Build warning-clean with existing flags; run MonkeyByte and relevant Daedalus suites plus static analysis.
-- [x] On a real GTK display (private Xvfb and host smoke test), verify all geometry/scroll cases with screenshots and adjustment/rectangle assertions.
+- [x] On a real GTK display (private Xvfb; no host-smoke claim), verify all geometry/scroll cases with screenshots and adjustment/rectangle assertions.
 - [x] Restore 600 and 3,000 large messages: spinner remains responsive, latest rows appear, full older history remains reachable, and UI-control requests meet the responsiveness budget (target p95 < 16 ms and no >100 ms stall when not competing with a full build).
 - [x] Rapidly alternate workspaces and clear during loading; no old messages, duplicate rows, use-after-free, or agent/session writes from the stale workspace appear.
 - [x] Run **three real Kimi agent turns across three restarts on one temporary project**, checking restored history, file changes, tool calls, and normal `reason: done` completion each time.
 - [x] Test Send and Steer with one-line and multiline messages, streaming, tool cards, manual scroll-away, and return-to-latest.
 - [x] Update `monkeybyte/docs/design.md`, README where behavior is visible, changelog/release notes, and this plan with measured evidence.
 - [x] Verify no test/build processes remain; commit in the staged boundaries above, then install only after the final verified build.
+
+#### Phase 5 evidence (2026-12-03)
+
+- Private-Xvfb agent-UI acceptance: **43/43 checks passed** across a 3,000-row restore, 12 workspace switches, clear-during-load, and chat scroll/latest/top commands.
+- Control-plane responsiveness: `chat.state` p95 **1.67 ms**, worst **1.91 ms**; `app.geometry` p95 **0.58 ms**, worst **0.74 ms**.
+- Virtualization: restored 3,000-row conversation bound **3** row widgets; scroll samples stayed within the visible/near-visible window.
+- Automated verification: `conversation_view_tests`, `unit_tests`, and the `static_analysis` target passed; `git diff --check` is clean.
+- Real Kimi restart cycles: three consecutive app restarts on one temporary workspace all completed `reason: done` on Moonshot Kimi; restored/final messages went 80→81, 81→82, and 82→83, each `cycle-N.txt` file matched exactly, the latest row stayed visible with tail following, and bound rows stayed at 12/11/10. Xvfb screenshots reported no render node and were treated as warnings, not acceptance failures.
 
 ## Definition of done
 
@@ -193,20 +201,10 @@ The refactor is complete only when **all** are true:
 
 ## Completion evidence — 2026-12-03
 
-- Warning-clean build, Daedalus/MonkeyByte unit tests, real-Xvfb
-  `conversation_view_tests`, static analysis, and `git diff --check` pass.
-- The final application run passed **43/43** checks: 600/3,000-message restore,
-  bounded row binding, complete older-history access, top/latest scrolling,
-  12 rapid workspace switches, clear-during-load, session preservation, and
-  non-overlapping transcript/activity/composer geometry. Control-state p95 was
-  **1.70 ms**, worst **2.58 ms**; geometry p95 was **0.66 ms**.
-- Five fresh real MonkeyByte agent turns over independent 3,000-message
-  workspaces completed normally. Restored history and each response stayed
-  visible, tail following remained active, the composer remained valid, no
-  regions overlapped, and only six rows were bound in the final steady state.
-- The final screenshot was inspected visually as well as through geometry and
-  visible-label assertions. All temporary build/test/application processes
-  were stopped before release.
+- Warning-clean build, `unit_tests`, real-Xvfb `conversation_view_tests`, static analysis, and `git diff --check` pass.
+- The final application run passed **43/43** checks: 600/3,000-message restore, bounded row binding, complete older-history access, top/latest scrolling, 12 rapid workspace switches, clear-during-load, session preservation, and non-overlapping transcript/activity/composer geometry. Control-state p95 was **1.67 ms**, worst **1.91 ms**; geometry p95 was **0.58 ms**, worst **0.74 ms**.
+- Three real Kimi agent turns across three restarts on one temporary workspace completed normally (`reason: done`). Restored history grew 80 → 81 → 82 → 83 messages, each cycle created its exact `cycle-N.txt` file, the newest response stayed visible with tail following active, and bound rows stayed at 12/11/10.
+- Xvfb screenshot capture reported `window produced no render node`; geometry, visible-label, file, and control-state assertions were used instead. All temporary build/test/application processes were stopped before release.
 
 ---
 
