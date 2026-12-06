@@ -50,8 +50,16 @@
 - Full supported CTest run on `/dev/shm`, excluding the two environment-sensitive tests below: 117/117 passed; the three existing live-LLM opt-in tests remained skipped.
 - `demos_hello_world_tests` separately passed on executable `/tmp`; it cannot run scripts from no-exec `/dev/shm`.
 - `cmake --build build --target static_analysis --parallel 2` — passed for Daedalus, Icarus, and MonkeyByte.
-- `pending_messages_tests` remains a pre-existing 60-second timeout in this environment. The unchanged 1.7.1 release binary times out at the same join-on-drain `run_one_turn()` statement, so it is not a regression from this feature. Temporary diagnostics were reverted.
+- At the image-work verification point, `pending_messages_tests` also reproduced its older 60-second timeout on the unchanged 1.7.1 binary. The follow-up below root-caused and fixed that test's isolation defect; it is no longer excluded.
 - The documented `second_brain_concurrency_tests` overlayfs failure appears with `/tmp`; it passes on `/dev/shm`, as expected for this environment.
+
+## Follow-up: pending-message test isolation — COMPLETE 2026-12-06
+
+- Root cause: the join-on-drain case set `DAEDALUS_HOME` after earlier agents had initialized the process-wide `SettingsStore` singleton, then left `AgentConfig::daedalus_home` empty. It could adopt the developer's real default provider and sit in normal transport retries; this was not a queue deadlock.
+- Fix: use a fresh explicit per-agent home, an explicit loopback-only model, and one refused connection attempt. The normal Agent/LLMClient drain path and joined-history assertions remain intact, with no real credentials, external provider, or retry wait.
+- `pending_messages_tests`: 20/20 repeated CTest runs passed (about 0.02 seconds each), followed by 9/9 related agent/image/application suites.
+- Full CTest run on `/dev/shm` now excludes only no-exec `demos_hello_world_tests`: **118/118 passed**, including `pending_messages_tests`; the three existing live-LLM opt-in tests remained skipped.
+- `demos_hello_world_tests` passed separately on `/tmp`; full build and static analysis passed.
 
 ## Definition of done
 

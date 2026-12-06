@@ -20,7 +20,6 @@
 //      queue as ONE message: texts blank-line-joined FIFO, images
 //      concatenated, sources merged; queue left empty.
 
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -28,6 +27,7 @@
 #include <vector>
 
 #include <daedalus.h>
+#include <daedalus/settings.h>
 
 namespace {
 
@@ -167,16 +167,19 @@ int run() {
     // ---- 6. Join-on-drain (§QUEUE-JOIN) ----------------------------------
     // run_one_turn() consumes the ENTIRE queue as one joined message —
     // observable afterwards in history_snapshot() as a single user entry
-    // whose content is the FIFO blank-line join. DAEDALUS_HOME is pointed
-    // at an empty dir so the test is hermetic (no user-tier providers
-    // from the real store) and fast (no live network call to a configured
-    // endpoint).
+    // whose content is the FIFO blank-line join. Use an explicit per-agent
+    // settings home: setting DAEDALUS_HOME here would be too late because
+    // earlier agents have already initialized the process-wide singleton,
+    // which could otherwise adopt the developer's real default provider.
+    // An explicit loopback-only model exercises the normal LLMClient drain
+    // path; one refused connection attempt keeps the test hermetic and fast.
     {
-        const std::string isolated_home =
-            (std::filesystem::temp_directory_path() / "daedalus_qj_home")
-                .string();
+        const auto isolated_home =
+            std::filesystem::temp_directory_path() / "daedalus_qj_home";
+        std::filesystem::remove_all(isolated_home);
         std::filesystem::create_directories(isolated_home);
-        ::setenv("DAEDALUS_HOME", isolated_home.c_str(), 1);
+        auto isolated_store = daedalus::SettingsStore::for_home(isolated_home);
+        isolated_store.set_int("server_error_max_retries_per_call", 1);
 
         // Fresh project root — a persisted chain from an earlier run of
         // this binary would otherwise add stale user entries below.
@@ -186,6 +189,13 @@ int run() {
         daedalus::AgentConfig qj_cfg;
         qj_cfg.mcp_enabled = false;  // unrelated to this test; never start real MCP servers
         qj_cfg.project_root = qj_root;
+        qj_cfg.daedalus_home = isolated_home;
+        qj_cfg.model_name = "pending-queue-test-model";
+        qj_cfg.explicit_model_wins = true;
+        qj_cfg.api_host = "http://127.0.0.1:1";
+        qj_cfg.api_key = "test-key";
+        qj_cfg.stream = false;
+        qj_cfg.memory_enabled = false;
         daedalus::Agent agent(qj_cfg, std::make_shared<NullSink>());
 
         agent.submit_user_message("do X");
@@ -213,8 +223,6 @@ int run() {
         CHECK_MSG(user_entries == 1);
         CHECK_MSG(user_content ==
                   "do X\n\nalso change Y\n\ncorrection: actually Z");
-
-        ::unsetenv("DAEDALUS_HOME");
     }
     std::cout << "[6] join-on-drain OK\n";
 
