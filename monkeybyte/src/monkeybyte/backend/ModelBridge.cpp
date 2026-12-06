@@ -68,6 +68,7 @@ void remove_provider(daedalus::SettingsStore& store, SettingsStore& prompts,
 std::vector<UiModel> list_models(daedalus::SettingsStore& store,
                                  const SettingsStore& prompts) {
     const std::string default_name = store.get_default_model_name();
+    const auto read_image = store.get_read_image_model_selection();
     std::vector<UiModel> out;
     for (const auto& m : store.list_models()) {
         UiModel u;
@@ -77,6 +78,8 @@ std::vector<UiModel> list_models(daedalus::SettingsStore& store,
         u.max_context_size = m.max_context_size;
         u.temperature = m.temperature;
         u.is_default = (m.name == default_name);
+        u.is_read_image = (m.name == read_image.model_name
+                           && m.provider == read_image.provider);
         u.system_prompt_id = prompts.get_model_system_prompt(m.name);
         out.push_back(std::move(u));
     }
@@ -105,6 +108,13 @@ void remove_model(daedalus::SettingsStore& store, SettingsStore& prompts,
 
 void set_default_model(daedalus::SettingsStore& store, const std::string& name) {
     store.set_default_model_name(name);
+}
+
+void set_read_image_model(daedalus::SettingsStore& store,
+                          const std::string& provider,
+                          const std::string& name) {
+    if (provider.empty() && name.empty()) store.clear_read_image_model_selection();
+    else store.set_read_image_model_selection(provider, name);
 }
 
 void set_model_system_prompt(SettingsStore& prompts,

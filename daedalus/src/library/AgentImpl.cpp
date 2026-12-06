@@ -26,6 +26,7 @@
 #include "daedalus/ProviderPlugin.h"    // §ProviderPlugins: endpoint fallback
 #include "daedalus/ProviderRegistry.h"  // §ProviderPlugins
 #include "api/LLMClient.h"           // internal subsystem (src/api/)
+#include "api/ReadImageModelClient.h" // dedicated read_image route
 #include "core/FileIO.h"             // for execute_tool FileIO construction
 #include "core/Logger.h"
 #include "core/BackgroundProcessManager.h"
@@ -1483,6 +1484,29 @@ nlohmann::json AgentImpl::execute_tool(const std::string& name,
     bind_background_completion_handler();
     nlohmann::json result = ToolHandler::execute_tool_call(
         tool_call, file_io, nullptr, tool_filter_);
+
+    if (name == "read_image" && body_->store) {
+        const auto active = active_model();
+        daedalus::ReadImageMainModel main_model{
+            .provider = active.provider,
+            .model_name = active.name,
+            .model_id = active.model_id,
+            .user_agent = cfg_.user_agent.empty()
+                ? "daedalus/1.0" : cfg_.user_agent,
+        };
+        daedalus::ReadImageProgressCallback progress;
+        if (sink_) {
+            progress = [this, call_id](std::string_view message) {
+                sink_->on_tool_progress("read_image", call_id, {
+                    {"status", "processing"},
+                    {"message", std::string(message)},
+                });
+            };
+        }
+        result = daedalus::process_read_image_result(
+            std::addressof(*body_->store), main_model, std::move(result),
+            body_->cancel_source.get_token(), progress);
+    }
 
     if (sink_) {
         sink_->on_log(daedalus::LogLevel::Info,

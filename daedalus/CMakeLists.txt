@@ -268,6 +268,7 @@ set(CORE_SOURCES
 set(API_SOURCES
 	src/api/LLMClient.cpp
 	src/api/HttpSession.cpp
+	src/api/ReadImageModelClient.cpp          # Dedicated read_image provider/model
 	src/api/providers/ProviderRegistry.cpp     # §ProviderPlugins
 	src/api/providers/OpenAiCompatiblePlugin.cpp # §ProviderPlugins
 	src/api/providers/MiniMaxPlugin.cpp        # §ProviderPlugins Phase 3

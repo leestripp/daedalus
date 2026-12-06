@@ -39,6 +39,7 @@ struct UiModel {
     double temperature = 0.0;
     bool is_default = false;
     long system_prompt_id = 0;  // 0 = default
+    bool is_read_image = false; // dedicated read_image role (shared store)
 };
 
 // Bridge to the provider/model registry the agent actually uses.
@@ -84,6 +85,12 @@ void remove_model(daedalus::SettingsStore& store, SettingsStore& prompts,
 
 // The default model is daedalus's kv_settings "default_model".
 void set_default_model(daedalus::SettingsStore& store, const std::string& name);
+
+/// Assign the dedicated read_image role. Empty provider and name together
+/// restore "Same as text model"; non-empty pairs are validated by the store.
+void set_read_image_model(daedalus::SettingsStore& store,
+                          const std::string& provider,
+                          const std::string& name);
 
 void set_model_system_prompt(SettingsStore& prompts,
                              const std::string& model_name, long prompt_id);

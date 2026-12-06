@@ -9,6 +9,7 @@
 #include "core/utils.h"
 #include "core/ImageProcessor.h"
 #include "api/ImageRefs.h"
+#include "api/ReadImageModelClient.h"
 #include "core/SkillManager.h"
 #include "core/Logger.h"
 #include "core/SystemPromptBuilder.h"
@@ -2577,6 +2578,33 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                         tool_call, *file_io_, progress_cb, *tool_filter_)
                     : ToolHandler::execute_tool_call(
                         tool_call, *file_io_, progress_cb);
+
+                // §READ-IMAGE-MODEL (2026-12-06): a genuinely different
+                // provider/model pair gets an isolated one-shot vision call.
+                // Do this before on_tool_result, background tracking, history,
+                // or pending-image handling so the base64 payload cannot leak
+                // into the main conversation on the dedicated route. Empty or
+                // identical selections return the original result unchanged.
+                if (function_name == "read_image") {
+                    daedalus::ReadImageMainModel main_model{
+                        .provider = config_.provider,
+                        .model_name = config_.model_name,
+                        .model_id = config_.model,
+                        .user_agent = config_.user_agent,
+                    };
+                    daedalus::ReadImageProgressCallback image_progress;
+                    if (progress_cb) {
+                        image_progress = [progress_cb](std::string_view message) {
+                            progress_cb({
+                                {"status", "processing"},
+                                {"message", std::string(message)},
+                            });
+                        };
+                    }
+                    result = daedalus::process_read_image_result(
+                        settings_store_, main_model, std::move(result),
+                        cancel_source_.get_token(), image_progress);
+                }
                 result["tool_name"] = function_name;
                 track_background_tool_result(
                     function_name, args_for_display, result, messages);

@@ -233,10 +233,13 @@ int DumpSettings(daedalus::SettingsStore& store, std::ostream& out)
     out << "\n[models]\n";
     const auto models          = store.list_models();
     const std::string def_name = store.get_default_model_name();
+    const auto image_selection = store.get_read_image_model_selection();
     if (models.empty()) out << "  (none)\n";
     for (const auto& m : models) {
         const bool is_default = (m.name == def_name && !def_name.empty());
-        out << (is_default ? "* " : "  ") << m.name << "\n"
+        const bool is_read_image = (m.name == image_selection.model_name
+            && m.provider == image_selection.provider);
+        out << (is_default ? "* " : (is_read_image ? "i " : "  ")) << m.name << "\n"
             << "    provider         = " << m.provider << "\n"
             << "    model_id         = " << m.model_id << "\n"
             << "    max_context_size = " << m.max_context_size << "\n"
@@ -266,6 +269,8 @@ int DumpSettings(daedalus::SettingsStore& store, std::ostream& out)
     const auto ses = store.get_server_error_settings();
     out << "\n[agent]\n"
         << "  default_model_name               = " << (def_name.empty() ? "(none)" : def_name) << "\n"
+        << "  read_image_provider               = " << (image_selection.provider.empty() ? "(same as text model)" : image_selection.provider) << "\n"
+        << "  read_image_model_name             = " << (image_selection.model_name.empty() ? "(same as text model)" : image_selection.model_name) << "\n"
         << "  current_provider                 = " << store.get_current_provider() << "\n"
         << "  thinking_level                   = " << store.get_string("thinking_level", "default") << "\n"
         << "  auto_approve                     = " << (store.get_auto_approve() ? "true" : "false") << "\n"

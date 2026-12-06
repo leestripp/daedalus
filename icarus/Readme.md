@@ -140,6 +140,11 @@ Inside the REPL, type `/help` for the full command list. Highlights:
 | `/paths` | Show every config/data/project path in use |
 | `/usage`, `/stats`, `/state` | Token, iteration, and agent-state info |
 
+In `/settings` → **Models**, **Set default** chooses the text/agent model,
+**Set read_image (i)** assigns an independent image model, and **Use main (u)**
+restores the default legacy attachment behavior. The two roles share the same
+provider/model registry but are persisted independently.
+
 ### A2A Agent Mode
 
 In this mode, icarus runs as an HTTP server speaking the [Agent2Agent Protocol](https://a2a-protocol.org/latest/specification/) (A2A).

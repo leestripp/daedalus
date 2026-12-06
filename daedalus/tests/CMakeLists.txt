@@ -2119,6 +2119,24 @@ target_link_libraries(daedalus_read_image_tool_tests PRIVATE
 )
 add_test(NAME read_image_tool_tests COMMAND daedalus_read_image_tool_tests)
 
+# §READ-IMAGE-MODEL (2026-12-06): shared role selection, same-pair legacy
+# routing, isolated provider/model HTTP calls, cancellation/error bounds,
+# direct Agent::execute_tool, and the complete main-agent follow-up payload.
+add_executable(daedalus_read_image_model_tests
+    test_read_image_model.cpp
+)
+target_include_directories(daedalus_read_image_model_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/include
+    ${nlohmann_json_INCLUDE_DIR}
+)
+target_link_libraries(daedalus_read_image_model_tests PRIVATE
+    daedalus
+    nlohmann_json::nlohmann_json
+    pthread
+)
+add_test(NAME read_image_model_tests COMMAND daedalus_read_image_model_tests)
+
 # ============================================================================
 # Host image attachments (0.10.0 bug: ![alt](path) never reached the model).
 # Markdown + queue_image_attachments -> payload-only injection, vision gate.

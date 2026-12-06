@@ -834,7 +834,7 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
     auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
     box->set_margin(12);
 
-    box->append(*group_header("ACTIVE MODEL"));
+    box->append(*group_header("MODEL ROLES"));
     default_model_dropdown_ = Gtk::make_managed<Gtk::DropDown>();
     // The selected row *is* the default model (§4.5).
     default_model_dropdown_->property_selected().signal_changed().connect([this] {
@@ -851,7 +851,32 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
         Glib::signal_idle().connect_once(
             [this] { refresh_models(); }); // update Default badges on the cards
     });
-    box->append(*field_row("Default Model", *default_model_dropdown_));
+    box->append(*field_row("Text / Agent Model", *default_model_dropdown_));
+
+    read_image_model_dropdown_ = Gtk::make_managed<Gtk::DropDown>();
+    read_image_model_dropdown_->property_selected().signal_changed().connect([this] {
+        if (updating_read_image_) return;
+        ui_guard("set read_image model", [this] {
+            const unsigned idx = read_image_model_dropdown_->get_selected();
+            const auto models = model_bridge::list_models(
+                daedalus::SettingsStore::instance(), services_.store);
+            auto& store = daedalus::SettingsStore::instance();
+            if (idx == 0) {
+                model_bridge::set_read_image_model(store, "", "");
+            } else if (idx != GTK_INVALID_LIST_POSITION
+                       && idx <= models.size()) {
+                const auto& model = models[idx - 1];
+                model_bridge::set_read_image_model(
+                    store, model.provider, model.name);
+            } else {
+                return;
+            }
+            // As with the text selector, defer rebuilding the list until GTK
+            // finishes the current notify::selected emission.
+            Glib::signal_idle().connect_once([this] { refresh_models(); });
+        });
+    });
+    box->append(*field_row("read_image Model", *read_image_model_dropdown_));
 
     box->append(*group_header("CONFIGURED MODELS"));
     models_list_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
@@ -895,6 +920,21 @@ void SettingsPanel::refresh_models() {
     if (!models.empty()) default_model_dropdown_->set_selected(default_idx);
     updating_default_ = false;
 
+    // read_image role dropdown. Row zero is deliberately the legacy route;
+    // selecting the same effective pair is also treated as legacy by the core.
+    auto image_names = Gtk::StringList::create({"Same as text model"});
+    const auto image_selection =
+        daedalus::SettingsStore::instance().get_read_image_model_selection();
+    unsigned image_idx = 0;
+    for (size_t i = 0; i < models.size(); ++i) {
+        image_names->append(model_bridge::display_name(models[i]));
+        if (models[i].is_read_image) image_idx = static_cast<unsigned>(i + 1);
+    }
+    updating_read_image_ = true;
+    read_image_model_dropdown_->set_model(image_names);
+    read_image_model_dropdown_->set_selected(image_idx);
+    updating_read_image_ = false;
+
     // cards
     while (auto* child = models_list_->get_first_child())
         models_list_->remove(*child);
@@ -912,7 +952,12 @@ void SettingsPanel::refresh_models() {
         name->set_hexpand(true);
         head->append(*name);
         if (m.is_default) {
-            auto* badge = Gtk::make_managed<Gtk::Label>("Default");
+            auto* badge = Gtk::make_managed<Gtk::Label>("Text");
+            badge->add_css_class("accent");
+            head->append(*badge);
+        }
+        if (m.is_read_image) {
+            auto* badge = Gtk::make_managed<Gtk::Label>("read_image");
             badge->add_css_class("accent");
             head->append(*badge);
         }

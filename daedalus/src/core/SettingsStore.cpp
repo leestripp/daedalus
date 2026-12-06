@@ -31,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1066,6 +1067,12 @@ void SettingsStore::upsert_model(const ModelConfig& m)
         m.name, m.provider, m.model_id,
         static_cast<int64_t>(m.max_context_size),
         m.temperature);
+
+    const auto image_selection = get_read_image_model_selection();
+    if (image_selection.model_name == m.name
+        && image_selection.provider != m.provider) {
+        set_read_image_model_selection(m.provider, m.name);
+    }
 }
 
 void SettingsStore::delete_model(std::string_view name)
@@ -1075,6 +1082,13 @@ void SettingsStore::delete_model(std::string_view name)
         *db_,
         "DELETE FROM models WHERE name = ?",
         std::string(name));
+
+    // §READ-IMAGE-MODEL (2026-12-06): never leave a deleted model assigned
+    // to the dedicated image role. Provider deletion reaches this same path
+    // for every dependent model, so both kinds of deletion clean up safely.
+    if (get_read_image_model_selection().model_name == name) {
+        clear_read_image_model_selection();
+    }
 }
 
 void SettingsStore::set_string(std::string_view key, std::string_view value)
@@ -1197,6 +1211,81 @@ std::string SettingsStore::get_current_provider() const
 void SettingsStore::set_current_provider(std::string_view provider)
 {
     set_string("current_provider", provider);
+}
+
+ReadImageModelSelection SettingsStore::get_read_image_model_selection() const
+{
+    return {
+        .provider = get_string("read_image_provider", ""),
+        .model_name = get_string("read_image_model_name", ""),
+    };
+}
+
+void SettingsStore::set_read_image_model_selection(
+    std::string_view provider, std::string_view model_name)
+{
+    if (provider.empty() && model_name.empty()) {
+        clear_read_image_model_selection();
+        return;
+    }
+    if (provider.empty() || model_name.empty()) {
+        throw std::invalid_argument(
+            "read_image provider and model must be supplied together");
+    }
+
+    const auto resolved = resolve_model(model_name);
+    if (!resolved) {
+        throw std::invalid_argument(
+            "read_image model is not configured or its provider is missing: "
+            + std::string(model_name));
+    }
+    if (resolved->provider != provider) {
+        throw std::invalid_argument(
+            "read_image model '" + std::string(model_name)
+            + "' belongs to provider '" + resolved->provider
+            + "', not '" + std::string(provider) + "'");
+    }
+
+    auto write_pair = [&](SettingsStore& store) {
+        store.set_string("read_image_provider", provider);
+        store.set_string("read_image_model_name", model_name);
+    };
+    // delete_provider() and host registry edits may already be inside a
+    // transaction. Join that transaction instead of nesting BEGIN statements.
+    if (db_ && sqlite3_get_autocommit(db_->handle()) == 0) {
+        write_pair(*this);
+    } else {
+        transaction(write_pair);
+    }
+}
+
+void SettingsStore::clear_read_image_model_selection()
+{
+    auto clear_pair = [](SettingsStore& store) {
+        store.set_string("read_image_provider", "");
+        store.set_string("read_image_model_name", "");
+    };
+    if (db_ && sqlite3_get_autocommit(db_->handle()) == 0) {
+        clear_pair(*this);
+    } else {
+        transaction(clear_pair);
+    }
+}
+
+std::optional<ResolvedModelConfig>
+SettingsStore::resolve_read_image_model() const
+{
+    const auto selection = get_read_image_model_selection();
+    if (selection.empty()
+        || selection.provider.empty() || selection.model_name.empty()) {
+        return std::nullopt;
+    }
+
+    auto resolved = resolve_model(selection.model_name);
+    if (!resolved || resolved->provider != selection.provider) {
+        return std::nullopt;
+    }
+    return resolved;
 }
 
 std::vector<std::string> SettingsStore::list_providers() const

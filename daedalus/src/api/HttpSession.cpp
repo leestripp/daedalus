@@ -34,6 +34,7 @@
 #include <http/HttpClient.h>
 #include <http/HttpResponse.h>
 
+#include <algorithm>
 #include <thread>
 #include <chrono>
 
@@ -271,7 +272,18 @@ HttpSession::submit_cancellable(const HttpRequest& request,
                     // §robust-client: error status — keep the body for the
                     // caller's error handling; it is not SSE, so the stream
                     // callback is skipped.
-                    resp.body.append(sv);
+                    const auto old_size = resp.body.size();
+                    if (request.max_response_bytes == 0) {
+                        resp.body.append(sv);
+                    } else if (old_size < request.max_response_bytes) {
+                        const auto count = std::min(
+                            sv.size(), request.max_response_bytes - old_size);
+                        resp.body.append(sv.substr(0, count));
+                    }
+                    if (request.max_response_bytes > 0
+                        && resp.body.size() - old_size < sv.size()) {
+                        resp.body_truncated = true;
+                    }
                     continue;
                 }
                 // §fix (2026-07-18): a throwing stream callback must never
@@ -324,6 +336,11 @@ HttpSession::submit_cancellable(const HttpRequest& request,
         } else {
             const auto& r = result.value();
             HttpResponse resp = build_response(r, r.statusCode());
+            if (request.max_response_bytes > 0
+                && resp.body.size() > request.max_response_bytes) {
+                resp.body.resize(request.max_response_bytes);
+                resp.body_truncated = true;
+            }
             promise->set_value(std::move(resp));
         }
         active_count_.fetch_sub(1, std::memory_order_acq_rel);

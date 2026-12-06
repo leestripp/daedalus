@@ -1315,6 +1315,28 @@ void test_model_bridge() {
     check(models.size() == 2 && !first_default && second_default,
           "set_default_model switches");
 
+    // Independent read_image role: shared provider/model pair, visible badge,
+    // no change to the text default, and an explicit legacy reset.
+    monkeybyte::model_bridge::set_read_image_model(registry, "TestProv", "test-1");
+    models = monkeybyte::model_bridge::list_models(registry, prompts);
+    bool first_image = false, second_image = true, text_still_second = false;
+    for (const auto& mm : models) {
+        if (mm.name == "test-1") first_image = mm.is_read_image;
+        if (mm.name == "test-2") {
+            second_image = mm.is_read_image;
+            text_still_second = mm.is_default;
+        }
+    }
+    check(first_image && !second_image && text_still_second,
+          "read_image role is independent from text default");
+    monkeybyte::model_bridge::set_read_image_model(registry, "", "");
+    models = monkeybyte::model_bridge::list_models(registry, prompts);
+    check(std::none_of(models.begin(), models.end(), [](const auto& mm) {
+              return mm.is_read_image;
+          }),
+          "clear read_image role restores same-as-text default");
+    monkeybyte::model_bridge::set_read_image_model(registry, "TestProv", "test-1");
+
     // system-prompt binding via the bridge (monkeybyte.db model_prompts)
     monkeybyte::SystemPrompt sp;
     sp.name = "Reviewer";
@@ -1334,6 +1356,8 @@ void test_model_bridge() {
           "provider delete cascades to models");
     check(prompts.get_model_system_prompt("test-1") == 0,
           "provider delete clears prompt bindings");
+    check(registry.get_read_image_model_selection().empty(),
+          "provider delete clears read_image role");
 
     fs::remove_all(dir);
 }

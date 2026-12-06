@@ -95,6 +95,35 @@ Public operations:
 | Insert/update | `upsert_provider(p)`, `upsert_model(m)` |
 | Delete | `delete_provider(name)`, `delete_model(name)` |
 | Default/current selection | `get/set_default_model_name()`, `get/set_current_provider()` |
+| Dedicated image role | `get/set_read_image_model_selection()`, `clear_read_image_model_selection()`, `resolve_read_image_model()` |
+
+### Independent `read_image` model
+
+The main text/agent model and the image-understanding model are independent
+roles in the same store. The image role defaults to an empty pair, meaning
+“same as text model.” To select another configured model:
+
+```cpp
+store.set_read_image_model_selection("openai", "gpt-vision");
+// Restore the legacy main-model attachment flow:
+store.clear_read_image_model_selection();
+```
+
+`ReadImageModelSelection` contains `provider` and `model_name`. Selection
+requires both values, rejects unknown models and provider mismatches, and writes
+the pair atomically (or joins an already-active registry transaction). The
+resolved model supplies the provider host, credential, endpoints, timeout, and
+plugin hint. Persisted keys are `read_image_provider` and
+`read_image_model_name`; changing this role does not change the default text
+model or reset conversation history.
+
+At execution time an empty selection or the identical effective provider/wire
+model ID uses the legacy image-attachment route. Any different pair uses an
+isolated one-shot vision request; see [`tools.md`](tools.md#read_image).
+Deleting the selected model—or deleting its provider—clears the role. Moving a
+model to another provider updates the selected pair. The shared settings TUI
+preserves the role across model rename. A manually corrupted/stale pair produces
+an explicit tool error rather than silently sending the image to the main model.
 
 Deleting a provider also removes its models. `ResolvedModelConfig` contains the
 merged host, credentials, endpoints, timeout, model values, and plugin hint.

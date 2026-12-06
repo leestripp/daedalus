@@ -89,8 +89,10 @@ private:
     Gtk::Box* providers_list_ = nullptr;
     // Models tab
     Gtk::DropDown* default_model_dropdown_ = nullptr;
+    Gtk::DropDown* read_image_model_dropdown_ = nullptr;
     Gtk::Box* models_list_ = nullptr;
     bool updating_default_ = false; // guard re-entrancy while list is swapped
+    bool updating_read_image_ = false;
     // Interface tab
     Gtk::Label* workspace_label_ = nullptr;
     // Prompts tab

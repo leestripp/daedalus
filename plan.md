@@ -1,3 +1,64 @@
+# Dedicated `read_image` Provider and Model — COMPLETE
+
+- **Requested:** 2026-12-06
+- **Scope:** Daedalus `read_image`, its shared provider/model settings, Icarus's settings TUI, and MonkeyByte's Models settings.
+- **Goal:** Allow image understanding to use a completely different provider and model from the main text/agent model, without changing the existing OpenAI-compatible provider configuration system.
+- **Default:** “Same as text model” preserves the existing behavior: the image is attached to the main model's next request. Only a genuinely different provider/model pair activates the dedicated clean-context route.
+
+## Required behavior
+
+1. Add a shared, validated `read_image` provider/model selection to `SettingsStore`. The selector chooses from existing configured models; each model already identifies its provider. Empty selection means “same as text model.” Deleting a selected model/provider clears or safely invalidates the override.
+2. Implement a dedicated `ReadImageModelClient` with its own one-shot, non-streaming LLM call. It uses the selected provider's host, credentials, endpoint, timeout, and provider-plugin payload shaping. It does not use or mutate the main `LLMClient`, `Messages`, conversation history, tools, or system prompt.
+3. The image request has an empty conversation context: one dedicated instruction message and one multimodal user message containing the image plus the agent's `prompt`. It must not include the main conversation.
+4. Preserve the agent's question verbatim and add instructions to inspect the entire image, answer with visual evidence, transcribe relevant visible text, and describe any issues, errors, anomalies, or visual/layout defects in detail (explicitly saying when none are apparent).
+5. Compare the effective provider and wire model ID with the main agent. The same pair always uses the legacy flow, even if explicitly selected. A different model on the same provider, the same model on a different provider, or a different pair uses the dedicated route. Run that dedicated call after local image loading but **before** emitting or inserting the final tool result. Emit a processing progress event while it runs. On success, remove the base64 payload and insert only a self-contained textual `description`, provider/model metadata, and bounded usage metadata when available. On failure, return a bounded actionable error and never silently fall back to the main model.
+6. With a different provider/model pair, never queue the image for the main model. With no selection or the identical pair, retain the existing attachment path and all current format/size safeguards. Direct `Agent::execute_tool("read_image", ...)` and normal agent-driven calls must obey the same override.
+7. Cancellation of the main turn must propagate to the dedicated HTTP request. No stdio, secret logging, unbounded response bodies, or base64 in persisted history.
+
+## Settings UI
+
+- **MonkeyByte → Settings → Models:** label the existing default as the text/agent model and add a `read_image Model` dropdown containing “Same as text model” plus every configured `provider — model` pair. Show which configured model owns the image role. Apply edits immediately to the shared store; no conversation reset is required.
+- **Icarus `/settings` → Models:** retain “Set default” for the text model, add “Set read_image” for the highlighted configured model and “Use main” to clear the override. Display the effective image selection and update the TUI key help. Preserve the selection across model rename; clear it on delete.
+- Both hosts use the same Daedalus settings API and therefore the same selection. Provider/model registry CRUD remains unchanged.
+
+## Implementation stages
+
+### Phase 1 — Shared selection and dedicated client
+
+- [x] Add typed `ReadImageModelSelection` get/set/clear/resolve APIs and persistence keys to `SettingsStore`, including pair validation and deletion cleanup.
+- [x] Add `ReadImageModelClient` with empty-context multimodal request construction, plugin shaping, bounded response/error handling, cancellation, prompt guardrails, and textual response extraction.
+- [x] Add the pre-result `read_image` integration in `LLMClient` and direct `Agent::execute_tool`, with progress reporting and no base64/history leakage.
+
+### Phase 2 — Host settings
+
+- [x] Add MonkeyByte's text-model and `read_image`-model role selectors through `ModelBridge`/`SettingsPanel`, including refresh/reentrancy guards and role badges.
+- [x] Add Icarus's shared TUI assignment/clear actions, selection details, rename handling, and keyboard help.
+
+### Phase 3 — Verification and documentation
+
+- [x] Unit-test selection defaults, validation, persistence, deletion cleanup, and provider mismatch.
+- [x] Use loopback HTTP servers to prove the dedicated provider/model receives only its isolated image request, the agent prompt and issue-inspection instructions are present, cancellation/errors behave safely, and the main text model receives only the returned description.
+- [x] Retain legacy no-override image attachment coverage and exercise direct tool execution.
+- [x] Build the superbuild warning-clean; run focused tests, full CTest, and `static_analysis`.
+- [x] Update `daedalus/docs/tools.md`, `daedalus/docs/settings.md`, relevant host docs/design notes, root `AGENTS.md`, and changelogs; record measured completion evidence here.
+
+## Completion evidence — 2026-12-06
+
+- Full superbuild: `cmake --build build --parallel 2` — passed warning-clean.
+- Focused image suite: 11/11 test cases, 131/131 assertions — passed.
+- Related CTest set (`delete_model`, settings stores, both image suites, and MonkeyByte `unit_tests`): 7/7 passed.
+- Full supported CTest run on `/dev/shm`, excluding the two environment-sensitive tests below: 117/117 passed; the three existing live-LLM opt-in tests remained skipped.
+- `demos_hello_world_tests` separately passed on executable `/tmp`; it cannot run scripts from no-exec `/dev/shm`.
+- `cmake --build build --target static_analysis --parallel 2` — passed for Daedalus, Icarus, and MonkeyByte.
+- `pending_messages_tests` remains a pre-existing 60-second timeout in this environment. The unchanged 1.7.1 release binary times out at the same join-on-drain `run_one_turn()` statement, so it is not a regression from this feature. Temporary diagnostics were reverted.
+- The documented `second_brain_concurrency_tests` overlayfs failure appears with `/tmp`; it passes on `/dev/shm`, as expected for this environment.
+
+## Definition of done
+
+A user can select a text/agent model from provider A and a `read_image` model from provider B in either host. The next agent-driven `read_image` call visibly reports processing, sends the image and question only to B, and returns B's detailed description to A without putting the image or empty-context image request into A's message history. Clearing the selection—or explicitly selecting the identical main provider/model pair—uses the legacy attachment behavior.
+
+---
+
 # Agent UI Refactor — TOP PRIORITY
 
 - **Priority:** P0 — replace the broken agent interface without changing agent/provider behavior.

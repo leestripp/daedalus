@@ -51,6 +51,18 @@
 
 ### Added
 
+- **`read_image` can use an independent provider and model in Daedalus,
+  MonkeyByte, and Icarus.** The shared settings registry now has separate
+  text/agent and image roles. Empty selection—and an explicitly selected
+  identical provider/wire-model pair—retains the legacy attachment flow. Any
+  different pair uses an isolated, cancellable, non-streaming vision request
+  with no main history, tools, or main system prompt; only its textual
+  description and bounded metadata return to the main agent. MonkeyByte's
+  Models page adds role selectors/badges, while Icarus adds assign/use-main
+  actions with rename/delete cleanup. Loopback tests cover both complete agent
+  flows, direct execution, pairing combinations, isolation, errors,
+  cancellation, and response bounds.
+
 - **MonkeyByte exposes its shared release version.** `-V` and `--version`
   print `MonkeyByte x.y.z` and exit before GTK initialization, and the main
   window title includes the version alongside the current workspace name.

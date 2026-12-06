@@ -1730,6 +1730,14 @@ re-configure (`CONFIGURE_DEPENDS`).
   on the selected model's vision capability, opens a file dialog, and
   passes the image through so daedalus's LLMClient emits an `image_url`
   content part; thumbnails render inline in the chat bubble.
+- **Independent `read_image` role (2026-12-06):** Settings → Models has
+  separate Text / Agent and read_image selectors, backed by Daedalus's shared
+  `read_image_provider` / `read_image_model_name` pair. “Same as text model”
+  (empty pair) and an identical effective provider/wire-model-ID pair preserve
+  the legacy attachment flow. Only a different pair uses the isolated one-shot
+  vision client; never route that image or its empty-context request into the
+  main conversation. Model cards badge both roles. Icarus exposes the same
+  store through Models-tab `i` (assign) and `u` (use main) actions.
 - The Workspace panel header **+** button is a menu with 5 actions
   (§4.2): New File, New Folder, Add File from Template…, plus refresh and
   reveal-style actions — not a plain "new file" button.

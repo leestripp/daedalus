@@ -2,7 +2,8 @@
 // demos/daedalus-settings-tui/ModelsTab.cpp
 //
 // Models tab: list / add / edit / delete ModelConfig rows, mark the
-// default model, and discover model ids from the provider's
+// default model, assign the independent read_image model role, and discover
+// model ids from the provider's
 // OpenAI-compatible /v1/models endpoint.
 
 #include "SettingsApp.h"
@@ -24,6 +25,7 @@ struct ModelsState
     std::vector<std::string> names;
     int selected = 0;
     std::string default_name;
+    daedalus::ReadImageModelSelection read_image;
 
     // Edit form.
     bool show_form = false;
@@ -57,6 +59,7 @@ Component MakeModelsTab(AppContext& ctx)
         for (const auto& m : ctx.store.list_models())
             st->names.push_back(m.name);
         st->default_name   = ctx.store.get_default_model_name();
+        st->read_image     = ctx.store.get_read_image_model_selection();
         st->provider_names = ctx.store.list_providers();
         if (st->selected >= static_cast<int>(st->names.size()))
             st->selected = std::max(0, static_cast<int>(st->names.size()) - 1);
@@ -132,6 +135,11 @@ Component MakeModelsTab(AppContext& ctx)
 
         ctx.store.upsert_model(m);
         if (st->editing && st->original_name != m.name) {
+            // Hand the image role to the renamed row before deleting the old
+            // one; delete_model() intentionally clears a dangling assignment.
+            if (st->read_image.model_name == st->original_name) {
+                ctx.store.set_read_image_model_selection(m.provider, m.name);
+            }
             ctx.store.delete_model(st->original_name);
             if (ctx.store.get_default_model_name() == st->original_name)
                 ctx.store.set_default_model_name(m.name);
@@ -148,6 +156,26 @@ Component MakeModelsTab(AppContext& ctx)
         ctx.store.set_default_model_name(st->names[st->selected]);
         refresh();
         ctx.set_status("default model set to '" + st->names[st->selected] + "'");
+    };
+
+    auto set_read_image = [&ctx, st, refresh] {
+        if (st->names.empty()) return;
+        const auto model = ctx.store.get_model(st->names[st->selected]);
+        if (!model) return;
+        try {
+            ctx.store.set_read_image_model_selection(model->provider, model->name);
+            refresh();
+            ctx.set_status("read_image model set to '" + model->provider
+                           + " — " + model->model_id + "'");
+        } catch (const std::exception& e) {
+            ctx.set_status(std::string("could not set read_image model: ") + e.what());
+        }
+    };
+
+    auto use_main_for_read_image = [&ctx, st, refresh] {
+        ctx.store.clear_read_image_model_selection();
+        refresh();
+        ctx.set_status("read_image now uses the main text model");
     };
 
     auto do_delete = [&ctx, st, refresh] {
@@ -203,11 +231,16 @@ Component MakeModelsTab(AppContext& ctx)
                            [st] { if (!st->names.empty()) st->confirm_delete = true; },
                            ButtonOption::Border());
     auto btn_default = Button(" Set default (s) ", set_default, ButtonOption::Border());
-    auto buttons = Container::Horizontal({btn_add, btn_edit, btn_del, btn_default});
+    auto btn_read_image = Button(" Set read_image (i) ", set_read_image, ButtonOption::Border());
+    auto btn_use_main = Button(" Use main (u) ", use_main_for_read_image, ButtonOption::Border());
+    auto edit_buttons = Container::Horizontal({btn_add, btn_edit, btn_del, btn_default});
+    auto role_buttons = Container::Horizontal({btn_read_image, btn_use_main});
+    auto buttons = Container::Vertical({edit_buttons, role_buttons});
 
     auto body = Container::Vertical({menu, buttons});
 
-    auto body_renderer = Renderer(body, [&ctx, st, menu, btn_add, btn_edit, btn_del, btn_default] {
+    auto body_renderer = Renderer(body, [&ctx, st, menu, btn_add, btn_edit, btn_del,
+                                         btn_default, btn_read_image, btn_use_main] {
         Elements detail;
         detail.push_back(text("model details") | bold);
         detail.push_back(separator());
@@ -215,13 +248,21 @@ Component MakeModelsTab(AppContext& ctx)
             detail.push_back(text("(no models — press 'a' to add one)") | dim);
         } else if (auto m = ctx.store.get_model(st->names[st->selected])) {
             const bool is_default = (m->name == st->default_name && !st->default_name.empty());
+            const bool is_read_image = (m->name == st->read_image.model_name
+                && m->provider == st->read_image.provider);
             detail.push_back(hbox({text("name             : "), text(m->name),
-                                   is_default ? text("  (default)") | color(Color::Green) : text("")}));
+                                   is_default ? text("  (text)") | color(Color::Green) : text(""),
+                                   is_read_image ? text("  (read_image)") | color(Color::Cyan) : text("")}));
             detail.push_back(hbox({text("provider         : "), text(m->provider)}));
             detail.push_back(hbox({text("model_id         : "), text(m->model_id)}));
             detail.push_back(hbox({text("max_context_size : "), text(std::to_string(m->max_context_size))}));
             detail.push_back(hbox({text("temperature      : "), text(std::to_string(m->temperature))}));
         }
+        const std::string image_role = st->read_image.empty()
+            ? "same as text model (legacy attachment)"
+            : st->read_image.provider + " / " + st->read_image.model_name;
+        detail.push_back(separator());
+        detail.push_back(hbox({text("read_image role  : "), text(image_role)}));
         return hbox({
             vbox({
                 text(" models ") | bold,
@@ -232,6 +273,7 @@ Component MakeModelsTab(AppContext& ctx)
                 vbox(std::move(detail)) | flex,
                 separator(),
                 hbox({btn_add->Render(), btn_edit->Render(), btn_del->Render(), btn_default->Render()}),
+                hbox({btn_read_image->Render(), btn_use_main->Render()}),
             }) | border | flex,
         });
     });
@@ -327,7 +369,8 @@ Component MakeModelsTab(AppContext& ctx)
     // -- keyboard shortcuts (only when no modal is open) --------------------
     // Registered on the shared context; the root CatchEvent routes events
     // for the active tab here (see SettingsApp.h).
-    ctx.key_handlers.emplace_back([st, open_add, open_edit, set_default](Event e) {
+    ctx.key_handlers.emplace_back([st, open_add, open_edit, set_default,
+                                   set_read_image, use_main_for_read_image](Event e) {
         if (st->show_form || st->confirm_delete || st->show_discover) return false;
         if (e == Event::Character('a')) { open_add(); return true; }
         if (e == Event::Character('e')) { open_edit(); return true; }
@@ -336,6 +379,8 @@ Component MakeModelsTab(AppContext& ctx)
             return true;
         }
         if (e == Event::Character('s')) { set_default(); return true; }
+        if (e == Event::Character('i')) { set_read_image(); return true; }
+        if (e == Event::Character('u')) { use_main_for_read_image(); return true; }
         return false;
     });
     ctx.modal_checks.emplace_back([st] {

@@ -51,6 +51,7 @@
 #include <atomic>
 #include <cstdint>
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <functional>
 #include <future>
@@ -77,6 +78,10 @@ struct HttpRequest {
     long timeout_seconds = 300;      ///< Total request timeout (default 5 min)
     bool follow_redirects = true;    ///< Follow 3xx redirects
     std::string user_agent = "daedalus/1.0";  ///< User-Agent header
+    /// Optional response-body cap. Zero (the legacy default) means unlimited.
+    /// When exceeded, the body is truncated and HttpResponse::body_truncated
+    /// is set so one-shot callers can reject it instead of parsing cut JSON.
+    std::size_t max_response_bytes = 0;
 
     /// Optional streaming callback. When set, the write callback invokes it
     /// for each chunk of data received (SSE streaming). The response.body
@@ -100,6 +105,7 @@ struct HttpResponse {
     std::string mcp_session_id;
     bool timed_out = false;          ///< True if request timed out
     bool cancelled = false;          ///< True if cancelled via stop_token
+    bool body_truncated = false;     ///< True when max_response_bytes was exceeded
     /// §B14 fix: Retry-After header value (seconds, lowercased header name).
     /// Only populated for 429 / 503 responses per RFC 7231 §7.1.3.
     /// Empty if not present.

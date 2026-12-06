@@ -86,6 +86,22 @@ struct WebSearchProviderSettings
     int priority = 0;          //!< Lower = tried earlier in the chain
 };
 
+/// Provider/model pair used exclusively by the read_image tool.
+/// Both fields empty means "same as the main text model" (the legacy
+/// image-attachment flow). A configured model already owns its provider;
+/// the duplicated provider field makes the user's explicit pair visible and
+/// lets the store reject stale or mismatched selections.
+struct ReadImageModelSelection
+{
+    std::string provider;
+    std::string model_name;
+
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return provider.empty() && model_name.empty();
+    }
+};
+
 /// Opaque handle to the settings database.
 ///
 /// Obtained via:
@@ -174,6 +190,27 @@ public:
 
     /// Set the current provider label in kv_settings.
     void set_current_provider(std::string_view provider);
+
+    /// Get the provider/model pair reserved for read_image. Empty pair =
+    /// follow the main text model. Raw values are returned even when stale
+    /// so callers can report configuration errors instead of silently
+    /// falling back to another provider.
+    ReadImageModelSelection get_read_image_model_selection() const;
+
+    /// Select the model used by read_image. Both empty clears the override.
+    /// Otherwise the model must exist and belong to `provider`; partial or
+    /// mismatched pairs throw std::invalid_argument. The pair is written
+    /// atomically and does not change the main text-model selection.
+    void set_read_image_model_selection(std::string_view provider,
+                                        std::string_view model_name);
+
+    /// Clear the read_image override, restoring the legacy main-model flow.
+    void clear_read_image_model_selection();
+
+    /// Resolve the selected read_image model against its provider. Returns
+    /// nullopt for an empty, partial, stale, or provider-mismatched pair;
+    /// use get_read_image_model_selection() to distinguish those cases.
+    std::optional<ResolvedModelConfig> resolve_read_image_model() const;
 
     /// Get auto_approve from kv_settings. Default false.
     bool get_auto_approve() const;

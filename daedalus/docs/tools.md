@@ -248,8 +248,29 @@ subject to rate limits.
 
 PNG/JPEG are decoded and downscaled to 512 pixels on the longest edge. GIF, BMP,
 and WebP pass through with a 2 MB cap. SVG is rejected; read its XML as text.
-The base64 image is attached to the next vision-capable request and is not
-persisted in history. Text-only models drop image attachments with a warning.
+By default, the base64 image is attached to the next vision-capable request
+and is not persisted in history. Text-only models drop image attachments with a
+warning.
+
+An optional shared **read_image model** can select any configured provider/model
+pair. “Same as text model” is the default. If the effective provider **and**
+wire model ID match the main agent, the legacy attachment flow above is used
+unchanged—even when that same pair was selected explicitly. A different model
+on the same provider, the same model ID on another provider, or a different pair
+uses `ReadImageModelClient` instead.
+
+The dedicated route makes one cancellable, non-streaming, empty-context request:
+one vision-inspection instruction message and one multimodal user message with
+the image and the original `prompt`. It includes no main conversation, tools, or
+main system prompt. Provider credentials, endpoints, timeout, and plugin payload
+shaping still apply. The instruction asks for visual evidence, relevant text
+transcription, and detailed anomalies/layout defects (or an explicit statement
+that none are apparent). The main agent receives only the textual `description`
+plus bounded provider/model/usage metadata; neither base64 nor the isolated
+request enters its history. Processing progress is reported before the result.
+Configuration, HTTP, response-size, and cancellation failures return an
+actionable error without silently falling back to the main model. Direct
+`Agent::execute_tool("read_image", …)` calls use the same routing rule.
 
 Hosts can alternatively pass `ImageAttachment` values to
 `Agent::submit_user_message()`, or use Markdown image references supported by

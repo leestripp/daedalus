@@ -60,6 +60,15 @@ window. Entries and dropdowns fill the remaining row width, while switches and
 compact controls stay end-aligned. Keep this geometry independent of the
 settings persistence and backend handlers.
 
+The Models page assigns two independent roles from the shared Daedalus registry:
+**Text / Agent Model** and **read_image Model**. The image dropdown starts with
+**Same as text model**, followed by every configured provider/model pair. Model
+cards show `Text` and `read_image` badges as applicable. Both selectors update
+the shared store immediately and use re-entrancy guards plus deferred refreshes;
+changing the image role does not rebuild or clear the conversation. An empty or
+identical effective image pair preserves Daedalus's legacy attachment route,
+while a different pair uses its isolated one-shot vision client.
+
 ### Workspace and editor
 
 `FileService` is the workspace filesystem boundary. All workspace paths must
@@ -111,7 +120,8 @@ must use guarded load-modify-save: if loading current values fails, abort the
 save rather than replacing unrelated fields with defaults.
 
 `ModelBridge` performs the one-time legacy MonkeyByte model migration into the
-Daedalus provider/model registry. `McpBridge` edits Daedalus MCP rows. API keys
+Daedalus provider/model registry and exposes the shared text/image role flags;
+it does not maintain a second image-model registry. `McpBridge` edits Daedalus MCP rows. API keys
 support `${ENV_VAR}` placeholders; never print or log resolved credentials.
 
 Project/agent state belongs under
