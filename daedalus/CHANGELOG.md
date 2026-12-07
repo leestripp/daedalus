@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Independent thinking levels for text and `read_image` models in
+  MonkeyByte and Icarus.** Both settings interfaces now place capability-aware
+  selectors beside the two model roles. Existing text-level persistence and
+  live application remain intact; the new `read_image_thinking_level` is read
+  for each dedicated request and never inherits the text level. `Default`
+  preserves prior one-shot behavior, while explicit Moonshot image levels reach
+  the provider payload instead of being forced to compression's `Low`.
+  Regression coverage uses local loopback HTTP servers only, with no live
+  inference.
+
 ## [1.8.0] — 2026-12-06
 
 ### Added

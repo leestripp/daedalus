@@ -1288,6 +1288,27 @@ SettingsStore::resolve_read_image_model() const
     return resolved;
 }
 
+ThinkingLevel SettingsStore::get_read_image_thinking_level() const
+{
+    return thinking_level_from_string(
+        get_string("read_image_thinking_level", "default"));
+}
+
+void SettingsStore::set_read_image_thinking_level(ThinkingLevel level)
+{
+    const char* persisted = nullptr;
+    switch (level) {
+        case ThinkingLevel::Default: persisted = "default"; break;
+        case ThinkingLevel::None:    persisted = "none"; break;
+        case ThinkingLevel::Low:     persisted = "low"; break;
+        case ThinkingLevel::High:    persisted = "high"; break;
+        case ThinkingLevel::Max:     persisted = "max"; break;
+        default:
+            throw std::invalid_argument("invalid read_image thinking level");
+    }
+    set_string("read_image_thinking_level", persisted);
+}
+
 std::vector<std::string> SettingsStore::list_providers() const
 {
     std::vector<std::string> out;
@@ -1345,6 +1366,15 @@ int SettingsStore::get_max_context_size_for_model(std::string_view model_name) c
 
     // 4. Ultimate fallback: 1M tokens (generous for unknown models).
     return 1000000;
+}
+
+std::vector<ThinkingLevel> SettingsStore::supported_thinking_levels_for_model(
+    std::string_view model_name) const
+{
+    const auto resolved = resolve_model(model_name);
+    if (!resolved) return {};
+    return plugin_for_row(resolved->plugin, resolved->provider, resolved->host)
+        ->supported_thinking_levels(resolved->model_id);
 }
 
 int SettingsStore::get_max_agent_iterations() const

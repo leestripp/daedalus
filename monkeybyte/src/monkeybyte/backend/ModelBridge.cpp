@@ -3,8 +3,6 @@
 #include "monkeybyte/backend/SettingsStore.h"
 
 #include <daedalus/settings.h>
-#include <daedalus/ProviderPlugin.h>
-#include <daedalus/ProviderRegistry.h>
 #include <daedalus/types/ProviderConfig.h>
 
 #include <algorithm>
@@ -133,26 +131,7 @@ supported_thinking_levels(daedalus::SettingsStore& store,
     });
     if (m == models.end()) return {};
 
-    const auto providers = list_providers(store);
-    const auto p = std::find_if(providers.begin(), providers.end(),
-                                [&](const UiProvider& u) { return u.name == m->provider; });
-    if (p == providers.end()) return {};
-
-    // Mirror daedalus's plugin_for_row: explicit hint, then name/host
-    // auto-detect (resolve always falls back to openai-compatible).
-    std::shared_ptr<daedalus::ProviderPlugin> plugin;
-    if (!p->plugin.empty()) {
-        plugin = daedalus::ProviderRegistry::plugin_for_name(p->plugin);
-        // Providers created before Strata was registered may have the generic
-        // plugin pinned explicitly. Let that legacy value rediscover Strata,
-        // but keep it pinned for Ollama/other intentionally generic hosts.
-        if (p->plugin == "openai-compatible" && plugin &&
-            daedalus::ProviderRegistry::resolve(p->name, p->host)->name() == "strata")
-            plugin.reset();
-    }
-    if (!plugin)
-        plugin = daedalus::ProviderRegistry::resolve(p->name, p->host);
-    return plugin->supported_thinking_levels(m->model_id);
+    return store.supported_thinking_levels_for_model(m->name);
 }
 
 void migrate_legacy_models(SettingsStore& legacy, daedalus::SettingsStore& store) {

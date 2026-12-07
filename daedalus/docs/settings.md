@@ -96,6 +96,8 @@ Public operations:
 | Delete | `delete_provider(name)`, `delete_model(name)` |
 | Default/current selection | `get/set_default_model_name()`, `get/set_current_provider()` |
 | Dedicated image role | `get/set_read_image_model_selection()`, `clear_read_image_model_selection()`, `resolve_read_image_model()` |
+| Dedicated image thinking | `get/set_read_image_thinking_level()` |
+| Model thinking capabilities | `supported_thinking_levels_for_model(name)` |
 
 ### Independent `read_image` model
 
@@ -105,6 +107,7 @@ roles in the same store. The image role defaults to an empty pair, meaning
 
 ```cpp
 store.set_read_image_model_selection("openai", "gpt-vision");
+store.set_read_image_thinking_level(daedalus::ThinkingLevel::High);
 // Restore the legacy main-model attachment flow:
 store.clear_read_image_model_selection();
 ```
@@ -113,9 +116,12 @@ store.clear_read_image_model_selection();
 requires both values, rejects unknown models and provider mismatches, and writes
 the pair atomically (or joins an already-active registry transaction). The
 resolved model supplies the provider host, credential, endpoints, timeout, and
-plugin hint. Persisted keys are `read_image_provider` and
-`read_image_model_name`; changing this role does not change the default text
-model or reset conversation history.
+plugin hint. Persisted keys are `read_image_provider`,
+`read_image_model_name`, and `read_image_thinking_level`; changing these role
+settings does not change the default text model, its thinking level, or
+conversation history. The image level defaults to `default` and never inherits
+`thinking_level`. Host dropdowns use `supported_thinking_levels_for_model()` to
+offer `Default` plus only the levels supported by the selected model.
 
 At execution time an empty selection or the identical effective provider/wire
 model ID uses the legacy image-attachment route. Any different pair uses an

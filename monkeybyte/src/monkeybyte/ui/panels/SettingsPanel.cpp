@@ -851,7 +851,32 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
         Glib::signal_idle().connect_once(
             [this] { refresh_models(); }); // update Default badges on the cards
     });
-    box->append(*field_row("Text / Agent Model", *default_model_dropdown_));
+    text_thinking_dropdown_ = Gtk::make_managed<Gtk::DropDown>();
+    text_thinking_dropdown_->set_tooltip_text(
+        "Thinking level for the selected text/agent model");
+    text_thinking_dropdown_->property_selected().signal_changed().connect([this] {
+        if (updating_text_thinking_) return;
+        ui_guard("set text thinking level", [this] {
+            const auto item = text_thinking_dropdown_->get_selected_item();
+            const auto label = item
+                ? std::dynamic_pointer_cast<Gtk::StringObject>(item) : nullptr;
+            if (!label) return;
+            auto& registry = daedalus::SettingsStore::instance();
+            const auto model_name = registry.get_default_model_name();
+            if (model_name.empty()) return;
+            const auto level = daedalus::thinking_level_from_string(
+                label->get_string().raw());
+            // Keep the existing chat-header per-model setting authoritative.
+            services_.store.set("agent.thinking_level." + model_name,
+                                daedalus::to_string(level));
+            signal_text_thinking_level_changed_.emit(model_name, level);
+        });
+    });
+    auto* text_role = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    default_model_dropdown_->set_hexpand(true);
+    text_role->append(*default_model_dropdown_);
+    text_role->append(*text_thinking_dropdown_);
+    box->append(*field_row("Text / Agent Model", *text_role));
 
     read_image_model_dropdown_ = Gtk::make_managed<Gtk::DropDown>();
     read_image_model_dropdown_->property_selected().signal_changed().connect([this] {
@@ -876,7 +901,26 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
             Glib::signal_idle().connect_once([this] { refresh_models(); });
         });
     });
-    box->append(*field_row("read_image Model", *read_image_model_dropdown_));
+    read_image_thinking_dropdown_ = Gtk::make_managed<Gtk::DropDown>();
+    read_image_thinking_dropdown_->set_tooltip_text(
+        "Independent thinking level for a dedicated read_image request; "
+        "the legacy same-model route uses the text model's level");
+    read_image_thinking_dropdown_->property_selected().signal_changed().connect([this] {
+        if (updating_read_image_thinking_) return;
+        ui_guard("set read_image thinking level", [this] {
+            const auto item = read_image_thinking_dropdown_->get_selected_item();
+            const auto label = item
+                ? std::dynamic_pointer_cast<Gtk::StringObject>(item) : nullptr;
+            if (!label) return;
+            daedalus::SettingsStore::instance().set_read_image_thinking_level(
+                daedalus::thinking_level_from_string(label->get_string().raw()));
+        });
+    });
+    auto* image_role = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    read_image_model_dropdown_->set_hexpand(true);
+    image_role->append(*read_image_model_dropdown_);
+    image_role->append(*read_image_thinking_dropdown_);
+    box->append(*field_row("read_image Model", *image_role));
 
     box->append(*group_header("CONFIGURED MODELS"));
     models_list_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
@@ -934,6 +978,45 @@ void SettingsPanel::refresh_models() {
     read_image_model_dropdown_->set_model(image_names);
     read_image_model_dropdown_->set_selected(image_idx);
     updating_read_image_ = false;
+
+    // Each role has its own level. Default is always offered and sends no
+    // reasoning parameter; provider plugins contribute only levels the
+    // selected model actually honors.
+    auto populate_levels = [](Gtk::DropDown& dropdown, bool& updating,
+                              const std::vector<daedalus::ThinkingLevel>& levels,
+                              daedalus::ThinkingLevel saved) {
+        auto level_names = Gtk::StringList::create({"Default"});
+        for (const auto level : levels)
+            level_names->append(daedalus::to_string(level));
+        unsigned selected = 0;
+        const Glib::ustring desired = daedalus::to_string(saved);
+        for (unsigned i = 0; i < level_names->get_n_items(); ++i) {
+            if (level_names->get_string(i) == desired) {
+                selected = i;
+                break;
+            }
+        }
+        updating = true;
+        dropdown.set_model(level_names);
+        dropdown.set_selected(selected);
+        updating = false;
+    };
+
+    auto& registry = daedalus::SettingsStore::instance();
+    const auto text_model_name = registry.get_default_model_name();
+    const auto text_saved = text_model_name.empty()
+        ? daedalus::ThinkingLevel::Default
+        : daedalus::thinking_level_from_string(
+              services_.store.get("agent.thinking_level." + text_model_name)
+                  .value_or("Default"));
+    populate_levels(*text_thinking_dropdown_, updating_text_thinking_,
+                    registry.supported_thinking_levels_for_model(text_model_name),
+                    text_saved);
+    populate_levels(*read_image_thinking_dropdown_,
+                    updating_read_image_thinking_,
+                    registry.supported_thinking_levels_for_model(
+                        image_selection.model_name),
+                    registry.get_read_image_thinking_level());
 
     // cards
     while (auto* child = models_list_->get_first_child())

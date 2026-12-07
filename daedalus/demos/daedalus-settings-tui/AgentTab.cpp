@@ -2,21 +2,17 @@
 // demos/daedalus-settings-tui/AgentTab.cpp
 //
 // Agent tab: typed form over the kv_settings-backed agent options
-// (auto_approve, validation step, thinking_level, context-compression ratio, Second Brain path, size limits,
+// (auto_approve, validation step, context-compression ratio, Second Brain path, size limits,
 // MCP soft cap, current provider) plus the server_error retry/backoff group. Values are loaded
 // on open and written back with the "Save" button. Web-search provider
 // keys live on the Web Search tab (§WEB-SEARCH-CORE).
 
 #include "SettingsApp.h"
 
-#include <daedalus/types/ThinkingLevel.h>
-
 #include <ftxui/component/component_options.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 
-#include <algorithm>
-#include <cctype>
 #include <filesystem>
 
 namespace settings_tui {
@@ -30,7 +26,6 @@ struct AgentState
     bool auto_approve = false;
     bool verification_enabled = false;
     std::string current_provider;
-    std::string thinking_level;
     int compression_ratio_index = 3;  // 50/60/70/80/90 -> default 80
     std::string second_brain_directory;
     std::vector<std::string> compression_ratio_entries{
@@ -68,7 +63,6 @@ Component MakeAgentTab(AppContext& ctx)
         st->verification_enabled =
             ctx.store.get_bool("verification_enabled", false);
         st->current_provider     = ctx.store.get_current_provider();
-        st->thinking_level       = ctx.store.get_string("thinking_level", "default");
         st->compression_ratio_index =
             (ctx.store.get_compression_ratio_percent() - 50) / 10;
         st->second_brain_directory =
@@ -109,15 +103,6 @@ Component MakeAgentTab(AppContext& ctx)
         if (!ParseInt(st->soft_cap_percent, soft_cap) || soft_cap < 0 || soft_cap > 100)
             { st->form_error = "soft cap percent must be an integer in [0, 100]"; return; }
 
-        // thinking_level_from_string() maps anything unrecognized to
-        // Default, so validate by membership instead of round-trip.
-        std::string thinking_level = st->thinking_level;
-        std::transform(thinking_level.begin(), thinking_level.end(),
-                       thinking_level.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (thinking_level != "default" &&
-            daedalus::thinking_level_from_string(thinking_level) == daedalus::ThinkingLevel::Default)
-            { st->form_error = "thinking_level must be one of: default, none, low, high, max"; return; }
         if (!ParseInt(st->se_initial_wait, se_initial) || se_initial < 0)
             { st->form_error = "server_error initial_wait_seconds must be a non-negative integer"; return; }
         if (!ParseInt(st->se_max_wait, se_max) || se_max < 0)
@@ -131,12 +116,6 @@ Component MakeAgentTab(AppContext& ctx)
         ctx.store.set_bool("verification_enabled", st->verification_enabled);
         ctx.store.set_current_provider(st->current_provider);
 
-        // thinking_level has no typed setter and the library never reads
-        // this key — it is a host-side convention: hosts read it back and
-        // pass it to AgentConfig::thinking_level / Agent::set_thinking_level()
-        // (which deliberately persists nothing itself). Same pattern as the
-        // server_error kv keys below.
-        ctx.store.set_string("thinking_level", thinking_level);
         ctx.store.set_compression_ratio_percent(50 + st->compression_ratio_index * 10);
         ctx.store.set_second_brain_directory(st->second_brain_directory);
         ctx.store.set_max_agent_iterations(max_iter);
@@ -159,7 +138,6 @@ Component MakeAgentTab(AppContext& ctx)
 
     // -- components ---------------------------------------------------------
     auto row_provider   = FormRow("current_provider", &st->current_provider, false, save);
-    auto row_thinking   = FormRow("thinking_level (default/none/low/high/max)", &st->thinking_level, false, save);
     auto compression_dropdown = Dropdown(&st->compression_ratio_entries,
                                          &st->compression_ratio_index);
     auto row_compression = Renderer(compression_dropdown, [compression_dropdown] {
@@ -186,7 +164,7 @@ Component MakeAgentTab(AppContext& ctx)
 
     auto form = Container::Vertical({
         approve_check, validation_check,
-        row_provider, row_thinking, row_compression, row_brain_dir, row_max_iter,
+        row_provider, row_compression, row_brain_dir, row_max_iter,
         row_tool_size, row_req_size, row_res_size,
         row_soft_cap,
         se_enabled_check, row_se_initial, row_se_max, row_se_backoff, row_se_retries,
@@ -194,7 +172,7 @@ Component MakeAgentTab(AppContext& ctx)
     });
 
     return Renderer(form,
-        [st, approve_check, validation_check, row_provider, row_thinking, row_compression, row_brain_dir, row_max_iter,
+        [st, approve_check, validation_check, row_provider, row_compression, row_brain_dir, row_max_iter,
          row_tool_size, row_req_size, row_res_size, row_soft_cap, se_enabled_check, row_se_initial,
          row_se_max, row_se_backoff, row_se_retries, btn_save, btn_reload] {
             Elements rows;
@@ -204,7 +182,6 @@ Component MakeAgentTab(AppContext& ctx)
             rows.push_back(validation_check->Render());
             rows.push_back(text("  Independent verifier; its verdict stays internal.") | dim);
             rows.push_back(row_provider->Render());
-            rows.push_back(row_thinking->Render());
             rows.push_back(row_compression->Render());
             rows.push_back(row_brain_dir->Render());
             rows.push_back(text("  Markdown root; changing it selects a different KB (notes are not moved).") | dim);

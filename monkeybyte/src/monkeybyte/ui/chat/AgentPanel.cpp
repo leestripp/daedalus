@@ -213,6 +213,38 @@ void AgentPanel::populate_thinking_levels() {
     });
 }
 
+void AgentPanel::apply_text_thinking_level(
+    const std::string& model_name, daedalus::ThinkingLevel level) {
+    ui_guard("apply_text_thinking_level", [this, model_name, level] {
+        const auto display = current_model_display();
+        auto& registry = daedalus::SettingsStore::instance();
+        const auto models = model_bridge::list_models(registry, services_.store);
+        const auto current = std::find_if(
+            models.begin(), models.end(), [&](const UiModel& model) {
+                return model_bridge::display_name(model) == display;
+            });
+        if (current == models.end() || current->name != model_name) return;
+
+        // Settings already persisted the choice. Update the header without
+        // re-emitting its save handler, then apply it to the live agent.
+        const Glib::ustring desired = daedalus::to_string(level);
+        const auto dropdown_model = thinking_dropdown_.get_model();
+        updating_thinking_ = true;
+        if (dropdown_model) {
+            for (unsigned i = 0; i < dropdown_model->get_n_items(); ++i) {
+                const auto item = std::dynamic_pointer_cast<Gtk::StringObject>(
+                    dropdown_model->get_object(i));
+                if (item && item->get_string() == desired) {
+                    thinking_dropdown_.set_selected(i);
+                    break;
+                }
+            }
+        }
+        updating_thinking_ = false;
+        controller_->set_thinking_level(level);
+    });
+}
+
 void AgentPanel::on_thinking_level_changed() {
     if (updating_thinking_) return;
     ui_guard("on_thinking_level_changed", [this] {

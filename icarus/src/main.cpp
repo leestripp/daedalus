@@ -1450,9 +1450,9 @@ int main(int argc, char* argv[]) {
                     if (!args.auto_mode) {
                         agent.set_auto_approve(store.get_auto_approve());
                     }
-                    // §ThinkingLevel (2026-08-01): re-apply the persisted
-                    // thinking level — the TUI Agent tab edits the kv row;
-                    // set_thinking_level() takes effect on the next request.
+                    // §ThinkingLevel: re-apply the text level edited by the
+                    // TUI Models tab; read_image reads its independent level
+                    // from the store for each dedicated request.
                     agent.set_thinking_level(daedalus::thinking_level_from_string(
                         store.get_string("thinking_level", "default")));
                     const bool verification_enabled =

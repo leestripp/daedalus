@@ -34,7 +34,8 @@ public:
     explicit ReadImageModelClient(
         ResolvedModelConfig config,
         std::string user_agent = "daedalus/1.0",
-        std::size_t max_response_bytes = 5'000'000);
+        std::size_t max_response_bytes = 5'000'000,
+        ThinkingLevel thinking_level = ThinkingLevel::Default);
 
     /// Send the image and the agent's question to the configured vision model.
     /// Throws std::runtime_error on cancellation, transport/HTTP failure,
@@ -49,6 +50,7 @@ private:
     ResolvedModelConfig config_;
     std::string user_agent_;
     std::size_t max_response_bytes_;
+    ThinkingLevel thinking_level_;
 };
 
 using ReadImageProgressCallback = std::function<void(std::string_view)>;

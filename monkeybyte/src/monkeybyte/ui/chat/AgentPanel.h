@@ -36,6 +36,10 @@ public:
     // Tear down the cached agent so the next message rebuilds it with
     // current settings (e.g. after MCP servers change). Chat is kept.
     void reset_agent();
+    // Apply a level saved in Settings → Models when its model is also the
+    // current chat model. Other models pick up their saved level on selection.
+    void apply_text_thinking_level(const std::string& model_name,
+                                   daedalus::ThinkingLevel level);
 
     // Extra context (e.g. editor selection) attached to outgoing messages.
     void set_context_provider(std::function<std::string()> provider) {

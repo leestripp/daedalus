@@ -435,3 +435,15 @@ Automated verification:
 - MonkeyByte `unit_tests` passed.
 - Full static-analysis target passed.
 - Automatic threshold/fallback/background behavior is covered by hermetic end-to-end tests. The live Strata acceptance used manual `/compress`; it was not a live automatic-trigger or real-project task test, so those two broader acceptance ideas are not claimed here.
+
+## Independent text and read_image thinking levels (2026-12-07)
+
+- [x] Preserve the existing text-model thinking-level behavior in each host.
+- [x] Persist a separate `read_image_thinking_level`, defaulting to `default`.
+- [x] Pass the image level through the dedicated provider payload hook.
+- [x] Add capability-aware text/read_image selectors to MonkeyByte Models settings.
+- [x] Add capability-aware text/read_image selectors to the shared Icarus settings TUI.
+- [x] Cover persistence, provider payload shaping, and host helper regressions using local loopback servers only.
+- [x] Update user/developer documentation and the changelog.
+- [x] Build with no new warnings; 118/118 supported tests plus hello-world and static analysis passed; commit and push the verified change.
+- [x] Leave the currently running MonkeyByte instance open and verify no build/test/TUI processes remain.

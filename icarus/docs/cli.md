@@ -527,8 +527,10 @@ passed, which stays authoritative); a changed `current_provider` triggers a
 provider switch; edits to the active model or its provider (credentials,
 endpoints, temperature) are re-applied by re-selecting the model — this
 resets conversation history and says so; MCP server enable/disable toggles
-are applied live. The Agent-tab `thinking_level` field is applied to the
-running agent when the TUI closes (same as `/level`). Added/edited/removed
+are applied live. The Models-tab text thinking dropdown is applied to the
+running agent when the TUI closes (same as `/level`); the independent
+`read_image` thinking dropdown is read on each dedicated image request.
+Added/edited/removed
 MCP servers and the remaining
 Agent-tab values (iteration/size limits, compression ratio, retry, Serper key)
 are read at startup only — icarus prints a note when those need a relaunch.

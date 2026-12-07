@@ -271,6 +271,7 @@ int DumpSettings(daedalus::SettingsStore& store, std::ostream& out)
         << "  default_model_name               = " << (def_name.empty() ? "(none)" : def_name) << "\n"
         << "  read_image_provider               = " << (image_selection.provider.empty() ? "(same as text model)" : image_selection.provider) << "\n"
         << "  read_image_model_name             = " << (image_selection.model_name.empty() ? "(same as text model)" : image_selection.model_name) << "\n"
+        << "  read_image_thinking_level          = " << store.get_string("read_image_thinking_level", "default") << "\n"
         << "  current_provider                 = " << store.get_current_provider() << "\n"
         << "  thinking_level                   = " << store.get_string("thinking_level", "default") << "\n"
         << "  auto_approve                     = " << (store.get_auto_approve() ? "true" : "false") << "\n"

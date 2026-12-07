@@ -71,6 +71,8 @@ void Sidebar::show_panel(ActivityBar::Panel panel) {
         widget->set_visible(p == panel);
     if (panel == ActivityBar::Git && git_panel_)
         git_panel_->refresh(); // refresh on each open (§4.4)
+    if (panel == ActivityBar::Settings && settings_panel_)
+        settings_panel_->refresh_models(); // include chat-header level edits
 }
 
 void Sidebar::refresh_workspace() {

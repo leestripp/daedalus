@@ -37,6 +37,7 @@
 #include <db/Database.h>
 
 #include "daedalus/types/ProviderConfig.h"
+#include "daedalus/types/ThinkingLevel.h"
 
 
 namespace daedalus {
@@ -212,6 +213,15 @@ public:
     /// use get_read_image_model_selection() to distinguish those cases.
     std::optional<ResolvedModelConfig> resolve_read_image_model() const;
 
+    /// Thinking level for the dedicated read_image request. Default means
+    /// no reasoning parameter is sent; it never inherits the text-model
+    /// level. Unrecognized persisted values safely read as Default.
+    ThinkingLevel get_read_image_thinking_level() const;
+
+    /// Persist the independent read_image thinking level. The dedicated
+    /// provider plugin still suppresses levels its selected model rejects.
+    void set_read_image_thinking_level(ThinkingLevel level);
+
     /// Get auto_approve from kv_settings. Default false.
     bool get_auto_approve() const;
 
@@ -223,6 +233,12 @@ public:
     /// otherwise falls back to the built-in default for known models.
     /// Returns 1000000 (1M) as the ultimate fallback for unknown models.
     int get_max_context_size_for_model(std::string_view model_name) const;
+
+    /// Thinking levels the configured model actually honors, resolved via
+    /// the same provider-plugin hint/auto-detection rule as chat requests.
+    /// Empty for a missing model/provider or a model without thinking control.
+    std::vector<ThinkingLevel> supported_thinking_levels_for_model(
+        std::string_view model_name) const;
 
     // -----------------------------------------------------------------------
     // v0.5.0: remaining agent settings that LLMClient needs.

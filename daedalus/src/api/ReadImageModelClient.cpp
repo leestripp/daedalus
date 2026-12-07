@@ -109,10 +109,12 @@ bool is_same_main_model(const ReadImageMainModel& main,
 ReadImageModelClient::ReadImageModelClient(
     ResolvedModelConfig config,
     std::string user_agent,
-    std::size_t max_response_bytes)
+    std::size_t max_response_bytes,
+    ThinkingLevel thinking_level)
     : config_(std::move(config))
     , user_agent_(std::move(user_agent))
-    , max_response_bytes_(max_response_bytes) {
+    , max_response_bytes_(max_response_bytes)
+    , thinking_level_(thinking_level) {
     if (config_.model_id.empty()) {
         throw std::invalid_argument("read_image model id is empty");
     }
@@ -171,6 +173,9 @@ ReadImageDescription ReadImageModelClient::describe(
     context.stream = false;
     context.one_shot = true;
     context.temperature = config_.temperature;
+    context.thinking_level = thinking_level_;
+    context.preserve_explicit_thinking_level =
+        thinking_level_ != ThinkingLevel::Default;
     plugin->mutate_chat_payload(payload, context);
 
     net::HttpRequest request;
@@ -308,7 +313,8 @@ json process_read_image_result(
             // Keep the safe default when the optional setting cannot be read.
         }
         ReadImageModelClient client(
-            *resolved, main_model.user_agent, max_response_bytes);
+            *resolved, main_model.user_agent, max_response_bytes,
+            settings_store->get_read_image_thinking_level());
         auto description = client.describe(
             data_uri, result.value("prompt", ""), stop_token);
         result["description"] = std::move(description.text);

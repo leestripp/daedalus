@@ -429,6 +429,10 @@ void MainWindow::wire_signals() {
     // session exists.
     sidebar_->settings_panel()->set_tool_list_provider(
         [this] { return chat_panel_->agent_tools(); });
+    sidebar_->settings_panel()->signal_text_thinking_level_changed().connect(
+        [this](const std::string& model_name, daedalus::ThinkingLevel level) {
+            chat_panel_->apply_text_thinking_level(model_name, level);
+        });
 
     chat_panel_->signal_model_changed().connect([this](const std::string& model) {
         services_.chat->set_string("selected-model", model);

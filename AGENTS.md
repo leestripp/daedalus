@@ -690,10 +690,11 @@ settings TUI: the tab sources from daedalus's
 `demos/daedalus-settings-tui/` (all except its `main.cpp`) are compiled
 straight into the icarus binary so bare `/settings` can open the TUI
 in-process. In the monorepo superbuild, daedalus demos are disabled, so
-the standalone settings-TUI demo executable is not built. The Agent tab's `thinking_level` row
+the standalone settings-TUI demo executable is not built. The Models tab's text thinking dropdown
 persists a generic `thinking_level` kv row — a host-side convention
 daedalus never reads itself; icarus honors it by re-applying the level at
-startup, via `/level`, and when the TUI closes. When the TUI closes, icarus syncs
+startup, via `/level`, and when the TUI closes. Its separate image thinking
+dropdown persists `read_image_thinking_level`, read for each dedicated request. When the TUI closes, icarus syncs
 changes into the running agent: `auto_approve` is re-applied (unless
 `--auto` is authoritative), `thinking_level` is re-applied via
 `set_thinking_level()`, a changed `current_provider` triggers
@@ -1736,8 +1737,11 @@ re-configure (`CONFIGURE_DEPENDS`).
   (empty pair) and an identical effective provider/wire-model-ID pair preserve
   the legacy attachment flow. Only a different pair uses the isolated one-shot
   vision client; never route that image or its empty-context request into the
-  main conversation. Model cards badge both roles. Icarus exposes the same
-  store through Models-tab `i` (assign) and `u` (use main) actions.
+  main conversation. Model cards badge both roles. Both role rows have
+  independent capability-aware thinking dropdowns. MonkeyByte retains its
+  per-model text setting and synchronizes it with the chat header; the image
+  level uses shared `read_image_thinking_level`. Icarus exposes the same store
+  through Models-tab `i` (assign) and `u` (use main) actions plus both dropdowns.
 - The Workspace panel header **+** button is a menu with 5 actions
   (§4.2): New File, New Folder, Add File from Template…, plus refresh and
   reveal-style actions — not a plain "new file" button.

@@ -377,13 +377,16 @@ exposes:
 | `current_provider` | `Agent::switch_provider()` (also seeds the row from the active model when empty — daedalus only writes it on `switch_provider()`) |
 | Active model/provider edits (host, key, endpoints, temperature) | `Agent::switch_model()` on the same model — rebuilds the client config from the store; resets conversation history (§MODEL-SWITCH) and says so |
 | Active model deleted | Warning to pick another with `/model` |
-| `read_image` role (`i` = assign highlighted model, `u` = use main) | Read from the shared store on each image call; no history reset or host sync required |
+| Text thinking dropdown (Models tab) | Re-applied through `Agent::set_thinking_level()` when the TUI closes |
+| `read_image` role (`i` = assign highlighted model, `u` = use main) and image thinking dropdown | Read from the shared store on each image call; no history reset or host sync required |
 | MCP server enable/disable | `Agent::set_mcp_server_enabled()` (live connect/disconnect) |
 | MCP add/edit/remove; iteration/size limits; retry; Serper key | No runtime API — icarus prints a "fully apply on next launch" note |
 
 The Models tab's **Set default** action owns only the text/agent role.
 **Set read_image** assigns the highlighted provider/model pair and **Use main**
-clears it. Details and the dump output show the effective image role. Rename
+clears it. Separate capability-aware dropdowns select the text and image
+thinking levels; neither selector inherits the other role's value. Details and
+the dump output show the effective image role and both levels. Rename
 hands that role to the new row before old-row deletion; deleting a selected
 model/provider clears it through `SettingsStore`.
 

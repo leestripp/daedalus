@@ -63,9 +63,13 @@ settings persistence and backend handlers.
 The Models page assigns two independent roles from the shared Daedalus registry:
 **Text / Agent Model** and **read_image Model**. The image dropdown starts with
 **Same as text model**, followed by every configured provider/model pair. Model
-cards show `Text` and `read_image` badges as applicable. Both selectors update
-the shared store immediately and use re-entrancy guards plus deferred refreshes;
-changing the image role does not rebuild or clear the conversation. An empty or
+cards show `Text` and `read_image` badges as applicable. Each role row ends
+with a capability-aware thinking-level dropdown. Text edits retain the existing
+per-model `agent.thinking_level.<model>` setting, synchronize with the chat
+header, and apply live when that model is active. Image edits persist the
+independent shared `read_image_thinking_level`. Model selectors update the
+shared store immediately and use re-entrancy guards plus deferred refreshes;
+changing the image role or level does not rebuild or clear the conversation. An empty or
 identical effective image pair preserves Daedalus's legacy attachment route,
 while a different pair uses its isolated one-shot vision client.
 

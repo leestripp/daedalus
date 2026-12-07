@@ -2,6 +2,7 @@
 
 #include "monkeybyte/backend/SettingsStore.h"
 
+#include <daedalus/types/ThinkingLevel.h>
 #include <daedalus/types/ToolInfo.h>
 #include <cstdint>
 #include <functional>
@@ -31,6 +32,12 @@ public:
     sigc::signal<void()> signal_agent_config_changed() {
         return signal_agent_config_changed_;
     }
+    // Text-model thinking changed in Models settings. MainWindow applies it
+    // to the live chat only when that same model is currently selected.
+    sigc::signal<void(const std::string&, daedalus::ThinkingLevel)>
+    signal_text_thinking_level_changed() {
+        return signal_text_thinking_level_changed_;
+    }
 
     // Source for the Agent tab's tool list — the live agent's tools, or
     // empty when no session exists. Wired by MainWindow to ChatController.
@@ -44,6 +51,10 @@ public:
         std::function<std::vector<daedalus::ToolInfo>()> provider) {
         tool_list_provider_ = std::move(provider);
     }
+
+    // Re-read role models and both thinking selectors when Settings opens;
+    // the chat header may have changed the active model's saved text level.
+    void refresh_models();
 
 private:
     enum Tab { Interface = 0, Providers = 1, Models = 2, Workspace = 3, Mcp = 4,
@@ -61,7 +72,6 @@ private:
     Gtk::Widget* build_paths_tab();
 
     void refresh_providers();
-    void refresh_models();
     void refresh_prompts();
     void refresh_project_types();
     void refresh_mcp();
@@ -89,16 +99,22 @@ private:
     Gtk::Box* providers_list_ = nullptr;
     // Models tab
     Gtk::DropDown* default_model_dropdown_ = nullptr;
+    Gtk::DropDown* text_thinking_dropdown_ = nullptr;
     Gtk::DropDown* read_image_model_dropdown_ = nullptr;
+    Gtk::DropDown* read_image_thinking_dropdown_ = nullptr;
     Gtk::Box* models_list_ = nullptr;
     bool updating_default_ = false; // guard re-entrancy while list is swapped
+    bool updating_text_thinking_ = false;
     bool updating_read_image_ = false;
+    bool updating_read_image_thinking_ = false;
     // Interface tab
     Gtk::Label* workspace_label_ = nullptr;
     // Prompts tab
     Gtk::Box* prompts_list_ = nullptr;
     Gtk::Box* types_list_ = nullptr;
     sigc::signal<void(const std::string&)> signal_open_file_;
+    sigc::signal<void(const std::string&, daedalus::ThinkingLevel)>
+        signal_text_thinking_level_changed_;
     // MCP tab
     Gtk::Box* mcp_list_ = nullptr;
     // Agent tab

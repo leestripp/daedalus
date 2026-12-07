@@ -26,6 +26,10 @@ struct ModelsState
     int selected = 0;
     std::string default_name;
     daedalus::ReadImageModelSelection read_image;
+    std::vector<std::string> text_thinking_entries;
+    int text_thinking_index = 0;
+    std::vector<std::string> read_image_thinking_entries;
+    int read_image_thinking_index = 0;
 
     // Edit form.
     bool show_form = false;
@@ -48,6 +52,39 @@ struct ModelsState
     int discovered_index = 0;
 };
 
+void populate_thinking_levels(const daedalus::SettingsStore& store,
+                              const std::string& model_name,
+                              daedalus::ThinkingLevel saved,
+                              std::vector<std::string>& entries,
+                              int& selected)
+{
+    entries = {"Default"};
+    if (!model_name.empty()) {
+        for (const auto level : store.supported_thinking_levels_for_model(model_name))
+            entries.push_back(daedalus::to_string(level));
+    }
+    selected = 0;
+    const std::string desired = daedalus::to_string(saved);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i] == desired) {
+            selected = static_cast<int>(i);
+            break;
+        }
+    }
+}
+
+const char* persisted_thinking_level(daedalus::ThinkingLevel level)
+{
+    switch (level) {
+        case daedalus::ThinkingLevel::None: return "none";
+        case daedalus::ThinkingLevel::Low:  return "low";
+        case daedalus::ThinkingLevel::High: return "high";
+        case daedalus::ThinkingLevel::Max:  return "max";
+        case daedalus::ThinkingLevel::Default: break;
+    }
+    return "default";
+}
+
 } // namespace
 
 Component MakeModelsTab(AppContext& ctx)
@@ -60,6 +97,15 @@ Component MakeModelsTab(AppContext& ctx)
             st->names.push_back(m.name);
         st->default_name   = ctx.store.get_default_model_name();
         st->read_image     = ctx.store.get_read_image_model_selection();
+        populate_thinking_levels(
+            ctx.store, st->default_name,
+            daedalus::thinking_level_from_string(
+                ctx.store.get_string("thinking_level", "default")),
+            st->text_thinking_entries, st->text_thinking_index);
+        populate_thinking_levels(
+            ctx.store, st->read_image.model_name,
+            ctx.store.get_read_image_thinking_level(),
+            st->read_image_thinking_entries, st->read_image_thinking_index);
         st->provider_names = ctx.store.list_providers();
         if (st->selected >= static_cast<int>(st->names.size()))
             st->selected = std::max(0, static_cast<int>(st->names.size()) - 1);
@@ -233,14 +279,45 @@ Component MakeModelsTab(AppContext& ctx)
     auto btn_default = Button(" Set default (s) ", set_default, ButtonOption::Border());
     auto btn_read_image = Button(" Set read_image (i) ", set_read_image, ButtonOption::Border());
     auto btn_use_main = Button(" Use main (u) ", use_main_for_read_image, ButtonOption::Border());
+    auto save_text_thinking = [&ctx, st] {
+        const auto index = static_cast<std::size_t>(st->text_thinking_index);
+        if (index >= st->text_thinking_entries.size()) return;
+        const auto level = daedalus::thinking_level_from_string(
+            st->text_thinking_entries[index]);
+        ctx.store.set_string("thinking_level", persisted_thinking_level(level));
+        ctx.set_status("text thinking level set to "
+                       + st->text_thinking_entries[index]);
+    };
+    auto save_read_image_thinking = [&ctx, st] {
+        const auto index = static_cast<std::size_t>(st->read_image_thinking_index);
+        if (index >= st->read_image_thinking_entries.size()) return;
+        const auto level = daedalus::thinking_level_from_string(
+            st->read_image_thinking_entries[index]);
+        ctx.store.set_read_image_thinking_level(level);
+        ctx.set_status("read_image thinking level set to "
+                       + st->read_image_thinking_entries[index]);
+    };
+    DropdownOption text_thinking_option;
+    text_thinking_option.radiobox.entries = &st->text_thinking_entries;
+    text_thinking_option.radiobox.selected = &st->text_thinking_index;
+    text_thinking_option.radiobox.on_change = save_text_thinking;
+    auto text_thinking_dropdown = Dropdown(std::move(text_thinking_option));
+    DropdownOption read_image_thinking_option;
+    read_image_thinking_option.radiobox.entries = &st->read_image_thinking_entries;
+    read_image_thinking_option.radiobox.selected = &st->read_image_thinking_index;
+    read_image_thinking_option.radiobox.on_change = save_read_image_thinking;
+    auto read_image_thinking_dropdown = Dropdown(std::move(read_image_thinking_option));
+
     auto edit_buttons = Container::Horizontal({btn_add, btn_edit, btn_del, btn_default});
     auto role_buttons = Container::Horizontal({btn_read_image, btn_use_main});
     auto buttons = Container::Vertical({edit_buttons, role_buttons});
 
-    auto body = Container::Vertical({menu, buttons});
+    auto body = Container::Vertical({
+        menu, buttons, text_thinking_dropdown, read_image_thinking_dropdown});
 
     auto body_renderer = Renderer(body, [&ctx, st, menu, btn_add, btn_edit, btn_del,
-                                         btn_default, btn_read_image, btn_use_main] {
+                                         btn_default, btn_read_image, btn_use_main,
+                                         text_thinking_dropdown, read_image_thinking_dropdown] {
         Elements detail;
         detail.push_back(text("model details") | bold);
         detail.push_back(separator());
@@ -262,7 +339,13 @@ Component MakeModelsTab(AppContext& ctx)
             ? "same as text model (legacy attachment)"
             : st->read_image.provider + " / " + st->read_image.model_name;
         detail.push_back(separator());
+        detail.push_back(hbox({text("text role        : "),
+                               text(st->default_name.empty() ? "(none)" : st->default_name)}));
+        detail.push_back(hbox({text("text thinking    : "),
+                               text_thinking_dropdown->Render()}));
         detail.push_back(hbox({text("read_image role  : "), text(image_role)}));
+        detail.push_back(hbox({text("image thinking   : "),
+                               read_image_thinking_dropdown->Render()}));
         return hbox({
             vbox({
                 text(" models ") | bold,

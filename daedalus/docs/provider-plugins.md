@@ -54,7 +54,7 @@ The active plugin for a running session is logged
 | `requires_auth()` | `true` | `false` for key-less providers (e.g. local LM Studio). |
 | `known_models()` | `{}` | Static model table; empty = discovery is the source of truth. |
 | `context_size_for(model_id)` | `0` (unknown) | Context window lookup; consulted by `SettingsStore::get_max_context_size_for_model()` after the user-set value and before the legacy built-in map. |
-| `mutate_chat_payload(payload, ctx)` | no-op | Shape the request before send (thinking switches, cache keys, stripping). `ctx` carries model id/name, provider, base URL, `cache_key` (agent name), stream flag, `one_shot` flag, temperature, and the host-selected `thinking_level`. |
+| `mutate_chat_payload(payload, ctx)` | no-op | Shape the request before send (thinking switches, cache keys, stripping). `ctx` carries model id/name, provider, base URL, `cache_key` (agent name), stream flag, `one_shot` flag, temperature, the host-selected `thinking_level`, and `preserve_explicit_thinking_level` for dedicated one-shot tools with an explicit non-default level. |
 | `clamp_temperature(model_id, t)` | `t` | Force model-specific sampling constraints. **Applies to BOTH request paths** — the main chat path (`LLMClient::run_agent_cycle`) and the compression summary path (LLMClient clamps before writing `MessageCompressionConfig::temperature`; see §BUG-COMPRESS-TEMP below). |
 | `sanitize_history(messages)` | no-op | Enforce conversation rules before send. |
 | `create_stream_parser(sink)` | `nullptr` | SSE parser for streaming requests (see below). |
@@ -101,9 +101,15 @@ level. For Moonshot/Kimi, its one-shot payload selects `thinking.type =
 `kimi-for-coding` (including models whose server default is High/Max).
 K2.7-code exposes no supported control, so compression sends no thinking
 field for it. Normal interactive requests retain the selected level.
+`ReadImageModelClient` sets `preserve_explicit_thinking_level` only for an
+explicit non-default image level, allowing Moonshot's dedicated image request
+to use that level instead of compression's `Low`; `Default` retains the former
+one-shot behavior, and compression never sets the flag.
 
 `Agent::supported_thinking_levels()` returns the current model's row from
-this table (empty when the model has no thinking control), so host UIs
+this table. `SettingsStore::supported_thinking_levels_for_model()` provides the
+same capability query without constructing an agent (empty when the model has
+no thinking control), so host UIs
 can show only valid picker entries. `Agent::set_thinking_level()` switches
 the level mid-session — the payload hook reads it per request, so the
 change applies from the next turn with no agent rebuild. LM Studio's

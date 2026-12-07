@@ -263,7 +263,11 @@ The dedicated route makes one cancellable, non-streaming, empty-context request:
 one vision-inspection instruction message and one multimodal user message with
 the image and the original `prompt`. It includes no main conversation, tools, or
 main system prompt. Provider credentials, endpoints, timeout, and plugin payload
-shaping still apply. The instruction asks for visual evidence, relevant text
+shaping still apply. Its `read_image_thinking_level` is independent of the
+text/agent level. `Default` preserves the previous one-shot behavior; an
+explicit supported level is passed to the dedicated provider plugin. In
+particular, Kimi image requests can select `Low`/`High`/`Max` instead of
+inheriting compression's forced `Low`. The instruction asks for visual evidence, relevant text
 transcription, and detailed anomalies/layout defects (or an explicit statement
 that none are apparent). The main agent receives only the textual `description`
 plus bounded provider/model/usage metadata; neither base64 nor the isolated

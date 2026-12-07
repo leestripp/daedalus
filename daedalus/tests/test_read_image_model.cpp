@@ -331,6 +331,18 @@ TEST_CASE("read_image selection is validated, persistent, and cleaned on deletio
 
     CHECK(store.get_read_image_model_selection().empty());
     CHECK_FALSE(store.resolve_read_image_model().has_value());
+    CHECK(store.get_read_image_thinking_level() == daedalus::ThinkingLevel::Default);
+    store.set_string("thinking_level", "max");
+    store.set_read_image_thinking_level(daedalus::ThinkingLevel::High);
+    CHECK(store.get_read_image_thinking_level() == daedalus::ThinkingLevel::High);
+    CHECK(store.get_string("read_image_thinking_level", "") == "high");
+    CHECK(store.get_string("thinking_level", "") == "max");
+    store.set_string("read_image_thinking_level", "not-a-level");
+    CHECK(store.get_read_image_thinking_level() == daedalus::ThinkingLevel::Default);
+    CHECK_THROWS_AS(store.set_read_image_thinking_level(
+                        static_cast<daedalus::ThinkingLevel>(255)),
+                    const std::invalid_argument&);
+    store.set_read_image_thinking_level(daedalus::ThinkingLevel::Default);
     CHECK_THROWS_AS(store.set_read_image_model_selection("vision-provider", ""),
                     const std::invalid_argument&);
     CHECK_THROWS_AS(store.set_read_image_model_selection("text-provider", "vision"),
@@ -439,6 +451,49 @@ TEST_CASE("different read_image model receives only an isolated multimodal reque
     CHECK(content[0]["text"] == tool_result()["prompt"]);
     CHECK(content[1]["image_url"]["url"] == kImageDataUri);
     CHECK(requests[0].body.find("main conversation") == std::string::npos);
+}
+
+TEST_CASE("dedicated read_image thinking reaches Moonshot independently") {
+    ScratchDir scratch("moonshot-thinking");
+    CaptureServer server;
+    server.add_response(200, success_response("High-effort image description."));
+    server.add_response(200, success_response("Default image description."));
+    auto store = daedalus::SettingsStore::for_home(scratch.path);
+    add_provider(store, "text-provider", "http://127.0.0.1:1");
+    add_provider(store, "vision-provider", server.base_url());
+    auto provider = store.get_provider("vision-provider");
+    REQUIRE(provider.has_value());
+    provider->plugin = "moonshot";
+    store.upsert_provider(*provider);
+    add_model(store, "text", "text-provider", "text-id");
+    add_model(store, "vision", "vision-provider", "kimi-k3");
+    store.set_read_image_model_selection("vision-provider", "vision");
+    store.set_string("thinking_level", "max");
+    store.set_read_image_thinking_level(daedalus::ThinkingLevel::High);
+
+    const auto levels = store.supported_thinking_levels_for_model("vision");
+    CHECK(levels == std::vector<daedalus::ThinkingLevel>({
+        daedalus::ThinkingLevel::Low,
+        daedalus::ThinkingLevel::High,
+        daedalus::ThinkingLevel::Max}));
+    const auto high = daedalus::process_read_image_result(
+        &store, main_identity(), tool_result());
+    CHECK(high.value("status", "") == "ok");
+    REQUIRE(server.requests().size() == 1);
+    const auto high_payload = json::parse(server.requests()[0].body);
+    CHECK(high_payload["reasoning_effort"] == "high");
+    CHECK_FALSE(high_payload.contains("thinking"));
+    CHECK(store.get_string("thinking_level", "") == "max");
+
+    // Default preserves the previous one-shot minimum instead of silently
+    // opting into K3's expensive server default.
+    store.set_read_image_thinking_level(daedalus::ThinkingLevel::Default);
+    const auto fallback = daedalus::process_read_image_result(
+        &store, main_identity(), tool_result());
+    CHECK(fallback.value("status", "") == "ok");
+    REQUIRE(server.requests().size() == 2);
+    const auto default_payload = json::parse(server.requests()[1].body);
+    CHECK(default_payload["reasoning_effort"] == "low");
 }
 
 TEST_CASE("different model on the same provider also takes the isolated route") {

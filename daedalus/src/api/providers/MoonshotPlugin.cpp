@@ -154,7 +154,7 @@ void MoonshotPlugin::mutate_chat_payload(nlohmann::json& payload,
     const bool has_effort = has_k3_style_effort(id);
     const bool is_k25_k26 = icontains(id, "k2.5") || icontains(id, "k2.6");
     ThinkingLevel level = ctx.thinking_level;
-    if (ctx.one_shot) {
+    if (ctx.one_shot && !ctx.preserve_explicit_thinking_level) {
         // Compression must not inherit an interactive High/Max request (or
         // K3's expensive server default). Always-thinking models support Low
         // as their minimum; K2.5/K2.6 can genuinely disable thinking.

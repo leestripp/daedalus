@@ -70,6 +70,11 @@ struct ProviderChatContext {
     /// Host-selected thinking level. Default = send nothing. Plugins map
     /// supported levels to provider parameters and ignore the rest.
     ThinkingLevel thinking_level = ThinkingLevel::Default;
+    /// Dedicated one-shot tools with their own thinking selector set this
+    /// when the level is explicit (not Default). Plugins may then honor it
+    /// instead of applying compression's minimum/no-thinking policy. Other
+    /// one-shot behavior, such as disabling provider checkpoints, remains.
+    bool preserve_explicit_thinking_level = false;
 };
 
 /// Streaming (SSE) response parser interface. One instance per request.
