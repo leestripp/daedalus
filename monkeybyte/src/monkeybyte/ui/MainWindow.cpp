@@ -8,6 +8,7 @@
 #include "monkeybyte/ui/EditorArea.h"
 #include "monkeybyte/ui/Sidebar.h"
 #include "monkeybyte/ui/StatusBar.h"
+#include "monkeybyte/ui/TerminalPage.h"
 #include "monkeybyte/ui/UiControl.h"
 #include "monkeybyte/ui/UiGuard.h"
 #include "monkeybyte/ui/WindowScreenshot.h"
@@ -20,15 +21,47 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <sstream>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace monkeybyte {
+
+struct TerminalApprovalGate {
+    void finish(bool value) {
+        {
+            std::lock_guard lock(mutex);
+            if (done) return;
+            approved = value;
+            done = true;
+        }
+        cv.notify_all();
+    }
+
+    bool wait() {
+        std::unique_lock lock(mutex);
+        cv.wait(lock, [&] { return done; });
+        return approved;
+    }
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool approved = false;
+};
+
+struct TerminalApprovalRegistry {
+    std::mutex mutex;
+    std::vector<std::shared_ptr<TerminalApprovalGate>> pending;
+};
 
 namespace {
 constexpr int kSidebarMin = 150, kSidebarMax = 500;
@@ -40,6 +73,44 @@ int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 constexpr char kNoMatchingBrowserTab[] =
     "no matching browser tab; Markdown/HTML previews are custom viewers, "
     "not browser.* tabs (use browser.open first)";
+
+std::string terminal_id_arg(const nlohmann::json& args) {
+    if (!args.contains("id") || !args.at("id").is_string())
+        throw std::invalid_argument("terminal id is required");
+    const std::string id = args.at("id").get<std::string>();
+    if (id.empty()) throw std::invalid_argument("terminal id is required");
+    return id;
+}
+
+std::string terminal_input_arg(const nlohmann::json& args) {
+    if (!args.contains("input") || !args.at("input").is_string())
+        throw std::invalid_argument("terminal input string is required");
+    const std::string input = args.at("input").get<std::string>();
+    if (input.empty())
+        throw std::invalid_argument("terminal input must not be empty");
+    if (input.size() > 65536)
+        throw std::invalid_argument("terminal input exceeds 65536 bytes");
+    if (input.find('\0') != std::string::npos)
+        throw std::invalid_argument("terminal input must not contain NUL");
+    return input;
+}
+
+constexpr char kAgentTerminalNotFound[] =
+    "unknown terminal id or terminal is not agent-owned";
+
+// VTE returns valid UTF-8. Limit by Unicode characters rather than cutting a
+// multibyte sequence at an arbitrary byte boundary.
+nlohmann::json terminal_text_json(const TerminalPage& page, int max_chars) {
+    const std::string full = page.text();
+    const auto byte_length = static_cast<glong>(full.size());
+    const glong characters = g_utf8_strlen(full.data(), byte_length);
+    const char* begin = full.data();
+    if (characters > max_chars)
+        begin = g_utf8_offset_to_pointer(begin, characters - max_chars);
+    return {{"text", std::string(begin, full.data() + full.size())},
+            {"characters", characters},
+            {"truncated", characters > max_chars}};
+}
 
 // browser.* page evaluation: webkit_web_view_evaluate_javascript is async;
 // run a nested main loop until the finish callback fires (bounded by a
@@ -233,7 +304,8 @@ int MainWindow::chat_min() const {
 }
 
 MainWindow::MainWindow(AppServices& services)
-    : services_(services) {
+    : services_(services),
+      terminal_approvals_(std::make_shared<TerminalApprovalRegistry>()) {
     set_title(app_title());
 
     const auto [win_w, win_h] = clamped_window_size();
@@ -275,6 +347,10 @@ MainWindow::~MainWindow() {
     // Stop the git poll: the timer must not fire on a dead window, and the
     // detached worker checks alive_ before touching the status bar.
     alive_->store(false);
+    {
+        std::lock_guard lock(terminal_approvals_->mutex);
+        for (const auto& gate : terminal_approvals_->pending) gate->finish(false);
+    }
     git_poll_conn_.disconnect();
 }
 
@@ -810,6 +886,39 @@ void MainWindow::register_ui_commands() {
                                   {"width", result->width},
                                   {"height", result->height}};
         });
+    // Persistent terminal sessions are deliberately limited to tabs opened
+    // through terminal.open. User-opened terminal tabs are never readable,
+    // closable, screenshot-able, or writable by this control surface.
+    ctl.register_command("terminal.list",
+        "List agent-owned persistent terminal sessions {}",
+        [this](const nlohmann::json&) { return terminal_list(); });
+    ctl.register_command("terminal.open",
+        "Open an agent-owned terminal in the workspace {}",
+        [this](const nlohmann::json&) {
+            const std::string id = editor_area_->open_terminal(true);
+            if (id.empty())
+                return nlohmann::json{{"error", "open a workspace first"}};
+            return nlohmann::json{{"id", id},
+                                  {"working_directory", services_.files.workspace()}};
+        });
+    ctl.register_command("terminal.read",
+        "Read an agent terminal's scrollback {id, max_chars?}",
+        [this](const nlohmann::json& args) { return terminal_read(args); });
+    ctl.register_command("terminal.screenshot",
+        "Activate and capture an agent terminal {id, path?}",
+        [this](const nlohmann::json& args) {
+            return terminal_screenshot(args);
+        });
+    ctl.register_command("terminal.close",
+        "Close an agent-owned terminal session {id}",
+        [this](const nlohmann::json& args) { return terminal_close(args); });
+    ctl.register_approved_command("terminal.send",
+        "Write exact input to an agent terminal after Send Once approval {id, input}",
+        [this](const nlohmann::json& args) { return terminal_send(args); },
+        [this](const nlohmann::json& args) {
+            return approve_terminal_send(args);
+        });
+
     // Diagnostic: base-theme state as seen by THIS process (GTK >= 4.20
     // deprecated gtk-application-prefer-dark-theme; the base theme follows
     // gtk-interface-color-scheme: 2 = dark, 3 = light).
@@ -942,6 +1051,133 @@ void MainWindow::register_ui_commands() {
                 out[name] = c.describe(name);
             return out;
         });
+}
+
+nlohmann::json MainWindow::terminal_list() {
+    auto terminals = nlohmann::json::array();
+    const auto* active = editor_area_->active_terminal_page();
+    for (const auto* page : editor_area_->terminal_pages()) {
+        if (!page->agent_controllable()) continue;
+        terminals.push_back({{"id", page->terminal_id()},
+                             {"running", page->running()},
+                             {"active", page == active},
+                             {"working_directory", services_.files.workspace()},
+                             {"error", page->error_text()}});
+    }
+    return {{"terminals", std::move(terminals)}};
+}
+
+nlohmann::json MainWindow::terminal_read(const nlohmann::json& args) {
+    const std::string id = terminal_id_arg(args);
+    const auto* page = editor_area_->terminal_page_for_id(id, true);
+    if (!page) return {{"error", kAgentTerminalNotFound}};
+    const int max_chars = std::clamp(args.value("max_chars", 12000), 1, 50000);
+    auto result = terminal_text_json(*page, max_chars);
+    result["id"] = id;
+    result["running"] = page->running();
+    return result;
+}
+
+nlohmann::json MainWindow::terminal_screenshot(const nlohmann::json& args) {
+    const std::string id = terminal_id_arg(args);
+    auto* page = editor_area_->terminal_page_for_id(id, true);
+    if (!page) return {{"error", kAgentTerminalNotFound}};
+    if (!editor_area_->activate_terminal(id, true))
+        return {{"error", kAgentTerminalNotFound}};
+    const std::string path = args.value(
+        "path", "/tmp/monkeybyte-" + id + ".png");
+    auto result = capture_widget_screenshot(*page, path);
+    if (!result) return {{"error", result.error()}};
+    return {{"id", id},
+            {"path", path},
+            {"width", result->width},
+            {"height", result->height}};
+}
+
+nlohmann::json MainWindow::terminal_send(const nlohmann::json& args) {
+    const std::string id = terminal_id_arg(args);
+    const std::string input = terminal_input_arg(args);
+    auto* page = editor_area_->terminal_page_for_id(id, true);
+    // The target is resolved again after approval. A tab closed or replaced
+    // while the dialog was open can never receive the approved bytes.
+    if (!page || !page->running())
+        return {{"error", "agent terminal is not running"}};
+    if (!page->send_input(input))
+        return {{"error", "terminal input failed"}};
+    return {{"id", id}, {"sent", true}, {"bytes", input.size()}};
+}
+
+nlohmann::json MainWindow::terminal_close(const nlohmann::json& args) {
+    const std::string id = terminal_id_arg(args);
+    if (!editor_area_->close_terminal(id, true))
+        return {{"error", kAgentTerminalNotFound}};
+    return {{"id", id}, {"closed", true}};
+}
+
+bool MainWindow::approve_terminal_send(const nlohmann::json& args) {
+    // UiControl invokes this on the agent/HTTP worker. Validate the payload
+    // before presenting anything, then let GTK resolve the target and show
+    // the exact input. No Bash approval cache or auto-approve flag is read.
+    const std::string id = terminal_id_arg(args);
+    const std::string input = terminal_input_arg(args);
+    auto gate = std::make_shared<TerminalApprovalGate>();
+    // Keep both shared owners locally: after wait() returns, worker cleanup
+    // must not dereference `this`, because window destruction may have been
+    // what cancelled the dialog in the first place.
+    const auto alive = alive_;
+    const auto registry = terminal_approvals_;
+    {
+        std::lock_guard lock(registry->mutex);
+        if (!alive->load()) return false;
+        registry->pending.push_back(gate);
+    }
+
+    Glib::signal_idle().connect_once([this, gate, id, input, alive] {
+        if (!alive->load()) {
+            gate->finish(false);
+            return;
+        }
+        const auto* page = editor_area_->terminal_page_for_id(id, true);
+        if (!page || !page->running()) {
+            gate->finish(false);
+            return;
+        }
+
+        auto* dialog = gtk_alert_dialog_new("Approve terminal input?");
+        const std::string detail =
+            "The agent requested input to " + id + " in " +
+            services_.files.workspace().string() +
+            ". This may execute commands or interact with a remote shell. "
+            "Approval applies to this input only; Bash auto-approve does not apply.\n\n"
+            "Exact input (JSON string):\n" +
+            nlohmann::json(input).dump();
+        gtk_alert_dialog_set_detail(dialog, detail.c_str());
+        const char* buttons[] = {"Cancel", "Send Once", nullptr};
+        gtk_alert_dialog_set_buttons(dialog, buttons);
+        gtk_alert_dialog_set_cancel_button(dialog, 0);
+        gtk_alert_dialog_set_default_button(dialog, 0);
+        gtk_alert_dialog_set_modal(dialog, TRUE);
+        gtk_alert_dialog_choose(
+            dialog, GTK_WINDOW(gobj()), nullptr,
+            [](GObject* source, GAsyncResult* result, gpointer data) {
+                const std::unique_ptr<std::shared_ptr<TerminalApprovalGate>>
+                    holder(static_cast<std::shared_ptr<TerminalApprovalGate>*>(data));
+                GError* error = nullptr;
+                const int response = gtk_alert_dialog_choose_finish(
+                    GTK_ALERT_DIALOG(source), result, &error);
+                if (error) g_error_free(error);
+                (*holder)->finish(response == 1 && !error);
+            },
+            new std::shared_ptr<TerminalApprovalGate>(gate));
+        g_object_unref(dialog);
+    });
+
+    const bool approved = gate->wait();
+    {
+        std::lock_guard lock(registry->mutex);
+        std::erase(registry->pending, gate);
+    }
+    return approved;
 }
 
 nlohmann::json MainWindow::geometry_json() const {

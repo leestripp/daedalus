@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Approval-gated persistent terminal controls in MonkeyByte.**
+  `app_ui_control` now supports `terminal.list/open/read/screenshot/close/send`
+  for independently shell-backed **Agent Terminal** tabs with stable ids.
+  Scrollback reads are UTF-8-safe and bounded, and terminal-only screenshots
+  use fresh GTK render nodes. All controls reject user-opened tabs.
+  `terminal.send` always shows the exact input in a modal **Send Once** dialog;
+  denials execute nothing, approvals are never remembered, Bash auto-approve
+  does not bypass the prompt, and target ownership is revalidated before PTY
+  input. Isolated real-application acceptance covers denial, two fresh
+  approvals with persistent shell state, user-tab isolation, output bounds,
+  screenshots, and clean process/tab closure.
+
 ### Fixed
 
 - **MonkeyByte window screenshots now capture fresh GTK render nodes.**
@@ -433,6 +447,20 @@ All notable changes to CodeMax are documented here. The format follows
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+
+- **Approval-gated persistent terminal controls in MonkeyByte.**
+  `app_ui_control` now supports `terminal.list/open/read/screenshot/close/send`
+  for independently shell-backed **Agent Terminal** tabs with stable ids.
+  Scrollback reads are UTF-8-safe and bounded, and terminal-only screenshots
+  use fresh GTK render nodes. All controls reject user-opened tabs.
+  `terminal.send` always shows the exact input in a modal **Send Once** dialog;
+  denials execute nothing, approvals are never remembered, Bash auto-approve
+  does not bypass the prompt, and target ownership is revalidated before PTY
+  input. Isolated real-application acceptance covers denial, two fresh
+  approvals with persistent shell state, user-tab isolation, output bounds,
+  screenshots, and clean process/tab closure.
 
 ### Fixed
 

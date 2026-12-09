@@ -26,7 +26,17 @@ void UiControl::register_command(std::string name, std::string description,
     std::lock_guard lock(mutex_);
     commands_[std::move(name)] = Command{std::move(description),
                                          std::move(handler),
-                                         requires_main_thread};
+                                         requires_main_thread, {}};
+}
+
+void UiControl::register_approved_command(std::string name,
+                                          std::string description,
+                                          Handler handler,
+                                          ApprovalHandler approval) {
+    std::lock_guard lock(mutex_);
+    commands_[std::move(name)] = Command{std::move(description),
+                                         std::move(handler), true,
+                                         std::move(approval)};
 }
 
 std::vector<std::string> UiControl::list_commands() const {
@@ -45,6 +55,7 @@ std::string UiControl::describe(const std::string& name) const {
 nlohmann::json UiControl::execute(const std::string& name,
                                   const nlohmann::json& args) {
     Handler handler;
+    ApprovalHandler approval;
     bool requires_main_thread = true;
     {
         std::lock_guard lock(mutex_);
@@ -52,7 +63,26 @@ nlohmann::json UiControl::execute(const std::string& name,
         if (it == commands_.end())
             return {{"error", "unknown command: " + name}};
         handler = it->second.handler;
+        approval = it->second.approval;
         requires_main_thread = it->second.requires_main_thread;
+    }
+
+    // Approval belongs on the caller's worker, not the GTK main thread. The
+    // approval callback can therefore post a modal dialog to GTK and wait for
+    // its answer without deadlocking the main loop. Nothing is cached here:
+    // every invocation requires its own explicit approval.
+    if (approval) {
+        if (on_main_thread())
+            return {{"error", "approved command requires an agent or HTTP worker caller: " + name},
+                    {"denied", true}};
+        try {
+            if (!approval(args))
+                return {{"error", "command denied by user: " + name},
+                        {"denied", true}};
+        } catch (const std::exception& e) {
+            return {{"error", std::string("approval failed: ") + e.what()},
+                    {"denied", true}};
+        }
     }
 
     // Thread-safe read-only commands (cached snapshots) must not wait behind

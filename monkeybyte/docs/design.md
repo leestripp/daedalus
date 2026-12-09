@@ -260,8 +260,30 @@ terminal tabs have independent child
 processes, cwd, input/output, and scrollback. Closing a page removes its VTE
 widget, closes the PTY, and sends SIGHUP to the child; VTE watches and reaps
 it. Terminal tabs are ephemeral and have no file path, persistence, dirty
-state, save/delete action, or Explorer reveal/copy-path action. This
-increment deliberately exposes no agent terminal-execution API.
+state, save/delete action, or Explorer reveal/copy-path action.
+
+Agent-controlled terminals use the same `TerminalPage`, but only tabs created
+by `terminal.open` carry the agent-controllable ownership bit and an **Agent
+Terminal N** label. They have stable `terminal-N` ids for the lifetime of the
+window; ids are never reused. `terminal.list`, `terminal.read`,
+`terminal.screenshot`, and `terminal.close` reject user-opened tabs even when
+their ids are guessed. Terminal sessions persist across control calls (shell
+state, cwd, processes, and scrollback), but remain ephemeral across app
+restarts. `terminal.read` returns at most `max_chars` Unicode characters from
+the end of the scrollback (default 12,000, maximum 50,000).
+
+`terminal.send {id,input}` is command execution, not harmless UI automation.
+Every call therefore presents a modal **Approve terminal input?** dialog with
+the exact JSON-escaped input and **Cancel** / **Send Once** choices. No
+approval is remembered, and Bash auto-approve/remembered command approvals do
+not bypass it. Approval runs on the agent/HTTP worker while GTK remains free;
+the target and ownership are revalidated after the decision, immediately
+before writing to the PTY. Closing the window cancels pending approvals. A
+main-thread D-Bus invocation is denied rather than deadlocking or skipping the
+prompt. Input is exact: include `\n` when Enter is wanted. The pending-gate
+registry is shared beyond window destruction, allowing a cancelled worker to
+finish its cleanup without dereferencing the destroyed window. These controls
+do not replace `execute_bash` and provide no way around its protections.
 
 ## 6. Unified UI control
 
@@ -276,6 +298,7 @@ Current commands are:
 | Layout | `sizer.begin`, `sizer.delta`, `sizer.end`, `panel.width`, `panel.switch` |
 | Editor | `editor.open`, `editor.open_as`, `editor.selection` |
 | Browser | `browser.open`, `browser.navigate`, `browser.read`, `browser.eval`, `browser.links`, `browser.console`, `browser.upload`, `browser.device`, `browser.list`, `browser.close` |
+| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` requires fresh explicit input approval |
 | Introspection/testing | `app.geometry`, `app.measure`, `app.screenshot`, `app.themeprobe`, `app.widgettree`, `app.commands` |
 | Chat | `chat.send`, `chat.cancel` |
 
@@ -284,10 +307,12 @@ Argument details live beside each registration in `ui/MainWindow.cpp` and in
 `{"error": ...}`. Browser evaluation is asynchronous at the WebKit boundary but
 presented through the same command result contract.
 
-`app.screenshot` delegates to `ui/WindowScreenshot`, which snapshots the
-window's direct children into fresh render nodes before rendering a PNG. It
-does not depend on a `GtkWidgetPaintable` cached frame, so repeated captures
-work with VTE terminal tabs and after those tabs close.
+`app.screenshot` and `terminal.screenshot` delegate to `ui/WindowScreenshot`,
+which snapshots a window's or terminal page's direct children into fresh render
+nodes before rendering a PNG. They do not depend on a `GtkWidgetPaintable`
+cached frame, so repeated captures work with VTE terminal tabs and after those
+tabs close. Terminal capture activates only the selected agent-owned page and
+uses its containing window's renderer.
 
 `browser.device` exposes the 📱 menu's responsive-testing state. With no
 action it returns all presets (stable `id`, menu `label`, dimensions, and

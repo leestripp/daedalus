@@ -17,6 +17,7 @@ class Sidebar;
 class EditorArea;
 class AgentPanel;
 class StatusBar;
+struct TerminalApprovalRegistry;
 
 // Single top-level window (design §2). Owns all panels as direct children.
 class MainWindow : public Gtk::ApplicationWindow {
@@ -83,6 +84,19 @@ private:
     // Unified UI control surface (D-Bus, agent tool, HTTP — see UiControl).
     void register_ui_commands();
     nlohmann::json geometry_json() const;
+
+    // Persistent agent-owned terminal controls. send is split into a worker
+    // approval phase and a main-thread PTY write; every other lookup also
+    // requires the tab's agent_controllable ownership bit.
+    nlohmann::json terminal_list();
+    nlohmann::json terminal_read(const nlohmann::json& args);
+    nlohmann::json terminal_screenshot(const nlohmann::json& args);
+    nlohmann::json terminal_send(const nlohmann::json& args);
+    nlohmann::json terminal_close(const nlohmann::json& args);
+    bool approve_terminal_send(const nlohmann::json& args);
+    // Shared beyond window destruction so a cancelled worker can remove its
+    // own gate without touching a destroyed MainWindow member.
+    std::shared_ptr<TerminalApprovalRegistry> terminal_approvals_;
 
     // Sizer drive path shared by the real gestures AND the UiControl
     // commands used for automated UI testing.

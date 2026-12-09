@@ -1951,6 +1951,14 @@ void test_browser_device_tool_schema() {
     const auto definition = tool.get_definition().dump();
     check(definition.find("browser.device") != std::string::npos,
           "device presets: app_ui_control advertises browser.device");
+    for (const char* command : {"terminal.list", "terminal.open", "terminal.send",
+                                "terminal.read", "terminal.screenshot",
+                                "terminal.close"})
+        check(definition.find(command) != std::string::npos,
+              std::string("terminal controls: schema advertises ") + command);
+    check(definition.find("Send Once") != std::string::npos &&
+              definition.find("auto-approve does not bypass") != std::string::npos,
+          "terminal controls: schema states mandatory per-input approval");
     check(definition.find("iphone-14-15") != std::string::npos,
           "device presets: tool schema includes a stable preset example");
     const auto presets = monkeybyte::HtmlView::device_presets();

@@ -1,12 +1,14 @@
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/ui/EditorArea.h"
 #include "monkeybyte/ui/TerminalPage.h"
+#include "monkeybyte/ui/UiControl.h"
 #include "monkeybyte/ui/WindowScreenshot.h"
 
 #include <gtkmm/application.h>
 #include <gtkmm/label.h>
 #include <gtkmm/window.h>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -101,8 +103,10 @@ void run(Gtk::Application& app, Gtk::Window& window,
          monkeybyte::AppServices& services, monkeybyte::EditorArea& editor,
          const fs::path& workspace) {
     services.files.set_workspace(workspace);
-    editor.open_terminal();
-    editor.open_terminal();
+    const std::string first_user_id = editor.open_terminal();
+    const std::string second_user_id = editor.open_terminal();
+    check(first_user_id == "terminal-1" && second_user_id == "terminal-2",
+          "terminal tabs receive stable unique ids");
     pump(200);
 
     auto pages = editor.terminal_pages();
@@ -278,6 +282,103 @@ void run(Gtk::Application& app, Gtk::Window& window,
     editor.close_active();
     check(pump_until([&] { return process_gone(fallback_pid); }),
           "the fallback login shell is reaped after tab closure");
+
+    // Ownership is an explicit property of the tab, not merely an id naming
+    // convention. Guessing a user terminal's id must not grant agent access.
+    const std::string user_id = editor.open_terminal(false);
+    const std::string agent_id = editor.open_terminal(true);
+    pump(200);
+    auto* user_page = editor.terminal_page_for_id(user_id);
+    auto* agent_page = editor.terminal_page_for_id(agent_id, true);
+    check(user_page && !user_page->agent_controllable() &&
+              agent_page && agent_page->agent_controllable() &&
+              has_label(editor, "Agent Terminal " +
+                                   agent_id.substr(agent_id.find('-') + 1)),
+          "agent terminal ownership and its visible label are explicit");
+    check(editor.terminal_page_for_id(user_id, true) == nullptr &&
+              !editor.activate_terminal(user_id, true) &&
+              !editor.close_terminal(user_id, true),
+          "agent-only lookup, activation and close reject a user terminal");
+    check(editor.terminal_page_for_id(agent_id) == agent_page &&
+              editor.activate_terminal(agent_id, true) &&
+              editor.active_terminal_page() == agent_page,
+          "agent-only lookup and activation accept an agent terminal");
+    check(pump_until([&] { return agent_page && agent_page->running(); }),
+          "the agent-owned shell starts successfully");
+    if (agent_page && agent_page->running()) {
+        const fs::path page_shot = workspace.parent_path() / "terminal-page.png";
+        const auto capture =
+            monkeybyte::capture_widget_screenshot(*agent_page, page_shot.string());
+        check(capture && fs::file_size(page_shot) > 1000,
+              "terminal-page screenshots use the same fresh VTE snapshot path");
+    }
+    const int agent_pid = agent_page ? agent_page->child_pid() : -1;
+    check(editor.close_terminal(agent_id, true) &&
+              editor.terminal_page_for_id(agent_id, true) == nullptr &&
+              pump_until([&] { return process_gone(agent_pid); }),
+          "agent close removes only the agent terminal and reaps its shell");
+    check(editor.active_terminal_page() == user_page,
+          "a rejected agent close leaves the user terminal available");
+    editor.close_active();
+
+    // Approved commands run their approval callback on the caller worker.
+    // Main-thread/D-Bus callers are denied instead of deadlocking GTK, and a
+    // denial must never reach the PTY-writing handler.
+    auto& control = monkeybyte::UiControl::instance();
+    control.mark_main_thread();
+    std::atomic<int> approval_calls = 0;
+    std::atomic<int> executions = 0;
+    control.register_approved_command(
+        "test.approval", "test approval gate",
+        [&](const nlohmann::json&) {
+            ++executions;
+            return nlohmann::json{{"ran", true}};
+        },
+        [&](const nlohmann::json&) {
+            ++approval_calls;
+            return false;
+        });
+    const auto main_thread_denial =
+        control.execute("test.approval", nlohmann::json::object());
+    check(main_thread_denial.value("denied", false) &&
+              approval_calls == 0 && executions == 0,
+          "an approved command cannot bypass its worker approval on the main thread");
+
+    std::atomic<bool> worker_done = false;
+    nlohmann::json worker_result;
+    std::thread worker([&] {
+        worker_result = control.execute("test.approval", nlohmann::json::object());
+        worker_done = true;
+    });
+    check(pump_until([&] { return worker_done.load(); }),
+          "a denied worker approval returns promptly");
+    worker.join();
+    check(worker_result.value("denied", false) && approval_calls == 1 &&
+              executions == 0,
+          "denial prevents the protected handler from executing");
+
+    control.register_approved_command(
+        "test.approval", "test approval gate",
+        [&](const nlohmann::json&) {
+            ++executions;
+            return nlohmann::json{{"ran", true}};
+        },
+        [&](const nlohmann::json&) {
+            ++approval_calls;
+            return true;
+        });
+    worker_done = false;
+    worker_result.clear();
+    worker = std::thread([&] {
+        worker_result = control.execute("test.approval", nlohmann::json::object());
+        worker_done = true;
+    });
+    check(pump_until([&] { return worker_done.load(); }),
+          "an approved worker command reaches its GTK handler");
+    worker.join();
+    check(worker_result.value("ran", false) && approval_calls == 2 &&
+              executions == 1,
+          "fresh approval executes the protected handler exactly once");
 
     window.close();
     app.quit();

@@ -7,6 +7,7 @@
 #include <sigc++/sigc++.h>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // webkitgtk-6.0 — forward-declared so this header doesn't pull in WebKit.
@@ -33,9 +34,16 @@ public:
 
     // Open a new independent shell in the current workspace root. Every
     // invocation creates a tab; terminals are ephemeral, never file-backed.
-    void open_terminal();
+    // Agent-controllable tabs receive a stable terminal-N id and a visible
+    // "Agent Terminal N" label. User-opened tabs deliberately return false
+    // from every agent_only lookup, even if their id is guessed.
+    std::string open_terminal(bool agent_controllable = false);
     TerminalPage* active_terminal_page();
     std::vector<TerminalPage*> terminal_pages();
+    TerminalPage* terminal_page_for_id(std::string_view id,
+                                       bool agent_only = false);
+    bool activate_terminal(std::string_view id, bool agent_only = false);
+    bool close_terminal(std::string_view id, bool agent_only = false);
 
     // Adopt a WebKit-created related view (target="_blank"/window.open
     // popup) into a new browser tab. Called via HtmlView's popup hook.
@@ -114,6 +122,7 @@ private:
     // tab if it's a browser, else the most recently opened one; kNoActive
     // when no browser tab is open.
     size_t browser_tab_index() const;
+    size_t terminal_tab_index(std::string_view id, bool agent_only) const;
     void close_tab(size_t index, bool skip_dirty_check = false);
     void show_tab_menu(Gtk::Widget& tab_widget, size_t index, double x, double y);
     void show_edit_menu(double x, double y);

@@ -1407,9 +1407,11 @@ src/monkeybyte/
     ActivityBar, Sidebar, EditorArea, StatusBar, UiControl, UiGuard.h, FileIcons.h
     TerminalPage           one GTK4 VTE terminal/PTY/shell per ephemeral,
                            workspace-rooted terminal document tab; async spawn,
-                           independent I/O/cwd/scrollback, SIGHUP on close
-    WindowScreenshot       fresh GTK child-render-node capture for
-                           app.screenshot, including VTE tabs and repeated shots
+                           independent I/O/cwd/scrollback, SIGHUP on close;
+                           explicit user vs agent-controllable ownership
+    WindowScreenshot       fresh GTK child-render-node capture for app.screenshot
+                           and agent-owned terminal.screenshot, including VTE
+                           tabs and repeated shots
     HtmlView               WebKit viewer for two distinct EditorArea tab types:
                            custom read-only previews (markdown via
                            backend/MarkdownToHtml or raw HTML, opened with
@@ -1600,6 +1602,19 @@ re-configure (`CONFIGURE_DEPENDS`).
   instance with MONKEYBYTE_CONTROL_PORT=17879 on a throwaway workspace,
   POST app.screenshot to /api/ui/control, and toggle
   org.gnome.desktop.interface color-scheme between shots.
+
+- **Agent terminal input always needs fresh human approval (2026-12-09):**
+  `terminal.open` is the only control that creates agent-controllable terminal
+  tabs; user-opened tabs fail all `terminal.*` lookups even if their stable id
+  is guessed. `terminal.send` is shell input and MUST remain registered through
+  `UiControl::register_approved_command`, never plain `register_command`.
+  Approval runs on the agent/HTTP worker while GTK shows the exact input and
+  **Cancel**/**Send Once**; there is no remembered approval or auto-approve
+  bypass. Re-resolve and revalidate the agent-owned target after approval,
+  before `vte_terminal_feed_child`. Do not move this wait onto the GTK main
+  thread (deadlock), expose user terminals, or treat `terminal.close` as a way
+  to run commands. Full acceptance uses a private Xvfb/D-Bus/home/workspace
+  and real HTTP calls; never test this against Lee's running window.
 
 - **Guarded load-then-save:** settings handlers use the
   load-modify-save pattern (`load_interface` -> change one field ->

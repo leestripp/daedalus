@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include <pwd.h>
 #include <signal.h>
@@ -80,8 +81,12 @@ void destroy_state(gpointer data, GClosure*) {
 
 } // namespace
 
-TerminalPage::TerminalPage(const std::filesystem::path& working_directory)
-    : cancellable_(Gio::Cancellable::create()),
+TerminalPage::TerminalPage(const std::filesystem::path& working_directory,
+                           std::string terminal_id,
+                           bool agent_controllable)
+    : terminal_id_(std::move(terminal_id)),
+      agent_controllable_(agent_controllable),
+      cancellable_(Gio::Cancellable::create()),
       child_state_(std::make_shared<detail::TerminalChildState>()) {
     terminal_ = VTE_TERMINAL(vte_terminal_new());
     auto* widget = Glib::wrap(GTK_WIDGET(terminal_));

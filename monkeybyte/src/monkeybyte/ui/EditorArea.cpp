@@ -459,24 +459,29 @@ void EditorArea::open_url(const std::string& url) {
     switch_to(tabs_.size() - 1);
 }
 
-void EditorArea::open_terminal() {
+std::string EditorArea::open_terminal(bool agent_controllable) {
     const auto& workspace = services_.files.workspace();
     if (workspace.empty()) {
         const std::string message =
             "Open a workspace before opening an embedded terminal";
         Logger::instance().error(message);
         placeholder_.set_text(message + ".");
-        return;
+        return {};
     }
 
+    const size_t number = next_terminal_id_++;
+    const std::string id = "terminal-" + std::to_string(number);
     Tab tab;
-    tab.name = "Terminal " + std::to_string(next_terminal_id_++);
+    tab.name = (agent_controllable ? "Agent Terminal " : "Terminal ") +
+               std::to_string(number);
     tab.kind = FileOpenMode::Terminal;
-    auto* page = Gtk::make_managed<TerminalPage>(workspace);
+    auto* page = Gtk::make_managed<TerminalPage>(workspace, id,
+                                                 agent_controllable);
     tab.viewer_page = page;
     body_stack_.add(*page);
     tabs_.push_back(std::move(tab));
     switch_to(tabs_.size() - 1);
+    return id;
 }
 
 TerminalPage* EditorArea::active_terminal_page() {
@@ -493,6 +498,40 @@ std::vector<TerminalPage*> EditorArea::terminal_pages() {
             pages.push_back(static_cast<TerminalPage*>(tab.viewer_page));
     }
     return pages;
+}
+
+size_t EditorArea::terminal_tab_index(std::string_view id,
+                                      bool agent_only) const {
+    for (size_t i = 0; i < tabs_.size(); ++i) {
+        if (tabs_[i].kind != FileOpenMode::Terminal) continue;
+        const auto* page = static_cast<const TerminalPage*>(tabs_[i].viewer_page);
+        if (page->terminal_id() == id &&
+            (!agent_only || page->agent_controllable()))
+            return i;
+    }
+    return kNoActive;
+}
+
+TerminalPage* EditorArea::terminal_page_for_id(std::string_view id,
+                                               bool agent_only) {
+    const size_t index = terminal_tab_index(id, agent_only);
+    return index == kNoActive
+               ? nullptr
+               : static_cast<TerminalPage*>(tabs_[index].viewer_page);
+}
+
+bool EditorArea::activate_terminal(std::string_view id, bool agent_only) {
+    const size_t index = terminal_tab_index(id, agent_only);
+    if (index == kNoActive) return false;
+    switch_to(index);
+    return true;
+}
+
+bool EditorArea::close_terminal(std::string_view id, bool agent_only) {
+    const size_t index = terminal_tab_index(id, agent_only);
+    if (index == kNoActive) return false;
+    close_tab(index, /*skip_dirty_check=*/true);
+    return true;
 }
 
 void EditorArea::open_browser_view(WebKitWebView* view) {

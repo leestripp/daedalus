@@ -15,11 +15,15 @@ namespace monkeybyte {
 //   2. the embedded daedalus Agent (app_ui_control tool)
 //   3. the OmniNet HTTP control server (POST /api/ui/control)
 //
-// Commands execute on the GTK main thread; callers from any other thread
-// are marshalled through Glib::signal_idle and block until done.
+// Command handlers execute on the GTK main thread; callers from any other
+// thread are marshalled through Glib::signal_idle and block until done.
+// Approved commands run their approval callback on the caller worker first.
 class UiControl {
 public:
     using Handler = std::function<nlohmann::json(const nlohmann::json& args)>;
+    // Runs on the caller's worker thread before the GTK handler is queued.
+    // Returning false denies the command without executing its handler.
+    using ApprovalHandler = std::function<bool(const nlohmann::json& args)>;
 
     static UiControl& instance();
 
@@ -29,6 +33,12 @@ public:
     // Called once from MainWindow (main thread).
     void register_command(std::string name, std::string description,
                           Handler handler, bool requires_main_thread = true);
+
+    // Register a command which needs a fresh human decision on every call.
+    // These commands intentionally cannot run through a main-thread D-Bus
+    // action: there would be no worker on which to await the approval UI.
+    void register_approved_command(std::string name, std::string description,
+                                   Handler handler, ApprovalHandler approval);
 
     std::vector<std::string> list_commands() const;
     std::string describe(const std::string& name) const;
@@ -42,6 +52,7 @@ private:
         std::string description;
         Handler handler;
         bool requires_main_thread = true;
+        ApprovalHandler approval;
     };
     mutable std::mutex mutex_;
     std::map<std::string, Command> commands_;

@@ -21,7 +21,9 @@ struct TerminalChildState;
 // The widget owns no workspace files and is never persisted as a document.
 class TerminalPage : public Gtk::ScrolledWindow {
 public:
-    explicit TerminalPage(const std::filesystem::path& working_directory);
+    explicit TerminalPage(const std::filesystem::path& working_directory,
+                          std::string terminal_id = {},
+                          bool agent_controllable = false);
     ~TerminalPage() override;
 
     TerminalPage(const TerminalPage&) = delete;
@@ -30,6 +32,8 @@ public:
     bool running() const;
     int child_pid() const; // -1 until the asynchronous spawn succeeds
     const std::string& error_text() const;
+    const std::string& terminal_id() const { return terminal_id_; }
+    bool agent_controllable() const { return agent_controllable_; }
 
     // Send user-equivalent UTF-8 input to this tab's shell. Returns false
     // before startup, after a spawn failure, or after the child exits.
@@ -38,6 +42,8 @@ public:
     void focus_terminal();
 
 private:
+    std::string terminal_id_;
+    bool agent_controllable_ = false;
     VteTerminal* terminal_ = nullptr;
     Glib::RefPtr<Gio::Cancellable> cancellable_;
     std::shared_ptr<detail::TerminalChildState> child_state_;

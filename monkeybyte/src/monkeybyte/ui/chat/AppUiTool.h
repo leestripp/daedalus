@@ -7,7 +7,8 @@ namespace monkeybyte {
 // daedalus host tool exposing the UiControl surface to the in-app agent.
 // The agent can move sizers, switch panels, open files, preview documents,
 // open URLs in browser tabs, navigate and read back the live page text,
-// and read geometry.
+// and read geometry. It also manages persistent agent-owned terminal tabs;
+// terminal input always requires a fresh Send Once approval.
 class AppUiTool : public daedalus::BaseTool {
 public:
     std::string get_name() const override { return "app_ui_control"; }
@@ -24,8 +25,12 @@ public:
                "captured console/page errors (browser.console) for "
                "debugging, and list/select responsive device viewport "
                "presets (browser.device) for layout testing; read the "
-               "current editor text selection, and read "
-               "window geometry. editor.open_as opens a custom read-only "
+               "current editor text selection, and read window geometry. "
+               "Manage persistent agent-owned terminals with "
+               "terminal.list/open/read/screenshot/close/send. terminal.send "
+               "always asks the user to approve the exact input with Send "
+               "Once; Bash auto-approve does not bypass it, and user-opened "
+               "terminals cannot be targeted. editor.open_as opens a custom read-only "
                "Markdown/HTML preview viewer, NOT a browser tab. browser.* "
                "commands operate only on browser tabs created by browser.open "
                "and accept an optional {tab: url} arg to target one.";
@@ -41,8 +46,9 @@ public:
              "browser.navigate | browser.read | browser.eval | "
              "browser.links | browser.console | browser.upload | "
              "browser.device | browser.list | browser.close | "
-             "editor.selection | "
-             "app.geometry | app.commands"},
+             "editor.selection | terminal.list | terminal.open | "
+             "terminal.read | terminal.screenshot | terminal.close | "
+             "terminal.send | app.geometry | app.commands"},
         };
         properties["args"] = {
             {"type", "object"},
@@ -58,7 +64,11 @@ public:
              "{preset:'iphone-14-15',rotate:false} to select a viewport, "
              "{fit:true} to fill the tab, "
              "{path:'/abs/file'} for browser.upload (queue file, then "
-             "click the page's file input via browser.eval)"},
+             "click the page's file input via browser.eval), "
+             "{id:'terminal-1',input:'printf ...\n'} for terminal.send "
+             "(prompts every time), {id:'terminal-1',max_chars:12000} for "
+             "terminal.read, and {id:'terminal-1',path:'/tmp/terminal.png'} "
+             "for terminal.screenshot"},
         };
         return {
             {"type", "function"},
