@@ -1,6 +1,7 @@
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/ui/EditorArea.h"
 #include "monkeybyte/ui/TerminalPage.h"
+#include "monkeybyte/ui/WindowScreenshot.h"
 
 #include <gtkmm/application.h>
 #include <gtkmm/label.h>
@@ -177,6 +178,20 @@ void run(Gtk::Application& app, Gtk::Window& window,
               second->get_allocated_height() >= 400,
           "the active terminal page fills the available document body");
 
+    // Two captures are intentional: a cached-frame implementation can work
+    // once and then return no render node on a later request. VTE contents
+    // must participate in the same fresh GTK snapshot as ordinary widgets.
+    const fs::path active_shot = workspace.parent_path() / "terminal-active.png";
+    const fs::path repeat_shot = workspace.parent_path() / "terminal-repeat.png";
+    const auto first_capture =
+        monkeybyte::capture_window_screenshot(window, active_shot.string());
+    const auto repeat_capture =
+        monkeybyte::capture_window_screenshot(window, repeat_shot.string());
+    check(first_capture && repeat_capture &&
+              fs::file_size(active_shot) > 1000 &&
+              fs::file_size(repeat_shot) > 1000,
+          "repeated window screenshots capture the active terminal");
+
     const fs::path note = workspace / "editor-switch.txt";
     std::ofstream(note) << "terminal tab switching\n";
     editor.open_file(note.string());
@@ -206,6 +221,13 @@ void run(Gtk::Application& app, Gtk::Window& window,
           "closing the last terminal returns to the empty document state");
     check(pump_until([&] { return process_gone(first_pid); }),
           "closing the last terminal leaves no shell process behind");
+
+    // Destroying the VTE must not invalidate subsequent window captures.
+    const fs::path closed_shot = workspace.parent_path() / "terminal-closed.png";
+    const auto closed_capture =
+        monkeybyte::capture_window_screenshot(window, closed_shot.string());
+    check(closed_capture && fs::file_size(closed_shot) > 1000,
+          "window screenshots still work after the terminal closes");
 
     // Container/GUI environments may not export SHELL. In that case the
     // terminal must use the account login shell, not unconditionally choose

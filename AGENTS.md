@@ -1408,6 +1408,8 @@ src/monkeybyte/
     TerminalPage           one GTK4 VTE terminal/PTY/shell per ephemeral,
                            workspace-rooted terminal document tab; async spawn,
                            independent I/O/cwd/scrollback, SIGHUP on close
+    WindowScreenshot       fresh GTK child-render-node capture for
+                           app.screenshot, including VTE tabs and repeated shots
     HtmlView               WebKit viewer for two distinct EditorArea tab types:
                            custom read-only previews (markdown via
                            backend/MarkdownToHtml or raw HTML, opened with
@@ -1506,8 +1508,9 @@ re-configure (`CONFIGURE_DEPENDS`).
 - The aggregate `unit_tests` binary must not require GTK widgets or a display:
   only its GTK-free backend services are covered. Real-GTK behavior belongs in
   the dedicated `conversation_view_tests` or `terminal_tests` binaries, which
-  CTest runs under Xvfb. The terminal suite starts two actual `/bin/sh`
-  children, checks independent commands/cwd/output and active-page geometry,
+  CTest runs under Xvfb. The terminal suite also verifies repeated fresh window
+  screenshots with a terminal active and after it closes. It starts two actual
+  `/bin/sh` children, checks independent commands/cwd/output and active-page geometry,
   and verifies shell cleanup after tab closure. Asynchronous VoiceService
   dispatcher tests may
   iterate the default **Glib** main context with fake client/audio

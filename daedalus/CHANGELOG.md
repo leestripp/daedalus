@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **MonkeyByte window screenshots now capture fresh GTK render nodes.**
+  `app.screenshot` no longer depends on a `GtkWidgetPaintable` having a cached
+  frame, which could return `window produced no render node`. Real-GTK and
+  isolated full-application regressions cover repeated PNG captures with a VTE
+  terminal active and after its tab closes.
+
 ## [1.9.0] — 2026-12-09
 
 ### Added

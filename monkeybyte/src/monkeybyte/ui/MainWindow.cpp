@@ -10,6 +10,7 @@
 #include "monkeybyte/ui/StatusBar.h"
 #include "monkeybyte/ui/UiControl.h"
 #include "monkeybyte/ui/UiGuard.h"
+#include "monkeybyte/ui/WindowScreenshot.h"
 #include "monkeybyte/ui/chat/AgentPanel.h"
 #include "monkeybyte/ui/HtmlView.h"
 #include "monkeybyte/ui/panels/SettingsPanel.h"
@@ -802,28 +803,12 @@ void MainWindow::register_ui_commands() {
         [this](const nlohmann::json& args) {
             const std::string path =
                 args.value("path", std::string("/tmp/monkeybyte.png"));
-            const int w = get_width(), h = get_height();
-            if (w <= 0 || h <= 0)
-                return nlohmann::json{{"error", "window not realized"}};
-            auto* paintable = gtk_widget_paintable_new(GTK_WIDGET(gobj()));
-            auto* snapshot = gtk_snapshot_new();
-            gdk_paintable_snapshot(GDK_PAINTABLE(paintable), snapshot, w, h);
-            g_object_unref(paintable);
-            auto* node = gtk_snapshot_free_to_node(snapshot);
-            if (!node)
-                return nlohmann::json{{"error", "window produced no render node"}};
-            auto* renderer = gtk_native_get_renderer(GTK_NATIVE(gobj()));
-            const graphene_rect_t bounds =
-                GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
-            auto* texture = gsk_renderer_render_texture(renderer, node, &bounds);
-            gsk_render_node_unref(node);
-            if (!texture)
-                return nlohmann::json{{"error", "render to texture failed"}};
-            const bool ok = gdk_texture_save_to_png(texture, path.c_str());
-            g_object_unref(texture);
-            if (!ok)
-                return nlohmann::json{{"error", "could not write " + path}};
-            return nlohmann::json{{"path", path}, {"width", w}, {"height", h}};
+            auto result = capture_window_screenshot(*this, path);
+            if (!result)
+                return nlohmann::json{{"error", result.error()}};
+            return nlohmann::json{{"path", path},
+                                  {"width", result->width},
+                                  {"height", result->height}};
         });
     // Diagnostic: base-theme state as seen by THIS process (GTK >= 4.20
     // deprecated gtk-application-prefer-dark-theme; the base theme follows

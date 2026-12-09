@@ -284,6 +284,11 @@ Argument details live beside each registration in `ui/MainWindow.cpp` and in
 `{"error": ...}`. Browser evaluation is asynchronous at the WebKit boundary but
 presented through the same command result contract.
 
+`app.screenshot` delegates to `ui/WindowScreenshot`, which snapshots the
+window's direct children into fresh render nodes before rendering a PNG. It
+does not depend on a `GtkWidgetPaintable` cached frame, so repeated captures
+work with VTE terminal tabs and after those tabs close.
+
 `browser.device` exposes the 📱 menu's responsive-testing state. With no
 action it returns all presets (stable `id`, menu `label`, dimensions, and
 `mobile` UA flag) plus `current`. `{preset:"iphone-14-15"}` selects a
