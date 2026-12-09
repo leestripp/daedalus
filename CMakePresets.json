@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "build",
+      "displayName": "Canonical build",
+      "description": "The only supported top-level build tree for this monorepo.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "build",
+      "configurePreset": "build"
+    },
+    {
+      "name": "static_analysis",
+      "configurePreset": "build",
+      "targets": [
+        "static_analysis"
+      ]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "build",
+      "configurePreset": "build",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

@@ -149,6 +149,10 @@ Consequences:
 
 ## Build & test (superbuild)
 
+Use only the canonical `build/` tree. Do not create `build-<version>/`,
+`build-release/`, or other build trees; the top-level configure guard rejects
+them unless `DAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR=ON` is explicitly supplied.
+
 ```bash
 cmake -S . -B build                 # hosts default ON for top-level builds
                                     # (monkeybyte only if pkg-config finds

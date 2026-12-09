@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Canonical build directory enforcement.** The monorepo now uses one
+  top-level build tree, `build/`. Top-level CMake configure rejects
+  version-named/experiment trees such as `build-1.9.1/` or
+  `build-release/` unless `DAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR=ON` is
+  explicitly supplied.
+
 ## [1.9.1] — 2026-12-09
 
 ### Added

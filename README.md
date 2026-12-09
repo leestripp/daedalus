@@ -17,6 +17,10 @@ composer; hosts embed the behavior with
 
 ## Build everything
 
+Use only the canonical `build/` tree. The top-level CMake guard rejects
+version-named or experiment build directories such as `build-1.9.1/` unless
+`-DDAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR=ON` is explicitly supplied.
+
 ```bash
 cmake -S . -B build
 cmake --build build -j$(nproc)

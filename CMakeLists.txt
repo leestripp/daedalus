@@ -12,6 +12,9 @@ cmake_minimum_required(VERSION 3.28)
 #   ctest --test-dir build --output-on-failure        (or -L lib|cli|app)
 #   cmake --build build --target static_analysis
 #
+# Canonical build directory: use exactly ./build. Top-level configure rejects
+# version/experiment trees such as build-1.9.1/ unless explicitly opted in.
+#
 # When consumed via FetchContent / add_subdirectory (e.g. a host fetching
 # this repo for the library only), both hosts default OFF so no GTK or CLI
 # dependencies are required. Override with -DDAEDALUS_BUILD_ICARUS=ON /
@@ -25,6 +28,30 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(DAEDALUS_ROOT_TOP_LEVEL ON)
 else()
     set(DAEDALUS_ROOT_TOP_LEVEL OFF)
+endif()
+
+# --- canonical build directory policy ----------------------------------------
+# CMake cannot dictate the caller's `-B` directory, so the monorepo enforces
+# the convention here. A top-level superbuild must configure into exactly
+# `<repo>/build`; version-named or experiment trees such as `build-1.9.1/`,
+# `build-release/`, or `build-strata-ui/` are rejected by default.
+#
+# For intentional isolated builds, explicitly set:
+#   cmake -S . -B /tmp/some-build -DDAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR=ON
+option(DAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR
+       "Allow top-level configure into a directory other than <repo>/build"
+       OFF)
+if(DAEDALUS_ROOT_TOP_LEVEL AND NOT DAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR)
+    get_filename_component(_DAEDALUS_BUILD_DIR "${CMAKE_BINARY_DIR}" ABSOLUTE)
+    get_filename_component(_DAEDALUS_CANONICAL_BUILD_DIR "${CMAKE_SOURCE_DIR}/build" ABSOLUTE)
+    if(NOT _DAEDALUS_BUILD_DIR STREQUAL _DAEDALUS_CANONICAL_BUILD_DIR)
+        message(FATAL_ERROR
+            "The daedalus monorepo uses one canonical build directory: "
+            "'${_DAEDALUS_CANONICAL_BUILD_DIR}'. Refusing configure into "
+            "'${_DAEDALUS_BUILD_DIR}'. Run 'cmake -S . -B build' for normal "
+            "builds/tests. If a separate tree is intentional, re-run with "
+            "-DDAEDALUS_ALLOW_NONCANONICAL_BUILD_DIR=ON.")
+    endif()
 endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)

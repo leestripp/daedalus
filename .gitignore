@@ -22,8 +22,9 @@ prompt.txt
 Testing/
 
 # ---------------------------------------------------------------------------
-# Build trees (superbuild root + any stray per-component trees;
-# build-*/ also covers build-asan/, build-release/)
+# Build trees. The supported canonical tree is `build/`.
+# `build-*/` remains ignored only as a safety net for accidental stray trees;
+# top-level CMake rejects noncanonical configure trees by default.
 # ---------------------------------------------------------------------------
 build/
 build-*/
