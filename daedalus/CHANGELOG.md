@@ -18,6 +18,15 @@
 
 ### Fixed
 
+- **Second Brain reindexes now commit metadata and FTS changes atomically.**
+  The scan no longer writes each changed note directly before reaching the
+  intended transaction; it accumulates every update and applies inserts and
+  deletions together. A database/FTS failure or interruption can therefore no
+  longer leave a committed filename-order prefix. The failure-injection
+  regression now fails the second inserted row regardless of directory order,
+  closing the tmpfs false-pass that led to the incorrect overlayfs-artifact
+  diagnosis. Markdown source files are unchanged.
+
 - **MonkeyByte window screenshots now capture fresh GTK render nodes.**
   `app.screenshot` no longer depends on a `GtkWidgetPaintable` having a cached
   frame, which could return `window produced no render node`. Real-GTK and

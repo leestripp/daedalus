@@ -1,3 +1,40 @@
+# Second Brain reindex atomicity — COMPLETE
+
+- **Requested:** 2026-12-09
+- **Scope:** `SecondBrain::reindex()` metadata/FTS consistency and its concurrency/crash-consistency regression coverage.
+- **User requirement:** record the actual fix in this plan, complete the fix, verify it normally, then commit and push. Do not preserve the old tmpfs workaround.
+
+## Root cause
+
+The reindex scan declared a `pending_updates` collection and a final single SQLite transaction, but still called `store_.upsert_brain_note()` directly for every changed Markdown file during the scan. Those metadata/FTS writes committed individually outside the transaction. A later failure therefore left an already-committed prefix.
+
+The old regression forced an insert failure specifically for `b.md`. Its result depended on directory enumeration order: `/tmp` on overlayfs enumerated `a.md` then `b.md`, exposing the committed `a.md`; `/dev/shm` enumerated `b.md` first, so the failure happened before any write and hid the bug. This was a real atomicity defect, not an overlayfs rename-visibility artifact. Markdown source files are not modified by this path; the database/search index can become inconsistent until a successful rebuild.
+
+## Implementation and verification plan
+
+- [x] Inspect the test, implementation, Git history, and actual `/tmp` versus `/dev/shm` directory order instead of trusting the prior memory note.
+- [x] Make the failure-injection regression deterministic: fail the second inserted row, whichever filename is encountered first.
+- [x] Prove the strengthened regression fails against the old implementation on both `/tmp` and `/dev/shm` with `reindex committed a prefix of its metadata updates`.
+- [x] Replace the direct per-file `store_.upsert_brain_note()` with a `pending_updates` entry so every metadata/FTS insert and deletion is applied by the existing single transaction.
+- [x] Confirm the deterministic regression passes on both filesystems after the code fix; rebuild all dependents and pass `static_analysis`.
+- [x] Repeat the concurrency test on both filesystems and run the related Second Brain suites.
+- [x] Run the complete CTest suite on `/tmp` with no Second Brain exclusion or tmpfs workaround.
+- [x] Update the changelog and this plan with completion evidence; remove/correct the false persistent-memory diagnosis.
+- [x] Install the verified build under `/home/daedalus/.local`, preserve the running GUI, commit this fix separately, and push `main`.
+
+## Acceptance criteria
+
+A forced failure on any metadata/FTS write rolls back every insert and deletion from that reindex on every supported filesystem. The regression must not depend on filename enumeration order. All supported tests must pass in one ordinary `/tmp` run, with only the existing opt-in live-LLM tests skipped. No Markdown notes may be changed by the fix.
+
+## Verification evidence — 2026-12-09
+
+- Before the production fix, the strengthened regression failed on BOTH `/dev/shm` and `/tmp` with `reindex committed a prefix of its metadata updates`. This directly disproved the old environment-only diagnosis.
+- After moving the scan's writes into `pending_updates`, `second_brain_concurrency_tests` passed 10/10 consecutive runs on `/dev/shm` and 10/10 on `/tmp`.
+- `second_brain_tests`, `second_brain_global_tests`, `second_brain_concurrency_tests`, and `brain_tool_tests` passed 4/4 on each filesystem.
+- The complete ordinary `TMPDIR=/tmp ctest --test-dir build --output-on-failure` run passed with NO exclusions: 120/120 tests completed successfully; only the three existing opt-in live-LLM tests reported skipped.
+- `cmake --build build --parallel 2`, the umbrella `static_analysis` target, and `git diff --check` passed.
+- Installed under `/home/daedalus/.local`; build/install SHA-256 matched for MonkeyByte (`b4a27a3a1cc1002d7a6ec401802ddb4d92499131dd7d0b9536b2ef57f478bb09`) and Icarus (`1294aac2acf0a677cc7f8c7f4e074235022e4fdeb90cf71f522b293fb35b9e06`). The pre-existing MonkeyByte GUI remained untouched.
+
 # Dedicated `read_image` Provider and Model — COMPLETE
 
 - **Requested:** 2026-12-06
@@ -51,7 +88,7 @@
 - `demos_hello_world_tests` separately passed on executable `/tmp`; it cannot run scripts from no-exec `/dev/shm`.
 - `cmake --build build --target static_analysis --parallel 2` — passed for Daedalus, Icarus, and MonkeyByte.
 - At the image-work verification point, `pending_messages_tests` also reproduced its older 60-second timeout on the unchanged 1.7.1 binary. The follow-up below root-caused and fixed that test's isolation defect; it is no longer excluded.
-- The documented `second_brain_concurrency_tests` overlayfs failure appears with `/tmp`; it passes on `/dev/shm`, as expected for this environment.
+- Historical note corrected 2026-12-09: `second_brain_concurrency_tests` exposed a real reindex atomicity bug; tmpfs merely hid it through directory order. See the active Second Brain fix plan above. It is no longer an accepted environment exclusion.
 
 ## Follow-up: pending-message test isolation — COMPLETE 2026-12-06
 
@@ -475,7 +512,7 @@ Sources: https://gnome.pages.gitlab.gnome.org/vte/gtk4/ ; https://gnome.pages.gi
 - [x] Add real-GTK/Xvfb coverage that opens two terminals, executes distinct commands, verifies workspace cwd and independent output, switches/closes tabs, and checks shell cleanup.
 - [x] Build warning-clean; run the focused terminal test, existing MonkeyByte tests, full supported test suite, static analysis, and `git diff --check`.
   - `terminal_tests` passed its initial run and five consecutive repeats. After adding login-shell fallback and real Bash Tab-completion coverage, it passed five further repeats and the full suite.
-  - All 117 supported tests passed across the established split run; three live-LLM tests remained skipped. The main run used `/dev/shm` for the overlayfs-sensitive concurrency test; `demos_hello_world_tests` passed separately on `/tmp` because `/dev/shm` is noexec.
+  - All 117 supported tests passed across the split run used at that time; three live-LLM tests remained skipped. `/dev/shm` was used for the concurrency test and `/tmp` for `demos_hello_world_tests` because `/dev/shm` is noexec. The claimed concurrency-test filesystem rationale was later proven wrong and corrected by the Second Brain fix at the top of this file.
   - The full build, cppcheck umbrella, and `git diff --check` completed successfully.
 - [x] Exercise the terminal in the real application without disturbing Lee's currently running MonkeyByte instance; use isolated settings/workspace/display if a second GUI instance is needed.
   - AT-SPI invoked the real ☰ action twice in an isolated 1100×720 instance. Screenshot inspection confirmed Terminal 1 and Terminal 2, the active second tab, visible prompt/output, and clean geometry.

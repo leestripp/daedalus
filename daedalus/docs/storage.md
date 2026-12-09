@@ -104,9 +104,11 @@ folder, calls `fsync`, atomically renames it over the destination, and `fsync`s
 the directory. Temporary files use hidden `.…tmp.<pid>.<sequence>` names and
 are ignored by reindex. A crash therefore leaves complete old or new Markdown;
 a later reindex reconciles any file/index gap. Metadata and FTS changes commit
-in one SQLite transaction, as does each complete reindex. Reindex comparisons
-use nanosecond mtime plus size so same-size replacements within one second are
-still detected.
+in one SQLite transaction, as does each complete reindex. The reindex scan is
+read-only for the database: it accumulates all changed notes first, then applies
+every insert and deletion in that transaction, so a failure cannot commit a
+filename-order prefix. Reindex comparisons use nanosecond mtime plus size so
+same-size replacements within one second are still detected.
 
 `SettingsStore` enables and verifies **WAL journal mode**, retains a five-second
 SQLite busy timeout, and performs schema creation/migration inside

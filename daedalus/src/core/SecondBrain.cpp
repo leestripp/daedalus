@@ -638,7 +638,11 @@ SecondBrain::ReindexResult SecondBrain::reindex()
             row.updated = note->updated;
             row.mtime   = mtime;
             row.size    = size;
-            store_.upsert_brain_note(row, note->body);
+            // Do not write during the scan: every metadata/FTS update belongs
+            // to the single transaction below, so any failure rolls back the
+            // complete reindex rather than committing a filename-order prefix.
+            pending_updates.push_back(
+                PendingIndexUpdate{std::move(row), std::move(note->body)});
             ++result.indexed;
         }
     }

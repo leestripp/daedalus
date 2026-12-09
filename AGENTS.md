@@ -495,7 +495,13 @@ host-specific project folder.
 Second Brain mutations hold the brain-root `flock` exclusively and readers hold
 it shared; never narrow that coverage to only the file write. Note replacement
 must remain temp-file + `fsync` + rename + directory `fsync`, and brain
-metadata/FTS updates must remain transactional. `SettingsStore` opens in WAL
+metadata/FTS updates must remain transactional. In particular,
+`SecondBrain::reindex()` must only accumulate `pending_updates` while scanning;
+never call `store_.upsert_brain_note()` before the final `store_.transaction`.
+The forced-rollback regression fails the SECOND inserted row rather than a
+hard-coded filename, because directory order otherwise lets the old non-atomic
+implementation pass accidentally on tmpfs. Do not dismiss that test as an
+overlayfs issue. `SettingsStore` opens in WAL
 mode and serializes schema initialization with `BEGIN IMMEDIATE`. Multi-process
 and `SIGKILL` recovery coverage lives in
 `tests/test_second_brain_concurrency.cpp`; always run it after changing these

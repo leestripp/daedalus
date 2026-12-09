@@ -453,8 +453,12 @@ void test_reindex_rolls_back_as_one_transaction()
     SqliteDb db(home / "daedalus.db");
     db.exec("DROP TABLE brain_fts");
     db.exec("CREATE TABLE brain_fts(id TEXT, title TEXT, tags TEXT, body TEXT)");
-    db.exec("CREATE TRIGGER fail_reindex_b "
-            "BEFORE INSERT ON brain_fts WHEN NEW.id = 'b' "
+    // Fail the SECOND inserted row, whichever filename the filesystem
+    // enumerates first. Naming 'b' here made the old non-atomic implementation
+    // pass accidentally on filesystems that happened to visit 'b' before 'a'.
+    db.exec("CREATE TRIGGER fail_second_reindex_row "
+            "BEFORE INSERT ON brain_fts WHEN "
+            "(SELECT COUNT(*) FROM brain_fts) >= 1 "
             "BEGIN SELECT RAISE(FAIL, 'forced reindex failure'); END");
     bool failed = false;
     try {
@@ -469,7 +473,7 @@ void test_reindex_rolls_back_as_one_transaction()
     require(db.one("SELECT COUNT(*) FROM brain_fts") ==
                 std::optional<std::string>("0"),
             "reindex committed a prefix of its FTS updates");
-    db.exec("DROP TRIGGER fail_reindex_b");
+    db.exec("DROP TRIGGER fail_second_reindex_row");
     db.exec("DROP TABLE brain_fts");
     db.exec("CREATE VIRTUAL TABLE brain_fts USING fts5("
             "id UNINDEXED, title, tags, body, "
