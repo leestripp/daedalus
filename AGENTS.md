@@ -1619,8 +1619,10 @@ re-configure (`CONFIGURE_DEPENDS`).
   ordinary host approval handler, and remember-approvals behavior. NEVER add a
   separate mandatory terminal dialog or bypass Lee's Bash auto-approve setting;
   the earlier per-input **Send Once** design was explicitly rejected and
-  removed. Re-resolve and revalidate the agent-owned target after approval,
-  before `vte_terminal_feed_child`. Do not move approval waits onto the GTK
+  removed. Resolve and validate the agent-owned target before approval, then
+  re-resolve and revalidate it after approval before `vte_terminal_feed_child`;
+  a closed terminal must never receive an approval prompt merely because an id
+  was supplied. Do not move approval waits onto the GTK
   main thread, expose user terminals, or treat `terminal.close` as a way to run
   commands. Before designing any new tool approval, inspect and reuse the
   existing `execute_bash` path rather than inventing another policy.

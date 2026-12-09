@@ -316,6 +316,10 @@ MainWindow::~MainWindow() {
     // Stop the git poll: the timer must not fire on a dead window, and the
     // detached worker checks alive_ before touching the status bar.
     alive_->store(false);
+    {
+        std::lock_guard<std::mutex> lock(terminal_run_checks_->mutex);
+        for (auto& gate : terminal_run_checks_->pending) gate->finish(false);
+    }
     git_poll_conn_.disconnect();
 }
 
@@ -878,7 +882,7 @@ void MainWindow::register_ui_commands() {
         "Close an agent-owned terminal session {id}",
         [this](const nlohmann::json& args) { return terminal_close(args); });
     ctl.register_approved_command("terminal.send",
-        "Write exact input to an agent terminal using execute_bash approval {id, input}",
+        "Write exact input to an open agent terminal using execute_bash approval {id, input}",
         [this](const nlohmann::json& args) { return terminal_send(args); },
         [this](const nlohmann::json& args) {
             return approve_terminal_send(args);
@@ -1079,12 +1083,52 @@ nlohmann::json MainWindow::terminal_close(const nlohmann::json& args) {
     return {{"id", id}, {"closed", true}};
 }
 
+bool MainWindow::approve_terminal_send_with_check(
+    const nlohmann::json& args,
+    const std::function<bool(const std::string&)>& terminal_is_running,
+    const std::function<bool(const std::string&)>& request_approval) {
+    const std::string id = terminal_id_arg(args);
+    const std::string input = terminal_input_arg(args);
+    if (!terminal_is_running(id)) return false;
+    return request_approval(input);
+}
+
+bool MainWindow::wait_for_agent_terminal_running(const std::string& id) {
+    auto gate = std::make_shared<TerminalRunCheckGate>();
+    const auto alive = alive_;
+    const auto registry = terminal_run_checks_;
+    {
+        std::lock_guard<std::mutex> lock(registry->mutex);
+        if (!alive->load()) return false;
+        registry->pending.push_back(gate);
+    }
+
+    Glib::signal_idle().connect_once([this, id, gate, alive, registry] {
+        bool running = false;
+        if (alive->load() && editor_area_) {
+            const auto* page = editor_area_->terminal_page_for_id(id, true);
+            running = page && page->running();
+        }
+        {
+            std::lock_guard<std::mutex> lock(registry->mutex);
+            std::erase(registry->pending, gate);
+        }
+        gate->finish(running);
+    });
+
+    return gate->wait();
+}
+
 bool MainWindow::approve_terminal_send(const nlohmann::json& args) {
-    // UiControl invokes this on the agent/HTTP worker. Validate the payload,
-    // then use exactly the same approval path as execute_bash: auto-approve,
-    // approval caches, and the ordinary host approval handler when needed.
-    (void)terminal_id_arg(args);
-    return request_agent_command_approval(terminal_input_arg(args));
+    // UiControl invokes this on the agent/HTTP worker. Resolve the target on
+    // the GTK main loop first. A closed/replaced tab is rejected before the
+    // Bash approval policy can ask the user.
+    return approve_terminal_send_with_check(
+        args,
+        [this](const std::string& id) {
+            return wait_for_agent_terminal_running(id);
+        },
+        request_agent_command_approval);
 }
 
 nlohmann::json MainWindow::geometry_json() const {

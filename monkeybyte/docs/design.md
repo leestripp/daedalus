@@ -279,7 +279,9 @@ session/persisted approval caches, and the ordinary host approval handler,
 then follows the configured remember-approvals behavior. There is no separate
 terminal-only approval dialog and no forced prompt on every input. Approval
 runs on the agent/HTTP worker while GTK remains free; the target and ownership
-are revalidated after the decision, immediately before writing to the PTY. A
+are checked before the approval policy runs and revalidated after the decision,
+immediately before writing to the PTY. A closed/replaced terminal is rejected
+without an approval prompt. A
 main-thread D-Bus invocation is denied rather than deadlocking or skipping the
 approval policy. Input is exact: include `\n` when Enter is wanted. These
 controls do not replace `execute_bash` and provide no way around its

@@ -1,5 +1,6 @@
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/ui/EditorArea.h"
+#include "monkeybyte/ui/MainWindow.h"
 #include "monkeybyte/ui/TerminalPage.h"
 #include "monkeybyte/ui/UiControl.h"
 #include "monkeybyte/ui/WindowScreenshot.h"
@@ -97,6 +98,60 @@ bool process_gone(int pid) {
 
 void set_env(const char* name, const std::string& value) {
     ::setenv(name, value.c_str(), 1);
+}
+
+void test_terminal_approval_precheck() {
+    std::cout << "Terminal approval precheck\n";
+    const nlohmann::json args{{"id", "terminal-1"},
+                              {"input", "printf ok\n"}};
+
+    int checks = 0;
+    int approvals = 0;
+    const bool closed_denied =
+        monkeybyte::MainWindow::approve_terminal_send_with_check(
+            args,
+            [&](const std::string& id) {
+                ++checks;
+                return id != "terminal-1";
+            },
+            [&](const std::string&) {
+                ++approvals;
+                return true;
+            });
+    check(!closed_denied && checks == 1 && approvals == 0,
+          "closed terminal is rejected before Bash approval");
+
+    checks = 0;
+    approvals = 0;
+    const bool open_denied =
+        monkeybyte::MainWindow::approve_terminal_send_with_check(
+            args,
+            [&](const std::string&) {
+                ++checks;
+                return true;
+            },
+            [&](const std::string&) {
+                ++approvals;
+                return false;
+            });
+    check(!open_denied && checks == 1 && approvals == 1,
+          "running terminal applies Bash approval exactly once");
+
+    checks = 0;
+    approvals = 0;
+    const bool approved =
+        monkeybyte::MainWindow::approve_terminal_send_with_check(
+            args,
+            [&](const std::string&) {
+                ++checks;
+                return true;
+            },
+            [&](const std::string&) {
+                ++approvals;
+                return true;
+            });
+    check(approved && checks == 1 && approvals == 1,
+          "approved terminal input is allowed to proceed");
 }
 
 void run(Gtk::Application& app, Gtk::Window& window,
@@ -387,6 +442,8 @@ void run(Gtk::Application& app, Gtk::Window& window,
 } // namespace
 
 int main(int argc, char* argv[]) {
+    test_terminal_approval_precheck();
+
     const fs::path test_root =
         fs::temp_directory_path() /
         ("monkeybyte_terminal_tests_" + std::to_string(::getpid()));

@@ -8,7 +8,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace monkeybyte {
 
@@ -18,11 +23,50 @@ class EditorArea;
 class AgentPanel;
 class StatusBar;
 
+// Worker-side cancellation guard for asking the GTK main loop whether an
+// agent terminal is currently open before applying Bash approval. This is
+// deliberately not an approval gate/cache: closing the window must only be
+// able to cancel a pending target lookup.
+struct TerminalRunCheckGate {
+    void finish(bool value) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (done) return;
+            running = value;
+            done = true;
+        }
+        cv.notify_all();
+    }
+
+    bool wait() {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [&] { return done; });
+        return running;
+    }
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool running = false;
+};
+
+struct TerminalRunCheckRegistry {
+    std::mutex mutex;
+    std::vector<std::shared_ptr<TerminalRunCheckGate>> pending;
+};
+
 // Single top-level window (design §2). Owns all panels as direct children.
 class MainWindow : public Gtk::ApplicationWindow {
 public:
     explicit MainWindow(AppServices& services);
     ~MainWindow() override;
+
+    // Policy/test seam: validate terminal.send arguments, confirm the target
+    // is running, and only then apply the execute_bash approval policy.
+    static bool approve_terminal_send_with_check(
+        const nlohmann::json& args,
+        const std::function<bool(const std::string&)>& terminal_is_running,
+        const std::function<bool(const std::string&)>& request_approval);
 
 private:
     void size_allocate_vfunc(int width, int height, int baseline) override;
@@ -93,6 +137,10 @@ private:
     nlohmann::json terminal_send(const nlohmann::json& args);
     nlohmann::json terminal_close(const nlohmann::json& args);
     bool approve_terminal_send(const nlohmann::json& args);
+    bool wait_for_agent_terminal_running(const std::string& id);
+
+    std::shared_ptr<TerminalRunCheckRegistry> terminal_run_checks_ =
+        std::make_shared<TerminalRunCheckRegistry>();
 
     // Sizer drive path shared by the real gestures AND the UiControl
     // commands used for automated UI testing.

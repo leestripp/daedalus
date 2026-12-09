@@ -13,9 +13,15 @@
   bridge, so it follows the same auto-approve, session/persisted approval
   caches, ordinary host prompt, and remember-approvals behavior as
   `execute_bash`; the rejected separate per-input **Send Once** dialog was
-  removed. Target ownership is revalidated before PTY input.
+  removed. Target ownership is checked before approval and revalidated
+  immediately before PTY input.
 
 ### Fixed
+
+- **Agent terminal sends no longer prompt for a closed target.**
+  `terminal.send` resolves and validates the requested Agent Terminal before
+  applying Bash approval, then revalidates it after approval. A closed or
+  replaced terminal is rejected without an unnecessary approval dialog.
 
 - **Second Brain reindexes now commit metadata and FTS changes atomically.**
   The scan no longer writes each changed note directly before reaching the
