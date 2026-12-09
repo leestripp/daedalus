@@ -9,6 +9,10 @@
 
 namespace monkeybyte {
 
+// Host-tool command approval delegates to daedalus's execute_bash policy:
+// auto-approve, approval caches, and the normal host approval handler.
+bool request_agent_command_approval(const std::string& command);
+
 // Unified UI control surface (design: test hooks + agent tools + HTTP).
 // MainWindow registers commands; three front-ends invoke them:
 //   1. D-Bus GActions (win.* via org.gtk.Actions) — for scripted testing
@@ -34,9 +38,10 @@ public:
     void register_command(std::string name, std::string description,
                           Handler handler, bool requires_main_thread = true);
 
-    // Register a command which needs a fresh human decision on every call.
-    // These commands intentionally cannot run through a main-thread D-Bus
-    // action: there would be no worker on which to await the approval UI.
+    // Register a command which needs an approval-policy decision before each
+    // call. The policy may auto-approve or use approval caches. These commands
+    // cannot run through a main-thread D-Bus action: a required host prompt
+    // would have no worker on which to await its answer.
     void register_approved_command(std::string name, std::string description,
                                    Handler handler, ApprovalHandler approval);
 

@@ -1,5 +1,7 @@
 #include "monkeybyte/ui/UiControl.h"
 
+#include <daedalus/approval.h>
+
 #include <condition_variable>
 #include <glibmm.h>
 #include <thread>
@@ -19,6 +21,10 @@ void UiControl::mark_main_thread() { g_main_thread = std::this_thread::get_id();
 UiControl& UiControl::instance() {
     static UiControl inst;
     return inst;
+}
+
+bool request_agent_command_approval(const std::string& command) {
+    return daedalus::request_bash_command_approval(command);
 }
 
 void UiControl::register_command(std::string name, std::string description,
@@ -69,8 +75,8 @@ nlohmann::json UiControl::execute(const std::string& name,
 
     // Approval belongs on the caller's worker, not the GTK main thread. The
     // approval callback can therefore post a modal dialog to GTK and wait for
-    // its answer without deadlocking the main loop. Nothing is cached here:
-    // every invocation requires its own explicit approval.
+    // its answer without deadlocking the main loop. UiControl owns no cache:
+    // the approval callback applies the host's auto-approve/cache policy.
     if (approval) {
         if (on_main_thread())
             return {{"error", "approved command requires an agent or HTTP worker caller: " + name},

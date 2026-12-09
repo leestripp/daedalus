@@ -1609,18 +1609,21 @@ re-configure (`CONFIGURE_DEPENDS`).
   POST app.screenshot to /api/ui/control, and toggle
   org.gnome.desktop.interface color-scheme between shots.
 
-- **Agent terminal input always needs fresh human approval (2026-12-09):**
-  `terminal.open` is the only control that creates agent-controllable terminal
-  tabs; user-opened tabs fail all `terminal.*` lookups even if their stable id
-  is guessed. `terminal.send` is shell input and MUST remain registered through
-  `UiControl::register_approved_command`, never plain `register_command`.
-  Approval runs on the agent/HTTP worker while GTK shows the exact input and
-  **Cancel**/**Send Once**; there is no remembered approval or auto-approve
-  bypass. Re-resolve and revalidate the agent-owned target after approval,
-  before `vte_terminal_feed_child`. Do not move this wait onto the GTK main
-  thread (deadlock), expose user terminals, or treat `terminal.close` as a way
-  to run commands. Full acceptance uses a private Xvfb/D-Bus/home/workspace
-  and real HTTP calls; never test this against Lee's running window.
+- **Agent terminal input follows the `execute_bash` approval policy
+  (corrected 2026-12-09):** `terminal.open` is the only control that creates
+  agent-controllable terminal tabs; user-opened tabs fail all `terminal.*`
+  lookups even if their stable id is guessed. `terminal.send` remains
+  registered through `UiControl::register_approved_command`, but its worker
+  approval callback delegates to `daedalus::request_bash_command_approval`.
+  That applies Bash auto-approve, session/persisted approval caches, the
+  ordinary host approval handler, and remember-approvals behavior. NEVER add a
+  separate mandatory terminal dialog or bypass Lee's Bash auto-approve setting;
+  the earlier per-input **Send Once** design was explicitly rejected and
+  removed. Re-resolve and revalidate the agent-owned target after approval,
+  before `vte_terminal_feed_child`. Do not move approval waits onto the GTK
+  main thread, expose user terminals, or treat `terminal.close` as a way to run
+  commands. Before designing any new tool approval, inspect and reuse the
+  existing `execute_bash` path rather than inventing another policy.
 
 - **Guarded load-then-save:** settings handlers use the
   load-modify-save pattern (`load_interface` -> change one field ->

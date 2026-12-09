@@ -314,6 +314,7 @@ set(TOOLS_SOURCES
 
 # Public library API sources (Phase 1: headers + thin stubs).
 set(LIBRARY_PUBLIC_SOURCES
+	src/library/ApprovalBridge.cpp
 	src/library/Agent.cpp
 	src/library/AgentImpl.cpp
 	src/library/AgentSink.cpp

@@ -378,7 +378,7 @@ void run(Gtk::Application& app, Gtk::Window& window,
     worker.join();
     check(worker_result.value("ran", false) && approval_calls == 2 &&
               executions == 1,
-          "fresh approval executes the protected handler exactly once");
+          "approval executes the protected handler exactly once");
 
     window.close();
     app.quit();

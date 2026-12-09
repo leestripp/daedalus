@@ -1956,9 +1956,10 @@ void test_browser_device_tool_schema() {
                                 "terminal.close"})
         check(definition.find(command) != std::string::npos,
               std::string("terminal controls: schema advertises ") + command);
-    check(definition.find("Send Once") != std::string::npos &&
-              definition.find("auto-approve does not bypass") != std::string::npos,
-          "terminal controls: schema states mandatory per-input approval");
+    check(definition.find("same auto-approve") != std::string::npos &&
+              definition.find("execute_bash") != std::string::npos &&
+              definition.find("Send Once") == std::string::npos,
+          "terminal controls: schema states execute_bash approval semantics");
     check(definition.find("iphone-14-15") != std::string::npos,
           "device presets: tool schema includes a stable preset example");
     const auto presets = monkeybyte::HtmlView::device_presets();

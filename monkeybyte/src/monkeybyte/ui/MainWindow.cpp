@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
-#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -34,34 +33,6 @@
 #include <vector>
 
 namespace monkeybyte {
-
-struct TerminalApprovalGate {
-    void finish(bool value) {
-        {
-            std::lock_guard lock(mutex);
-            if (done) return;
-            approved = value;
-            done = true;
-        }
-        cv.notify_all();
-    }
-
-    bool wait() {
-        std::unique_lock lock(mutex);
-        cv.wait(lock, [&] { return done; });
-        return approved;
-    }
-
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool done = false;
-    bool approved = false;
-};
-
-struct TerminalApprovalRegistry {
-    std::mutex mutex;
-    std::vector<std::shared_ptr<TerminalApprovalGate>> pending;
-};
 
 namespace {
 constexpr int kSidebarMin = 150, kSidebarMax = 500;
@@ -303,9 +274,7 @@ int MainWindow::chat_min() const {
     return std::max(120, static_cast<int>(kChatMin / text_scale_factor()));
 }
 
-MainWindow::MainWindow(AppServices& services)
-    : services_(services),
-      terminal_approvals_(std::make_shared<TerminalApprovalRegistry>()) {
+MainWindow::MainWindow(AppServices& services) : services_(services) {
     set_title(app_title());
 
     const auto [win_w, win_h] = clamped_window_size();
@@ -347,10 +316,6 @@ MainWindow::~MainWindow() {
     // Stop the git poll: the timer must not fire on a dead window, and the
     // detached worker checks alive_ before touching the status bar.
     alive_->store(false);
-    {
-        std::lock_guard lock(terminal_approvals_->mutex);
-        for (const auto& gate : terminal_approvals_->pending) gate->finish(false);
-    }
     git_poll_conn_.disconnect();
 }
 
@@ -913,7 +878,7 @@ void MainWindow::register_ui_commands() {
         "Close an agent-owned terminal session {id}",
         [this](const nlohmann::json& args) { return terminal_close(args); });
     ctl.register_approved_command("terminal.send",
-        "Write exact input to an agent terminal after Send Once approval {id, input}",
+        "Write exact input to an agent terminal using execute_bash approval {id, input}",
         [this](const nlohmann::json& args) { return terminal_send(args); },
         [this](const nlohmann::json& args) {
             return approve_terminal_send(args);
@@ -1115,69 +1080,11 @@ nlohmann::json MainWindow::terminal_close(const nlohmann::json& args) {
 }
 
 bool MainWindow::approve_terminal_send(const nlohmann::json& args) {
-    // UiControl invokes this on the agent/HTTP worker. Validate the payload
-    // before presenting anything, then let GTK resolve the target and show
-    // the exact input. No Bash approval cache or auto-approve flag is read.
-    const std::string id = terminal_id_arg(args);
-    const std::string input = terminal_input_arg(args);
-    auto gate = std::make_shared<TerminalApprovalGate>();
-    // Keep both shared owners locally: after wait() returns, worker cleanup
-    // must not dereference `this`, because window destruction may have been
-    // what cancelled the dialog in the first place.
-    const auto alive = alive_;
-    const auto registry = terminal_approvals_;
-    {
-        std::lock_guard lock(registry->mutex);
-        if (!alive->load()) return false;
-        registry->pending.push_back(gate);
-    }
-
-    Glib::signal_idle().connect_once([this, gate, id, input, alive] {
-        if (!alive->load()) {
-            gate->finish(false);
-            return;
-        }
-        const auto* page = editor_area_->terminal_page_for_id(id, true);
-        if (!page || !page->running()) {
-            gate->finish(false);
-            return;
-        }
-
-        auto* dialog = gtk_alert_dialog_new("Approve terminal input?");
-        const std::string detail =
-            "The agent requested input to " + id + " in " +
-            services_.files.workspace().string() +
-            ". This may execute commands or interact with a remote shell. "
-            "Approval applies to this input only; Bash auto-approve does not apply.\n\n"
-            "Exact input (JSON string):\n" +
-            nlohmann::json(input).dump();
-        gtk_alert_dialog_set_detail(dialog, detail.c_str());
-        const char* buttons[] = {"Cancel", "Send Once", nullptr};
-        gtk_alert_dialog_set_buttons(dialog, buttons);
-        gtk_alert_dialog_set_cancel_button(dialog, 0);
-        gtk_alert_dialog_set_default_button(dialog, 0);
-        gtk_alert_dialog_set_modal(dialog, TRUE);
-        gtk_alert_dialog_choose(
-            dialog, GTK_WINDOW(gobj()), nullptr,
-            [](GObject* source, GAsyncResult* result, gpointer data) {
-                const std::unique_ptr<std::shared_ptr<TerminalApprovalGate>>
-                    holder(static_cast<std::shared_ptr<TerminalApprovalGate>*>(data));
-                GError* error = nullptr;
-                const int response = gtk_alert_dialog_choose_finish(
-                    GTK_ALERT_DIALOG(source), result, &error);
-                if (error) g_error_free(error);
-                (*holder)->finish(response == 1 && !error);
-            },
-            new std::shared_ptr<TerminalApprovalGate>(gate));
-        g_object_unref(dialog);
-    });
-
-    const bool approved = gate->wait();
-    {
-        std::lock_guard lock(registry->mutex);
-        std::erase(registry->pending, gate);
-    }
-    return approved;
+    // UiControl invokes this on the agent/HTTP worker. Validate the payload,
+    // then use exactly the same approval path as execute_bash: auto-approve,
+    // approval caches, and the ordinary host approval handler when needed.
+    (void)terminal_id_arg(args);
+    return request_agent_command_approval(terminal_input_arg(args));
 }
 
 nlohmann::json MainWindow::geometry_json() const {

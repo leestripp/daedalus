@@ -8,7 +8,7 @@ namespace monkeybyte {
 // The agent can move sizers, switch panels, open files, preview documents,
 // open URLs in browser tabs, navigate and read back the live page text,
 // and read geometry. It also manages persistent agent-owned terminal tabs;
-// terminal input always requires a fresh Send Once approval.
+// terminal input follows the same approval policy as execute_bash.
 class AppUiTool : public daedalus::BaseTool {
 public:
     std::string get_name() const override { return "app_ui_control"; }
@@ -28,9 +28,9 @@ public:
                "current editor text selection, and read window geometry. "
                "Manage persistent agent-owned terminals with "
                "terminal.list/open/read/screenshot/close/send. terminal.send "
-               "always asks the user to approve the exact input with Send "
-               "Once; Bash auto-approve does not bypass it, and user-opened "
-               "terminals cannot be targeted. editor.open_as opens a custom read-only "
+               "uses the same auto-approve, approval cache, and host prompt "
+               "policy as execute_bash; user-opened terminals cannot be "
+               "targeted. editor.open_as opens a custom read-only "
                "Markdown/HTML preview viewer, NOT a browser tab. browser.* "
                "commands operate only on browser tabs created by browser.open "
                "and accept an optional {tab: url} arg to target one.";
@@ -66,7 +66,7 @@ public:
              "{path:'/abs/file'} for browser.upload (queue file, then "
              "click the page's file input via browser.eval), "
              "{id:'terminal-1',input:'printf ...\n'} for terminal.send "
-             "(prompts every time), {id:'terminal-1',max_chars:12000} for "
+             "(uses execute_bash approval), {id:'terminal-1',max_chars:12000} for "
              "terminal.read, and {id:'terminal-1',path:'/tmp/terminal.png'} "
              "for terminal.screenshot"},
         };

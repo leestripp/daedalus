@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #include <daedalus.h>
+#include <daedalus/approval.h>
 #include <daedalus/settings.h>
 
 #include "tools/ToolHandler.h"
@@ -281,6 +282,57 @@ int test_remember_approvals_switch() {
     return failures;
 }
 
+int test_public_bash_approval_bridge() {
+    int failures = 0;
+    ToolHandlerStateGuard guard;
+
+    auto sink = std::make_shared<ApprovalSink>();
+    ToolHandler::set_sink(sink);
+    ToolHandler::clear_session_approved_commands();
+
+    // Auto-approve bypasses the host prompt, exactly like execute_bash, and
+    // follows BashTool's remember-approvals behavior after approval.
+    ToolHandler::set_auto_mode(true);
+    ToolHandler::set_remember_approvals(true);
+    const std::string automatic = "printf bridge-auto-approval";
+    EXPECT(daedalus::request_bash_command_approval(automatic));
+    EXPECT(sink->prompts == 0);
+    EXPECT(sink->last_source == daedalus::ApprovalSource::AutoApprove);
+    EXPECT(ToolHandler::is_command_session_approved(automatic));
+
+    // With auto-approve off, an uncached command uses the ordinary host
+    // approval handler. A remembered approval then avoids a second prompt.
+    ToolHandler::set_auto_mode(false);
+    ToolHandler::clear_session_approved_commands();
+    const std::string remembered = "printf bridge-remembered-approval";
+    EXPECT(daedalus::request_bash_command_approval(remembered));
+    EXPECT(sink->prompts == 1);
+    EXPECT(ToolHandler::is_command_session_approved(remembered));
+    EXPECT(daedalus::request_bash_command_approval(remembered));
+    EXPECT(sink->prompts == 1);
+    EXPECT(sink->last_source == daedalus::ApprovalSource::SessionCache);
+
+    // Hosts that disable remembering get the same ask-every-time behavior as
+    // execute_bash. Denial never reaches the session cache.
+    ToolHandler::set_remember_approvals(false);
+    ToolHandler::clear_session_approved_commands();
+    const std::string unremembered = "printf bridge-unremembered-approval";
+    EXPECT(daedalus::request_bash_command_approval(unremembered));
+    EXPECT(daedalus::request_bash_command_approval(unremembered));
+    EXPECT(sink->prompts == 3);
+    EXPECT(!ToolHandler::is_command_session_approved(unremembered));
+
+    sink->approve = false;
+    const std::string denied = "printf bridge-denied-approval";
+    EXPECT(!daedalus::request_bash_command_approval(denied));
+    EXPECT(sink->prompts == 4);
+    EXPECT(!ToolHandler::is_command_session_approved(denied));
+
+    if (failures == 0)
+        std::cout << "[ok-7] public bridge matches execute_bash approval semantics\n";
+    return failures;
+}
+
 int test_clear_apis() {
     int failures = 0;
     ToolHandlerStateGuard guard;
@@ -326,6 +378,7 @@ int main() {
     failures += test_auto_approval_notifications();
     failures += test_remember_approvals_switch();
     failures += test_clear_apis();
+    failures += test_public_bash_approval_bridge();
 
     if (failures == 0) {
         std::cout << "All approval-control tests passed\n";

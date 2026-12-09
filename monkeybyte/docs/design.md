@@ -272,18 +272,18 @@ state, cwd, processes, and scrollback), but remain ephemeral across app
 restarts. `terminal.read` returns at most `max_chars` Unicode characters from
 the end of the scrollback (default 12,000, maximum 50,000).
 
-`terminal.send {id,input}` is command execution, not harmless UI automation.
-Every call therefore presents a modal **Approve terminal input?** dialog with
-the exact JSON-escaped input and **Cancel** / **Send Once** choices. No
-approval is remembered, and Bash auto-approve/remembered command approvals do
-not bypass it. Approval runs on the agent/HTTP worker while GTK remains free;
-the target and ownership are revalidated after the decision, immediately
-before writing to the PTY. Closing the window cancels pending approvals. A
+`terminal.send {id,input}` is command execution, not harmless UI automation,
+so it uses exactly the same approval policy as `execute_bash`. The public
+`daedalus::request_bash_command_approval` bridge applies auto-approve,
+session/persisted approval caches, and the ordinary host approval handler,
+then follows the configured remember-approvals behavior. There is no separate
+terminal-only approval dialog and no forced prompt on every input. Approval
+runs on the agent/HTTP worker while GTK remains free; the target and ownership
+are revalidated after the decision, immediately before writing to the PTY. A
 main-thread D-Bus invocation is denied rather than deadlocking or skipping the
-prompt. Input is exact: include `\n` when Enter is wanted. The pending-gate
-registry is shared beyond window destruction, allowing a cancelled worker to
-finish its cleanup without dereferencing the destroyed window. These controls
-do not replace `execute_bash` and provide no way around its protections.
+approval policy. Input is exact: include `\n` when Enter is wanted. These
+controls do not replace `execute_bash` and provide no way around its
+protections.
 
 ## 6. Unified UI control
 
@@ -298,7 +298,7 @@ Current commands are:
 | Layout | `sizer.begin`, `sizer.delta`, `sizer.end`, `panel.width`, `panel.switch` |
 | Editor | `editor.open`, `editor.open_as`, `editor.selection` |
 | Browser | `browser.open`, `browser.navigate`, `browser.read`, `browser.eval`, `browser.links`, `browser.console`, `browser.upload`, `browser.device`, `browser.list`, `browser.close` |
-| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` requires fresh explicit input approval |
+| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` uses `execute_bash` approval semantics |
 | Introspection/testing | `app.geometry`, `app.measure`, `app.screenshot`, `app.themeprobe`, `app.widgettree`, `app.commands` |
 | Chat | `chat.send`, `chat.cancel` |
 
