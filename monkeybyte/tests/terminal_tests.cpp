@@ -1,0 +1,306 @@
+#include "monkeybyte/AppServices.h"
+#include "monkeybyte/ui/EditorArea.h"
+#include "monkeybyte/ui/TerminalPage.h"
+
+#include <gtkmm/application.h>
+#include <gtkmm/label.h>
+#include <gtkmm/window.h>
+
+#include <cerrno>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include <pwd.h>
+#include <signal.h>
+#include <unistd.h>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+int failures = 0;
+
+void check(bool condition, const std::string& description) {
+    if (condition) {
+        std::cout << "  ok: " << description << '\n';
+    } else {
+        std::cerr << "FAIL: " << description << '\n';
+        ++failures;
+    }
+}
+
+void pump(int milliseconds = 100) {
+    auto* context = g_main_context_default();
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(milliseconds);
+    while (std::chrono::steady_clock::now() < deadline) {
+        g_main_context_iteration(context, FALSE);
+        std::this_thread::sleep_for(1ms);
+    }
+}
+
+bool pump_until(const std::function<bool()>& predicate,
+                int timeout_ms = 8000) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (predicate()) return true;
+        g_main_context_iteration(g_main_context_default(), FALSE);
+        std::this_thread::sleep_for(5ms);
+    }
+    return predicate();
+}
+
+bool contains_line(const std::string& text, const std::string& expected) {
+    size_t begin = 0;
+    while (begin <= text.size()) {
+        const size_t end = text.find('\n', begin);
+        std::string line = text.substr(
+            begin, end == std::string::npos ? std::string::npos : end - begin);
+        const auto first = line.find_first_not_of(" \t\r");
+        const auto last = line.find_last_not_of(" \t\r");
+        if (first != std::string::npos &&
+            line.substr(first, last - first + 1) == expected)
+            return true;
+        if (end == std::string::npos) break;
+        begin = end + 1;
+    }
+    return false;
+}
+
+bool has_label(Gtk::Widget& root, const std::string& expected) {
+    if (auto* label = dynamic_cast<Gtk::Label*>(&root);
+        label && label->get_text() == expected)
+        return true;
+    for (auto* child = root.get_first_child(); child;
+         child = child->get_next_sibling())
+        if (has_label(*child, expected)) return true;
+    return false;
+}
+
+bool process_gone(int pid) {
+    if (pid <= 0) return true;
+    if (::kill(static_cast<pid_t>(pid), 0) == 0) return false;
+    return errno == ESRCH;
+}
+
+void set_env(const char* name, const std::string& value) {
+    ::setenv(name, value.c_str(), 1);
+}
+
+void run(Gtk::Application& app, Gtk::Window& window,
+         monkeybyte::AppServices& services, monkeybyte::EditorArea& editor,
+         const fs::path& workspace) {
+    services.files.set_workspace(workspace);
+    editor.open_terminal();
+    editor.open_terminal();
+    pump(200);
+
+    auto pages = editor.terminal_pages();
+    check(pages.size() == 2, "Open Terminal creates two independent document tabs");
+    check(has_label(editor, "Terminal 1") && has_label(editor, "Terminal 2"),
+          "terminal tabs have stable numbered labels");
+    check(editor.active_terminal_page() == (pages.size() == 2 ? pages[1] : nullptr),
+          "the newest terminal tab becomes active");
+    if (pages.size() != 2) {
+        editor.close_all();
+        window.close();
+        app.quit();
+        return;
+    }
+
+    auto* first = pages[0];
+    auto* second = pages[1];
+    check(pump_until([&] { return first->running() && second->running(); }),
+          "both shells start successfully");
+    check(first->child_pid() > 0 && second->child_pid() > 0 &&
+              first->child_pid() != second->child_pid(),
+          "terminal tabs own distinct shell processes");
+    check(first->error_text().empty() && second->error_text().empty(),
+          "shell startup reports no errors");
+    if (!first->running() || !second->running()) {
+        editor.close_all();
+        window.close();
+        app.quit();
+        return;
+    }
+
+    const int first_pid = first->child_pid();
+    const int second_pid = second->child_pid();
+
+    // Disable terminal echo and prompts so assertions inspect command output,
+    // not the echoed command strings themselves.
+    check(first->send_input("stty -echo; export PS1=''\n") &&
+              second->send_input("stty -echo; export PS1=''\n"),
+          "both terminals accept user-equivalent input");
+    pump(150);
+    constexpr char first_marker[] = "MB_TERMINAL_ONE_9D4F";
+    constexpr char second_marker[] = "MB_TERMINAL_TWO_71C2";
+    first->send_input(std::string("printf '") + first_marker + "\\n'; pwd\n");
+    second->send_input(std::string("cd /; printf '") + second_marker +
+                       "\\n'; pwd\n");
+
+    check(pump_until([&] {
+              const auto one = first->text();
+              const auto two = second->text();
+              return one.find(first_marker) != std::string::npos &&
+                     two.find(second_marker) != std::string::npos &&
+                     contains_line(one, workspace.string()) &&
+                     contains_line(two, "/");
+          }),
+          "both shells execute commands and report their working directories");
+
+    const auto first_text = first->text();
+    const auto second_text = second->text();
+    check(first_text.find(first_marker) != std::string::npos &&
+              contains_line(first_text, workspace.string()),
+          "the first terminal starts in the workspace root");
+    check(second_text.find(second_marker) != std::string::npos &&
+              contains_line(second_text, "/"),
+          "the second terminal executes its own cwd-changing command");
+    check(first_text.find(second_marker) == std::string::npos &&
+              second_text.find(first_marker) == std::string::npos,
+          "input and output remain isolated between terminal tabs");
+    check(!editor.save_active(), "terminal tabs have no file-save action");
+
+    std::cout << "  active terminal allocation: " << second->get_allocated_width()
+              << 'x' << second->get_allocated_height() << '\n';
+    check(second->get_allocated_width() >= 700 &&
+              second->get_allocated_height() >= 400,
+          "the active terminal page fills the available document body");
+
+    const fs::path note = workspace / "editor-switch.txt";
+    std::ofstream(note) << "terminal tab switching\n";
+    editor.open_file(note.string());
+    pump();
+    check(editor.active_terminal_page() == nullptr,
+          "a text document can activate over the terminal pages");
+    editor.close_active();
+    pump();
+    check(editor.active_terminal_page() == second,
+          "closing the text document restores the previous terminal tab");
+
+    editor.close_active(); // second terminal
+    check(pump_until([&] { return process_gone(second_pid); }),
+          "closing a terminal tab hangs up and reaps its shell");
+    check(editor.terminal_pages().size() == 1 &&
+              editor.active_terminal_page() == first,
+          "closing one terminal leaves the other terminal usable");
+    check(first->running() && first->send_input("printf 'MB_STILL_RUNNING\\n'\n") &&
+              pump_until([&] {
+                  return first->text().find("MB_STILL_RUNNING") !=
+                         std::string::npos;
+              }),
+          "the remaining shell still accepts and runs commands");
+
+    editor.close_active(); // first terminal
+    check(editor.terminal_pages().empty(),
+          "closing the last terminal returns to the empty document state");
+    check(pump_until([&] { return process_gone(first_pid); }),
+          "closing the last terminal leaves no shell process behind");
+
+    // Container/GUI environments may not export SHELL. In that case the
+    // terminal must use the account login shell, not unconditionally choose
+    // Dash; on Bash this also supplies normal readline Tab completion.
+    ::unsetenv("SHELL");
+    const passwd* account = ::getpwuid(::getuid());
+    check(account && account->pw_shell && *account->pw_shell,
+          "the test account has a login shell");
+    editor.open_terminal();
+    pump(200);
+    pages = editor.terminal_pages();
+    check(pages.size() == 1, "the fallback-shell terminal opens");
+    if (pages.size() != 1 || !account || !account->pw_shell) {
+        editor.close_all();
+        window.close();
+        app.quit();
+        return;
+    }
+    auto* fallback = pages[0];
+    check(pump_until([&] { return fallback->running(); }),
+          "the account login shell starts when SHELL is unset");
+    if (!fallback->running()) {
+        editor.close_all();
+        window.close();
+        app.quit();
+        return;
+    }
+    const int fallback_pid = fallback->child_pid();
+    std::error_code error;
+    const fs::path expected_shell = fs::canonical(account->pw_shell, error);
+    const fs::path actual_shell = fs::read_symlink(
+        "/proc/" + std::to_string(fallback_pid) + "/exe", error);
+    check(!error && actual_shell == expected_shell,
+          "an unset SHELL uses the account login shell executable");
+
+    const fs::path completion_file = workspace / "mb-completion-target.txt";
+    std::ofstream(completion_file) << "MB_TAB_COMPLETION_OK\n";
+    const std::string shell_name = expected_shell.filename().string();
+    if (shell_name == "bash") {
+        check(fallback->send_input("cat mb-completion-tar\t\n") &&
+                  pump_until([&] {
+                      return fallback->text().find("MB_TAB_COMPLETION_OK") !=
+                             std::string::npos;
+                  }),
+              "Bash completes a partial filename when VTE sends Tab");
+    }
+
+    editor.close_active();
+    check(pump_until([&] { return process_gone(fallback_pid); }),
+          "the fallback login shell is reaped after tab closure");
+
+    window.close();
+    app.quit();
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    const fs::path test_root =
+        fs::temp_directory_path() /
+        ("monkeybyte_terminal_tests_" + std::to_string(::getpid()));
+    fs::remove_all(test_root);
+    const fs::path home = test_root / "home";
+    const fs::path workspace = test_root / "workspace";
+    fs::create_directories(workspace);
+
+    set_env("HOME", home.string());
+    set_env("XDG_DATA_HOME", (home / "data").string());
+    set_env("XDG_CONFIG_HOME", (home / "config").string());
+    set_env("XDG_STATE_HOME", (home / "state").string());
+    set_env("XDG_CACHE_HOME", (home / "cache").string());
+    set_env("DAEDALUS_HOME", (home / "daedalus").string());
+    set_env("SHELL", "/bin/sh");
+    set_env("ENV", "");
+
+    auto app = Gtk::Application::create(
+        "io.github.monkeybyte.TerminalTest",
+        Gio::Application::Flags::NON_UNIQUE);
+    std::unique_ptr<monkeybyte::AppServices> services;
+    app->signal_activate().connect([&] {
+        services = std::make_unique<monkeybyte::AppServices>();
+        auto* window = Gtk::make_managed<Gtk::Window>();
+        app->add_window(*window);
+        window->set_default_size(900, 650);
+        window->set_title("Embedded terminal test");
+        auto* editor = Gtk::make_managed<monkeybyte::EditorArea>(*services);
+        window->set_child(*editor);
+        window->present();
+        Glib::signal_idle().connect_once([&, window, editor] {
+            run(*app, *window, *services, *editor, workspace);
+        });
+    });
+
+    const int status = app->run(argc, argv);
+    services.reset();
+    fs::remove_all(test_root);
+    return status == 0 && failures == 0 ? 0 : 1;
+}

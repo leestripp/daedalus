@@ -24,7 +24,8 @@ ctest --test-dir build --output-on-failure    # or: -L lib | -L cli | -L app
 ```
 
 `monkeybyte` builds by default only when pkg-config finds the GTK stack
-(`gtkmm-4.0`, `gtksourceview-5`, `webkitgtk-6.0`, `md4c`) — override with
+(`gtkmm-4.0`, `gtksourceview-5`, `webkitgtk-6.0`, `vte-2.91-gtk4`,
+`md4c`) — override with
 `-DDAEDALUS_BUILD_MONKEYBYTE=ON/OFF`; `-DDAEDALUS_BUILD_ICARUS=OFF`
 skips the CLI. Install prefix defaults to `~/.local`.
 

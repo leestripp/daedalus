@@ -153,7 +153,8 @@ Consequences:
 cmake -S . -B build                 # hosts default ON for top-level builds
                                     # (monkeybyte only if pkg-config finds
                                     # gtkmm-4.0 + gtksourceview-5 +
-                                    # webkitgtk-6.0 + md4c; override with
+                                    # webkitgtk-6.0 + vte-2.91-gtk4 + md4c;
+                                    # override with
                                     # -DDAEDALUS_BUILD_MONKEYBYTE=ON/OFF)
 cmake --build build -j$(nproc)      # lib + demos + tests + icarus + monkeybyte
 ctest --test-dir build --output-on-failure   # all suites, one run
@@ -1252,10 +1253,11 @@ center → Chat panel docked right → Status Bar at the bottom.
 - **Language:** C++23 (`CMAKE_CXX_STANDARD 23`, extensions off), built with
   CMake ≥ 3.28 + Ninja.
 - **UI:** GTK4 via **gtkmm-4.0** (C++ bindings, `Gtk::` / `Glib::` / `sigc::`),
-  plus **gtksourceview-5** for the code editor and **webkitgtk-6.0** for the
+  plus **gtksourceview-5** for the code editor, **webkitgtk-6.0** for the
   read-only preview tabs (`ui/HtmlView` — markdown preview is converted with
-  **md4c**, `backend/MarkdownToHtml`; system packages
-  `libwebkitgtk-6.0-dev` + `libmd4c-dev`).
+  **md4c**, `backend/MarkdownToHtml`), and **vte-2.91-gtk4** for embedded
+  terminal tabs (`ui/TerminalPage`; system packages
+  `libwebkitgtk-6.0-dev` + `libmd4c-dev` + `libvte-2.91-gtk4-dev`).
 - **HTTP:** **libcurl** (`ApiClient`, `EventSourceClient`) for the
   `/api/*` contract; **OmniNet** (bundled via daedalus) for the local
   `ControlServer` (127.0.0.1-only UI control endpoint, used for automated
@@ -1403,6 +1405,9 @@ src/monkeybyte/
   ui/
     MainWindow             single top-level window; owns all panels (§2)
     ActivityBar, Sidebar, EditorArea, StatusBar, UiControl, UiGuard.h, FileIcons.h
+    TerminalPage           one GTK4 VTE terminal/PTY/shell per ephemeral,
+                           workspace-rooted terminal document tab; async spawn,
+                           independent I/O/cwd/scrollback, SIGHUP on close
     HtmlView               WebKit viewer for two distinct EditorArea tab types:
                            custom read-only previews (markdown via
                            backend/MarkdownToHtml or raw HTML, opened with
@@ -1498,8 +1503,13 @@ re-configure (`CONFIGURE_DEPENDS`).
   activity-bar theme borders, fountain zoom, markdown preview reload, and
   scroll-pin kinetic cancellation. Keep `main()` as the source of truth for
   the exact suite list.
-- Tests must not require GTK widgets or a display: only the GTK-free backend
-  services are covered. Asynchronous VoiceService dispatcher tests may
+- The aggregate `unit_tests` binary must not require GTK widgets or a display:
+  only its GTK-free backend services are covered. Real-GTK behavior belongs in
+  the dedicated `conversation_view_tests` or `terminal_tests` binaries, which
+  CTest runs under Xvfb. The terminal suite starts two actual `/bin/sh`
+  children, checks independent commands/cwd/output and active-page geometry,
+  and verifies shell cleanup after tab closure. Asynchronous VoiceService
+  dispatcher tests may
   iterate the default **Glib** main context with fake client/audio
   dependencies; they must not open real audio devices. Test classes with
   complex state should expose a synchronous hook for tests (design §14).

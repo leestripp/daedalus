@@ -18,7 +18,7 @@ Gtk::Application / MainWindow (GTK main thread)
 │   ├── MonkeyByte SettingsStore (monkeybyte.db)
 │   ├── FileService / ProjectTypeLibrary / ThemeManager
 │   └── VoiceService → ChimpFlow + PipeWire
-├── Workspace tree, search, Git panel, editor, previews
+├── Workspace tree, search, Git panel, editor, previews, terminals
 ├── AgentPanel → ConversationModel / ConversationView
 │   └── ChatController → daedalus::Agent
 │   ├── AppUiTool      (app_ui_control)
@@ -28,7 +28,7 @@ Gtk::Application / MainWindow (GTK main thread)
 │   ├── embedded app_ui_control tool
 │   ├── GTK/D-Bus actions
 │   └── loopback ControlServer
-└── WebKitGTK browser/preview tabs
+└── WebKitGTK browser/preview tabs + VTE terminal tabs
 ```
 
 `AppServices` is the shared owner for application-wide services. The UI is not
@@ -230,7 +230,7 @@ approval applies. Auto-approve is not a sandbox. Web results and fetched pages
 are untrusted content. `browser.eval` executes agent-provided JavaScript in the
 selected tab and therefore inherits that tab's authenticated web authority.
 
-## 5. Browser and previews
+## 5. Browser, previews, and terminals
 
 WebKitGTK browser tabs support navigation, arbitrary JavaScript-rendered pages,
 local/remote URLs, device viewport presets, rotation/fit-to-window, console
@@ -249,6 +249,19 @@ and size-bounded to prevent WebKit IPC or a chatty page from flooding the GTK
 main thread. Preview rendering escapes untrusted content before converting it
 to Pango markup or HTML. Popup creation uses the WebKitGTK 6 `related-view`
 property and the `create` signal.
+
+The document tab-bar menu also creates GTK4 VTE terminal tabs. Each
+`TerminalPage` owns one `VteTerminal`, PTY, asynchronous shell spawn, and
+cancellable. The shell comes from `$SHELL`, then the account passwd entry,
+then `/bin/sh` as the last fallback, and starts in the current workspace root.
+Using the account login shell preserves its normal prompt and completion;
+Bash completion requires the container's `bash-completion` package. Numbered
+terminal tabs have independent child
+processes, cwd, input/output, and scrollback. Closing a page removes its VTE
+widget, closes the PTY, and sends SIGHUP to the child; VTE watches and reaps
+it. Terminal tabs are ephemeral and have no file path, persistence, dirty
+state, save/delete action, or Explorer reveal/copy-path action. This
+increment deliberately exposes no agent terminal-execution API.
 
 ## 6. Unified UI control
 

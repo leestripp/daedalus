@@ -447,3 +447,42 @@ Automated verification:
 - [x] Update user/developer documentation and the changelog.
 - [x] Build with no new warnings; 118/118 supported tests plus hello-world and static analysis passed; commit and push the verified change.
 - [x] Leave the currently running MonkeyByte instance open and verify no build/test/TUI processes remain.
+
+## Embedded VTE terminal document tabs (2026-12-09)
+
+### Research and feasibility
+
+- [x] Confirm upstream GTK4 support: VTE exposes `VteTerminal` as a `GtkWidget`, with C header `vte/vte.h` and pkg-config module `vte-2.91-gtk4`.
+- [x] Confirm asynchronous shell creation through `vte_terminal_spawn_async()`, including working-directory selection and spawn-error reporting.
+- [x] Use the supported C API from gtkmm/C++ and `Glib::wrap()` for GTK widget ownership; a separate `vtemm` C++ binding is not needed.
+- [x] Install and verify Ubuntu's `libvte-2.91-gtk4-dev` package (VTE 0.84.0).
+
+Sources: https://gnome.pages.gitlab.gnome.org/vte/gtk4/ ; https://gnome.pages.gitlab.gnome.org/vte/gtk4/class.Terminal.html ; https://gnome.pages.gitlab.gnome.org/vte/gtk4/method.Terminal.spawn_async.html
+
+### Design and scope
+
+- Add **Open Terminal** to the document tab bar's ☰ menu beside **Open Browser**.
+- Each invocation creates a distinct **Terminal N** tab in `EditorArea::body_stack_`, filling the document body just like preview/browser pages.
+- Start one shell per tab in the current workspace root, using `$SHELL`, then the account login shell, with `/bin/sh` only as the last fallback. Multiple tabs have independent processes, input, output, cwd, and scrollback. Install and test `bash-completion` in the container so an unset `$SHELL` does not degrade Bash users to Dash without completion.
+- Keep terminal tabs ephemeral: no file dirty state, save, delete, file reveal, search, or workspace-file retargeting. Ordinary tab close/close-others/close-all actions apply.
+- Use a focused `TerminalPage` owner for VTE setup, asynchronous spawn state, terminal text/error handling, and cancellation. Closing the page closes its PTY so the shell exits; no shell or test process may be left behind.
+- Keep this first increment user-driven. Do not add agent terminal-execution tools, terminal persistence across restarts, split terminals, or an external-terminal replacement.
+
+### Implementation and verification
+
+- [x] Add the `vte-2.91-gtk4` pkg-config dependency to MonkeyByte and the superbuild's GTK dependency detection; update build requirements.
+- [x] Implement `TerminalPage` and `FileOpenMode::Terminal` integration, including icons, headers, focus, tab switching, and lifecycle.
+- [x] Add real-GTK/Xvfb coverage that opens two terminals, executes distinct commands, verifies workspace cwd and independent output, switches/closes tabs, and checks shell cleanup.
+- [x] Build warning-clean; run the focused terminal test, existing MonkeyByte tests, full supported test suite, static analysis, and `git diff --check`.
+  - `terminal_tests` passed its initial run and five consecutive repeats. After adding login-shell fallback and real Bash Tab-completion coverage, it passed five further repeats and the full suite.
+  - All 117 supported tests passed across the established split run; three live-LLM tests remained skipped. The main run used `/dev/shm` for the overlayfs-sensitive concurrency test; `demos_hello_world_tests` passed separately on `/tmp` because `/dev/shm` is noexec.
+  - The full build, cppcheck umbrella, and `git diff --check` completed successfully.
+- [x] Exercise the terminal in the real application without disturbing Lee's currently running MonkeyByte instance; use isolated settings/workspace/display if a second GUI instance is needed.
+  - AT-SPI invoked the real ☰ action twice in an isolated 1100×720 instance. Screenshot inspection confirmed Terminal 1 and Terminal 2, the active second tab, visible prompt/output, and clean geometry.
+  - Real keyboard input ran a marker command and `pwd`; the screen and command-created workspace file both contained `MB_REAL_UI_OK`, and `pwd` showed the isolated workspace root. Only the isolated app and its Xvfb were closed; Lee's existing GUI stayed running.
+  - Installed `bash-completion` 2.16.0 in the container. With `$SHELL` unset, a second full-app acceptance launch started `/bin/bash`, showed `daedalus@aerynos:/tmp/monkeybyte-bash-acceptance/workspace$`, expanded `cat mb-ui-completion-tar` plus Tab to `cat mb-ui-completion-target.txt`, and printed `MB_UI_TAB_COMPLETION_OK`. The PTY regression independently verified the login-shell executable and real Tab completion.
+- [x] Update `monkeybyte/README.md`, `monkeybyte/docs/design.md`, the changelog, and this plan with actual measured results.
+- [x] Install the verified build under `/home/daedalus/.local` without closing the running GUI, verify installed binary hashes, and tell Lee to reopen MonkeyByte to load it.
+  - Installed `MonkeyByte 1.8.0`; build and installed SHA-256 both `4a6ce30329a85fe875312a4f6a91c94d8dcbf323b2dc17e3901742ef247d2d2b`. VTE/GTK4 linkage and the absolute desktop launcher were verified, and the pre-existing GUI process remained alive.
+- [x] Ensure no build, test, Xvfb, shell, or background job processes remain.
+  - Final scan found zero zombies, no build/test/Xvfb processes, and no isolated acceptance app or shell PIDs. The pre-existing MonkeyByte GUI remained running.

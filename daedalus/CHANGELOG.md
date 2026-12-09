@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Embedded VTE terminal tabs in MonkeyByte.** The document tab-bar ☰
+  menu's **Open Terminal** action creates an independent numbered shell tab
+  rooted in the current workspace. Each GTK4 VTE page owns its PTY,
+  asynchronous spawn, input/output, and scrollback; normal tab switching and
+  close actions work, and closing a terminal hangs up and reaps its shell.
+  Terminals remain ephemeral and expose no file save/delete/reveal behavior.
+  When `$SHELL` is unset, the terminal uses the account login shell before
+  falling back to `/bin/sh`, preserving Bash's normal prompt and completion
+  instead of silently selecting Dash. Real-GTK tests cover two shells,
+  command and cwd independence, geometry, tab switching, actual Bash Tab
+  completion, and process cleanup.
+
 - **Independent thinking levels for text and `read_image` models in
   MonkeyByte and Icarus.** Both settings interfaces now place capability-aware
   selectors beside the two model roles. Existing text-level persistence and

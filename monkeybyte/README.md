@@ -14,8 +14,8 @@ providers are configured through an OpenAI-compatible chat API.
 ## Requirements
 
 - CMake ≥ 3.28, Ninja, a C++23 compiler
-- gtkmm-4.0, gtksourceview-5, libcurl, sqlite3, nlohmann_json ≥ 3.11,
-  libpipewire-0.3
+- gtkmm-4.0, gtksourceview-5, webkitgtk-6.0, vte-2.91-gtk4, md4c,
+  libcurl, sqlite3, nlohmann_json ≥ 3.11, libpipewire-0.3
 - Network access on first configure (fetches daedalus + OmniNet)
 
 ## Build & run (development)
@@ -240,6 +240,22 @@ Features:
 
 Browser tabs keep no history across restarts and can't be saved/deleted —
 closing the tab closes the session.
+
+## Embedded terminals
+
+Choose **Open Terminal** in the document tab bar's ☰ menu to open a real
+shell in the workspace root. Every invocation creates an independent,
+numbered **Terminal N** tab, so commands, working directories, output, and
+scrollback do not leak between tabs. MonkeyByte starts `$SHELL` when it is
+set; otherwise it uses the account's login shell, with `/bin/sh` only as the
+last fallback. This preserves normal shell behavior such as Bash's path-aware
+prompt and Tab completion (provided by Bash and `bash-completion`).
+
+Terminal tabs fill the document body and use the same switching,
+close, close-others, and close-all actions as file tabs. Closing a tab
+closes its PTY and hangs up its shell. Terminals are ephemeral workspace
+tools rather than files: they are not restored across restarts and have
+no save, delete, reveal, or dirty-state behavior.
 
 ## Tests
 

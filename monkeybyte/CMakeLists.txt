@@ -36,6 +36,7 @@ pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 pkg_check_modules(WEBKIT REQUIRED IMPORTED_TARGET webkitgtk-6.0)
+pkg_check_modules(VTE REQUIRED IMPORTED_TARGET vte-2.91-gtk4)
 pkg_check_modules(MD4C REQUIRED IMPORTED_TARGET md4c)
 find_package(nlohmann_json 3.11 REQUIRED)
 
@@ -73,7 +74,7 @@ if(MONKEYBYTE_CORE_SOURCES)
   target_link_libraries(monkeybyte_core PUBLIC
     PkgConfig::GTKMM PkgConfig::SOURCEVIEW PkgConfig::CURL PkgConfig::SQLITE3
     PkgConfig::PIPEWIRE
-    PkgConfig::WEBKIT PkgConfig::MD4C md4c-html
+    PkgConfig::WEBKIT PkgConfig::VTE PkgConfig::MD4C md4c-html
     nlohmann_json::nlohmann_json
     daedalus)
   set(MONKEYBYTE_CORE_LIB monkeybyte_core)
@@ -133,7 +134,8 @@ install(CODE "execute_process(COMMAND \"${GLIB_COMPILE_SCHEMAS}\"
 enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
 list(REMOVE_ITEM TEST_SOURCES
-  ${CMAKE_CURRENT_SOURCE_DIR}/tests/conversation_view_tests.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/conversation_view_tests.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_tests.cpp)
 if(TEST_SOURCES)
   add_executable(unit_tests ${TEST_SOURCES})
   target_link_libraries(unit_tests PRIVATE ${MONKEYBYTE_CORE_LIB})
@@ -151,6 +153,17 @@ if(XVFB_EXECUTABLE)
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
             $<TARGET_FILE:conversation_view_tests>)
   set_tests_properties(conversation_view_tests PROPERTIES LABELS app TIMEOUT 60)
+
+  add_executable(terminal_tests tests/terminal_tests.cpp)
+  target_link_libraries(terminal_tests PRIVATE ${MONKEYBYTE_CORE_LIB})
+  add_dependencies(terminal_tests gschemas)
+  add_test(NAME terminal_tests
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
+            $<TARGET_FILE:terminal_tests>)
+  set_tests_properties(terminal_tests PROPERTIES
+    LABELS app
+    TIMEOUT 60
+    ENVIRONMENT "GSETTINGS_SCHEMA_DIR=${CMAKE_BINARY_DIR}/gschemas;GSETTINGS_BACKEND=memory")
 endif()
 
 # --- static analysis ---

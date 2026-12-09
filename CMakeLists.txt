@@ -36,7 +36,7 @@ endif()
 option(DAEDALUS_BUILD_ICARUS "Build the icarus CLI host" ${DAEDALUS_ROOT_TOP_LEVEL})
 
 # monkeybyte needs the GTK stack (gtkmm-4.0, gtksourceview-5, webkitgtk-6.0,
-# md4c). Default ON only for a top-level build where pkg-config finds them,
+# vte-2.91-gtk4, md4c). Default ON only for a top-level build where pkg-config finds them,
 # so library-only consumers never require GTK.
 set(_DAEDALUS_MB_DEFAULT OFF)
 if(DAEDALUS_ROOT_TOP_LEVEL)
@@ -45,12 +45,14 @@ if(DAEDALUS_ROOT_TOP_LEVEL)
         pkg_check_modules(_MB_GTKMM      QUIET gtkmm-4.0)
         pkg_check_modules(_MB_SOURCEVIEW QUIET gtksourceview-5)
         pkg_check_modules(_MB_WEBKIT     QUIET webkitgtk-6.0)
+        pkg_check_modules(_MB_VTE        QUIET vte-2.91-gtk4)
         pkg_check_modules(_MB_MD4C       QUIET md4c)
-        if(_MB_GTKMM_FOUND AND _MB_SOURCEVIEW_FOUND AND _MB_WEBKIT_FOUND AND _MB_MD4C_FOUND)
+        if(_MB_GTKMM_FOUND AND _MB_SOURCEVIEW_FOUND AND _MB_WEBKIT_FOUND AND
+           _MB_VTE_FOUND AND _MB_MD4C_FOUND)
             set(_DAEDALUS_MB_DEFAULT ON)
         else()
             message(STATUS "[daedalus-suite] GTK stack not fully found "
-                           "(gtkmm-4.0/gtksourceview-5/webkitgtk-6.0/md4c) — "
+                           "(gtkmm-4.0/gtksourceview-5/webkitgtk-6.0/vte-2.91-gtk4/md4c) — "
                            "monkeybyte defaults OFF; -DDAEDALUS_BUILD_MONKEYBYTE=ON to force")
         endif()
     endif()

@@ -15,6 +15,7 @@ typedef struct _WebKitWebView WebKitWebView;
 namespace monkeybyte {
 
 struct AppServices;
+class TerminalPage;
 
 // §6 — Tab bar + file header + single reused GtkSourceView.
 class EditorArea : public Gtk::Box {
@@ -29,6 +30,12 @@ public:
     // An empty url opens a blank "New Tab" browser tab — the user types an
     // address into the tab's nav bar (tab-bar ☰ menu → Open Browser).
     void open_url(const std::string& url);
+
+    // Open a new independent shell in the current workspace root. Every
+    // invocation creates a tab; terminals are ephemeral, never file-backed.
+    void open_terminal();
+    TerminalPage* active_terminal_page();
+    std::vector<TerminalPage*> terminal_pages();
 
     // Adopt a WebKit-created related view (target="_blank"/window.open
     // popup) into a new browser tab. Called via HtmlView's popup hook.
@@ -131,6 +138,7 @@ private:
 
     std::vector<Tab> tabs_;
     size_t active_ = kNoActive;
+    size_t next_terminal_id_ = 1;
 
     // widgets
     Gtk::Box tab_strip_;

@@ -5,6 +5,7 @@
 #include "monkeybyte/backend/Logger.h"
 #include "monkeybyte/ui/FileIcons.h"
 #include "monkeybyte/ui/HtmlView.h"
+#include "monkeybyte/ui/TerminalPage.h"
 #include "monkeybyte/ui/UiGuard.h"
 #include "monkeybyte/ui/dialogs/NewFileDialog.h"
 
@@ -255,9 +256,13 @@ void EditorArea::rebuild_tab_bar() {
         if (i == active_) box->add_css_class("active");
 
         auto* icon = Gtk::make_managed<Gtk::Image>();
-        icon->set_from_icon_name(tab.kind == FileOpenMode::Browser
-                                     ? "mb-globe-symbolic"
-                                     : file_icon_name(tab.name, false));
+        const char* icon_name = nullptr;
+        if (tab.kind == FileOpenMode::Browser)
+            icon_name = "mb-globe-symbolic";
+        else if (tab.kind == FileOpenMode::Terminal)
+            icon_name = "mb-tool-terminal-symbolic";
+        icon->set_from_icon_name(icon_name ? icon_name
+                                           : file_icon_name(tab.name, false));
         icon->set_pixel_size(14);
         auto* name = Gtk::make_managed<Gtk::Label>(tab.name);
         name->set_max_width_chars(15);
@@ -316,12 +321,13 @@ void EditorArea::update_header() {
     const auto& tab = tabs_[active_];
     header_name_.set_text(tab.name + (tab.is_dirty ? " ●" : ""));
     header_name_.set_tooltip_text(tab.name);
-    // Viewer tabs are read-only: Save never applies. Browser tabs hold a
-    // URL, not a workspace file: Delete does not apply either.
+    // Viewer/terminal tabs are read-only: Save never applies. Browser tabs
+    // hold a URL and terminals hold a PTY, not a workspace file: no Delete.
     refresh_btn_.set_visible(tab.kind == FileOpenMode::MarkdownPreview);
     save_btn_.set_sensitive(tab.kind == FileOpenMode::Text && tab.is_dirty &&
                             !tab.is_saving);
-    delete_btn_.set_sensitive(tab.kind != FileOpenMode::Browser);
+    delete_btn_.set_sensitive(tab.kind != FileOpenMode::Browser &&
+                              tab.kind != FileOpenMode::Terminal);
 }
 
 // ── open / switch / close ───────────────────────────────────────────
@@ -453,6 +459,42 @@ void EditorArea::open_url(const std::string& url) {
     switch_to(tabs_.size() - 1);
 }
 
+void EditorArea::open_terminal() {
+    const auto& workspace = services_.files.workspace();
+    if (workspace.empty()) {
+        const std::string message =
+            "Open a workspace before opening an embedded terminal";
+        Logger::instance().error(message);
+        placeholder_.set_text(message + ".");
+        return;
+    }
+
+    Tab tab;
+    tab.name = "Terminal " + std::to_string(next_terminal_id_++);
+    tab.kind = FileOpenMode::Terminal;
+    auto* page = Gtk::make_managed<TerminalPage>(workspace);
+    tab.viewer_page = page;
+    body_stack_.add(*page);
+    tabs_.push_back(std::move(tab));
+    switch_to(tabs_.size() - 1);
+}
+
+TerminalPage* EditorArea::active_terminal_page() {
+    if (active_ == kNoActive || active_ >= tabs_.size() ||
+        tabs_[active_].kind != FileOpenMode::Terminal)
+        return nullptr;
+    return static_cast<TerminalPage*>(tabs_[active_].viewer_page);
+}
+
+std::vector<TerminalPage*> EditorArea::terminal_pages() {
+    std::vector<TerminalPage*> pages;
+    for (const Tab& tab : tabs_) {
+        if (tab.kind == FileOpenMode::Terminal)
+            pages.push_back(static_cast<TerminalPage*>(tab.viewer_page));
+    }
+    return pages;
+}
+
 void EditorArea::open_browser_view(WebKitWebView* view) {
     // Popup tab: the URL is unknown until WebKit drives the load into the
     // adopted view (load-changed then fills the nav-bar address entry).
@@ -564,14 +606,16 @@ void EditorArea::switch_to(size_t index) {
         apply_editor_settings(); // settings applied on every activation (§6.2)
         body_stack_.set_visible_child("text");
     } else if (tab.viewer_page) {
-        // Viewer tab: leave the shared source buffer untouched.
+        // Viewer/terminal tab: leave the shared source buffer untouched.
         body_stack_.set_visible_child(*tab.viewer_page);
+        if (tab.kind == FileOpenMode::Terminal)
+            static_cast<TerminalPage*>(tab.viewer_page)->focus_terminal();
     }
 
     rebuild_tab_bar();
     show_placeholder();
-    // Browser tabs hold a URL, not a workspace file: nothing to reveal.
-    if (tab.kind != FileOpenMode::Browser)
+    // Browser/terminal tabs have no workspace file to reveal.
+    if (tab.kind != FileOpenMode::Browser && tab.kind != FileOpenMode::Terminal)
         signal_active_file_changed_.emit(tab.path);
 }
 
@@ -786,6 +830,10 @@ void EditorArea::build_tab_actions_menu() {
                 services_.store.load_interface().browser_home_url));
         });
     });
+    menu->append("Open Terminal", "editor_menu.open_terminal");
+    group->add_action("open_terminal", [this] {
+        ui_guard("open_terminal", [this] { open_terminal(); });
+    });
 
     tab_menu_btn_.insert_action_group("editor_menu", group);
     tab_menu_btn_.set_menu_model(menu);
@@ -832,13 +880,15 @@ void EditorArea::show_tab_menu(Gtk::Widget& tab_widget, size_t index,
     group->add_action("close_others", [this, index] { close_others(index); });
     menu->append("Close All", "tab.close_all");
     group->add_action("close_all", [this] { close_all(); });
-    menu->append("Reveal in Explorer", "tab.reveal");
-    group->add_action("reveal",
-                      [this, path] { signal_reveal_file_.emit(path); });
-    menu->append("Copy Path", "tab.copy_path");
-    group->add_action("copy_path", [&tab_widget, path] {
-        tab_widget.get_clipboard()->set_text(path);
-    });
+    if (!path.empty()) {
+        menu->append("Reveal in Explorer", "tab.reveal");
+        group->add_action("reveal",
+                          [this, path] { signal_reveal_file_.emit(path); });
+        menu->append("Copy Path", "tab.copy_path");
+        group->add_action("copy_path", [&tab_widget, path] {
+            tab_widget.get_clipboard()->set_text(path);
+        });
+    }
 
     tab_widget.insert_action_group("tab", group);
     auto* popover = Gtk::make_managed<Gtk::PopoverMenu>(menu);
