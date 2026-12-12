@@ -10,6 +10,7 @@
 #include <doctest/doctest.h>
 
 #include <string>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -34,7 +35,10 @@ namespace fs = std::filesystem;
  * @brief Create a temporary project directory with .daedalus/daedalus subdir
  */
 fs::path create_test_project() {
-    fs::path proj = fs::temp_directory_path() / ("daedalus_messages_test_" + std::to_string(getpid()));
+    static std::atomic<unsigned int> next{0};
+    fs::path proj = fs::temp_directory_path() /
+        ("daedalus_messages_test_" + std::to_string(getpid()) + "_" +
+         std::to_string(next.fetch_add(1)));
     fs::create_directories(proj / ".daedalus" / "daedalus");
     return proj;
 }
@@ -1106,18 +1110,29 @@ TEST_SUITE("Save and Load") {
         msgs.add_system("Background flush test");
         msgs.add_user("Hello");
 
-        // Poll for up to 1 second for the file to appear.
+        // Poll for the complete two-message snapshot, not merely the first
+        // file appearance: add_system() can be flushed before add_user().
         const auto deadline = std::chrono::steady_clock::now()
                               + std::chrono::seconds(1);
-        bool appeared = false;
+        const auto saved_path = proj / ".daedalus" / "daedalus" / "messages.json";
+        bool flushed = false;
         while (std::chrono::steady_clock::now() < deadline) {
             if (msgs.has_saved_messages()) {
-                appeared = true;
-                break;
+                try {
+                    std::ifstream input(saved_path);
+                    const json disk = json::parse(input);
+                    if (disk.is_array() && disk.size() == 2 &&
+                        disk[1].value("content", "") == "Hello") {
+                        flushed = true;
+                        break;
+                    }
+                } catch (const json::exception&) {
+                    // Keep polling until the worker publishes the snapshot.
+                }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
-        CHECK(appeared);
+        CHECK(flushed);
 
         // Verify contents survived the round-trip via the background
         // thread (not via explicit save()).
