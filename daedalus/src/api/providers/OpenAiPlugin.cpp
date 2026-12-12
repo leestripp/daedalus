@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "api/ErrorMapping.h"
-#include "daedalus/ChatGptCredentials.h"
 #include "daedalus/AgentSink.h"
 
 namespace daedalus {
@@ -220,8 +219,7 @@ void set_model_metadata(DiscoveredModel& model, const json& item) {
 } // namespace
 
 void OpenAiResponsesCodec::mutate_payload(json& payload,
-                                          const ProviderChatContext& ctx,
-                                          bool chatgpt_plan) {
+                                          const ProviderChatContext& ctx) {
     json input = json::array();
     const auto messages = payload.value("messages", json::array());
     if (messages.is_array()) {
@@ -263,30 +261,17 @@ void OpenAiResponsesCodec::mutate_payload(json& payload,
     }
 
     if (payload.contains("max_tokens")) {
-        if (!chatgpt_plan) payload["max_output_tokens"] = payload["max_tokens"];
+        payload["max_output_tokens"] = payload["max_tokens"];
         payload.erase("max_tokens");
     }
-    if (chatgpt_plan) {
-        payload.erase("max_output_tokens");
-        payload.erase("max_completion_tokens");
-        payload.erase("temperature");
-        payload.erase("top_p");
-        payload.erase("metadata");
-        payload.erase("prompt_cache_retention");
-        payload.erase("previous_response_id");
-        payload.erase("user");
-        payload.erase("safety_identifier");
-    } else {
-        if (payload.contains("max_completion_tokens") && !payload.contains("max_output_tokens")) {
-            payload["max_output_tokens"] = payload["max_completion_tokens"];
-        }
-        payload.erase("max_completion_tokens");
+    if (payload.contains("max_completion_tokens") && !payload.contains("max_output_tokens")) {
+        payload["max_output_tokens"] = payload["max_completion_tokens"];
     }
+    payload.erase("max_completion_tokens");
     if (!ctx.cache_key.empty()) payload["prompt_cache_key"] = ctx.cache_key;
-    else if (chatgpt_plan) payload.erase("prompt_cache_key");
     payload.erase("stream_options");
     payload["store"] = false;
-    payload["stream"] = chatgpt_plan || ctx.stream;
+    payload["stream"] = ctx.stream;
 
     switch (ctx.thinking_level) {
     case ThinkingLevel::None:
@@ -357,28 +342,15 @@ json OpenAiResponsesCodec::normalize_response(const json& response) {
     return out;
 }
 
-ModelListParseResult OpenAiResponsesCodec::parse_models(const json& body,
-                                                         bool chatgpt_plan) {
+ModelListParseResult OpenAiResponsesCodec::parse_models(const json& body) {
     ModelListParseResult out;
-    const json* items = nullptr;
-    if (chatgpt_plan && body.contains("models") && body["models"].is_array()) {
-        items = &body["models"];
-    } else if (body.contains("data") && body["data"].is_array()) {
-        items = &body["data"];
-    } else {
-        out.error = chatgpt_plan ? "missing or invalid 'models' array"
-                                 : "missing or invalid 'data' array";
+    if (!body.contains("data") || !body["data"].is_array()) {
+        out.error = "missing or invalid 'data' array";
         return out;
     }
-
-    for (const auto& item : *items) {
+    for (const auto& item : body["data"]) {
         if (!item.is_object()) continue;
-        if (chatgpt_plan && item.contains("visibility") &&
-            item.value("visibility", "") != "list") {
-            continue;
-        }
-        const std::string id = chatgpt_plan
-            ? item.value("slug", item.value("id", "")) : item.value("id", "");
+        const std::string id = item.value("id", "");
         if (!chat_compatible_model(id)) continue;
         DiscoveredModel model;
         model.id = id;
@@ -391,7 +363,7 @@ ModelListParseResult OpenAiResponsesCodec::parse_models(const json& body,
 
 void OpenAiPlugin::mutate_chat_payload(json& payload,
                                        const ProviderChatContext& ctx) const {
-    OpenAiResponsesCodec::mutate_payload(payload, ctx, false);
+    OpenAiResponsesCodec::mutate_payload(payload, ctx);
 }
 
 json OpenAiPlugin::normalize_chat_response(const json& response) const {
@@ -404,7 +376,7 @@ OpenAiPlugin::create_stream_parser(std::weak_ptr<AgentSink> sink) const {
 }
 
 ModelListParseResult OpenAiPlugin::parse_models_response(const json& body) const {
-    return OpenAiResponsesCodec::parse_models(body, false);
+    return OpenAiResponsesCodec::parse_models(body);
 }
 
 bool OpenAiPlugin::matches(std::string_view host) const {
@@ -436,29 +408,6 @@ OpenAiPlugin::supported_thinking_levels(std::string_view model_id) const {
     if (!chat_compatible_model(model_id)) return {};
     return {ThinkingLevel::None, ThinkingLevel::Low,
             ThinkingLevel::High, ThinkingLevel::Max};
-}
-
-void ChatGptPlugin::mutate_chat_payload(json& payload,
-                                        const ProviderChatContext& ctx) const {
-    OpenAiResponsesCodec::mutate_payload(payload, ctx, true);
-}
-
-ModelListParseResult ChatGptPlugin::parse_models_response(const json& body) const {
-    return OpenAiResponsesCodec::parse_models(body, true);
-}
-
-std::expected<std::string, std::string>
-ChatGptPlugin::bearer_token(std::string_view configured_api_key) const {
-    if (configured_api_key.starts_with(kChatGptOAuthPrefix)) {
-        return ChatGptCredentials::access_token(configured_api_key);
-    }
-    return std::unexpected("ChatGPT provider has no OAuth account reference");
-}
-
-bool ChatGptPlugin::refresh_bearer_token(std::string_view configured_api_key,
-                                         std::string_view rejected_token) {
-    return configured_api_key.starts_with(kChatGptOAuthPrefix) &&
-        ChatGptCredentials::access_token(configured_api_key, true, rejected_token).has_value();
 }
 
 // ---------------------------------------------------------------------------

@@ -37,7 +37,7 @@ std::string sse(std::string_view type, const json& body) {
 }
 }
 
-TEST_CASE("ChatGPT Responses payload translates full tool/image history") {
+TEST_CASE("OpenAI Responses payload translates full tool/image history") {
     json payload = {
         {"model", "gpt-test"},
         {"temperature", 0.7},
@@ -66,14 +66,14 @@ TEST_CASE("ChatGPT Responses payload translates full tool/image history") {
     };
     auto ctx = context(false);
     ctx.thinking_level = ThinkingLevel::High;
-    OpenAiResponsesCodec::mutate_payload(payload, ctx, true);
+    OpenAiResponsesCodec::mutate_payload(payload, ctx);
 
     CHECK_FALSE(payload.contains("messages"));
-    CHECK_FALSE(payload.contains("temperature"));
+    CHECK(payload["temperature"] == 0.7);
     CHECK_FALSE(payload.contains("max_tokens"));
-    CHECK_FALSE(payload.contains("max_output_tokens"));
-    CHECK_FALSE(payload.contains("metadata"));
-    CHECK(payload["stream"] == true);
+    CHECK(payload["max_output_tokens"] == 123);
+    CHECK(payload["metadata"]["private"] == "no");
+    CHECK(payload["stream"] == false);
     CHECK(payload["store"] == false);
     CHECK(payload["reasoning"]["effort"] == "high");
     REQUIRE(payload["input"].size() == 6);
@@ -100,7 +100,7 @@ TEST_CASE("API-key Responses payload preserves supported controls") {
     };
     auto ctx = context(false);
     ctx.thinking_level = ThinkingLevel::Max;
-    OpenAiResponsesCodec::mutate_payload(payload, ctx, false);
+    OpenAiResponsesCodec::mutate_payload(payload, ctx);
     CHECK(payload["stream"] == false);
     CHECK(payload["temperature"] == 0.2);
     CHECK(payload["max_output_tokens"] == 50);
@@ -205,15 +205,14 @@ TEST_CASE("Responses SSE terminal failures and incomplete responses stay structu
     CHECK(incomplete.final_event()["choices"][0]["message"]["content"] == "partial");
 }
 
-TEST_CASE("ChatGPT model catalogue uses visible slugs and excludes specialized models") {
-    const json body = {{"models", json::array({
-        {{"slug", "gpt-main"}, {"display_name", "Main"}, {"visibility", "list"},
+TEST_CASE("OpenAI model catalogue excludes specialized models") {
+    const json body = {{"data", json::array({
+        {{"id", "gpt-main"}, {"display_name", "Main"},
          {"context_window", 400000}, {"capabilities", {{"image_input", true}, {"reasoning", true}}}},
-        {{"slug", "gpt-hidden"}, {"visibility", "hidden"}},
-        {{"slug", "gpt-realtime"}, {"visibility", "list"}},
-        {{"slug", "gpt-text"}, {"visibility", "list"}, {"input_modalities", {"text", "image"}}}
+        {{"id", "gpt-realtime"}},
+        {{"id", "gpt-text"}, {"input_modalities", {"text", "image"}}}
     })}};
-    const auto parsed = OpenAiResponsesCodec::parse_models(body, true);
+    const auto parsed = OpenAiResponsesCodec::parse_models(body);
     REQUIRE(parsed.error.empty());
     REQUIRE(parsed.models.size() == 2);
     CHECK(parsed.models[0].id == "gpt-main");
@@ -224,28 +223,24 @@ TEST_CASE("ChatGPT model catalogue uses visible slugs and excludes specialized m
     CHECK(parsed.models[1].supports_vision);
 }
 
-TEST_CASE("OpenAI providers are built in and force the official endpoint rules") {
+TEST_CASE("OpenAI API-key provider is built in and uses the Responses endpoint") {
     const auto openai = daedalus::ProviderRegistry::plugin_for_name("openai");
-    const auto chatgpt = daedalus::ProviderRegistry::plugin_for_name("openai-chatgpt");
     REQUIRE(openai != nullptr);
-    REQUIRE(chatgpt != nullptr);
     CHECK(openai->chat_endpoint() == "/v1/responses");
     CHECK(openai->uses_responses_api());
     CHECK_FALSE(openai->requires_streaming());
-    CHECK(chatgpt->requires_streaming());
     CHECK(openai->matches("https://api.openai.com"));
+    CHECK(daedalus::ProviderRegistry::plugin_for_name("openai-chatgpt") == nullptr);
 }
 
 TEST_CASE("Native Responses forwards an affinity key without requesting retention") {
     auto ctx = context();
     ctx.cache_key = "stable";
-    for (bool plan : {false, true}) {
-        json payload = json::object();
-        OpenAiResponsesCodec::mutate_payload(payload, ctx, plan);
-        CHECK(payload.at("prompt_cache_key") == "stable");
-        CHECK_FALSE(payload.contains("prompt_cache_retention"));
-        CHECK(payload.at("store") == false);
-    }
+    json payload = json::object();
+    OpenAiResponsesCodec::mutate_payload(payload, ctx);
+    CHECK(payload.at("prompt_cache_key") == "stable");
+    CHECK_FALSE(payload.contains("prompt_cache_retention"));
+    CHECK(payload.at("store") == false);
 }
 
 TEST_CASE("Missing or invalid cache measurements are not reported as misses") {

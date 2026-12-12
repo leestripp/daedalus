@@ -1,7 +1,7 @@
 # Provider Plugins
 
 daedalus talks to LLM providers through a **plugin system**. Each provider
-(OpenAI Responses, ChatGPT-plan OAuth, MiniMax, Moonshot AI/Kimi, LM Studio,
+(OpenAI Responses API-key access, MiniMax, Moonshot AI/Kimi, LM Studio,
 Strata, generic OpenAI-compatible, or your own) is described by a `ProviderPlugin` that encapsulates everything that
 differs between providers, while `LLMClient` remains the single engine
 (retry/backoff, compression triggers, size caps, token accounting, tool
@@ -35,7 +35,6 @@ The active plugin for a running session is logged
 | Plugin | Matches | Key behavior |
 |--------|---------|--------------|
 | `openai` | host containing `api.openai.com` | Native Responses `input` translation for platform API keys; buffered or streamed requests, local function tools, images, reasoning, account discovery, and normalized usage. |
-| `openai-chatgpt` | explicit only | Official Sign in with ChatGPT OAuth for eligible plan accounts. Uses the same Responses codec, requires streaming and `store:false`, resolves per-request bearer tokens from owner-only credential storage, refreshes near expiry, and retries one rejected token without double rotation. Account `models[]` discovery is authoritative. |
 | `openai-compatible` (default) | — (fallback) | `stream_options.include_usage` when streaming; classic SSE parser; classic error mapping. |
 | `minimax` | name `minimax`, host containing `minimax` | Adds `reasoning_split: true` (§BUG-MINIMAX-105) and `stream_options.continuous_usage_stats`; static M3/M2.x context-size table. |
 | `moonshot` | name `moonshot`, host containing `moonshot` or `kimi` | Forces `temperature = 1.0` for K3.1 Pro, `kimi-k2.7-code`, and the constrained Kimi Code IDs; sends `prompt_cache_key` from the agent name; static table for the pay-as-you-go platform (`api.moonshot.ai`/`api.moonshot.cn`: `kimi-k3.1-pro[-highspeed]`, `kimi-k3`, k2.x, moonshot-v1) **and** Kimi Code (`api.kimi.com`/`api.kimi.ai` `/coding/v1`: `k3.1-pro[-highspeed]`, `k3`, `k3-256k`, `kimi-for-coding[-highspeed]`). |
@@ -210,7 +209,7 @@ cache management for an agent loop.
 
 | Provider | Mechanism | What the library sends | Hit reporting |
 |----------|-----------|------------------------|---------------|
-| OpenAI Responses / ChatGPT | Automatic prefix caching with a routing hint, not a guaranteed hit. | Main chat sends `prompt_cache_key` (base64url SHA-256 of workspace, agent, session and model when an agent or session is set). No retention override. | `usage.input_tokens_details.cached_tokens` normalized to `prompt_tokens_details.cached_tokens`; `AgentStats::cache_status` distinguishes unavailable from reported zero. |
+| OpenAI Responses | Automatic prefix caching with a routing hint, not a guaranteed hit. | Main chat sends `prompt_cache_key` (base64url SHA-256 of workspace, agent, session and model when an agent or session is set). No retention override. | `usage.input_tokens_details.cached_tokens` normalized to `prompt_tokens_details.cached_tokens`; `AgentStats::cache_status` distinguishes unavailable from reported zero. |
 | MiniMax | **Automatic** prefix cache (≥ 512 input tokens; prefix order tools → system → messages; load-adjusted expiry). Cache reads bill at ~0.1× input. | Nothing extra — eligibility is automatic. | `usage.prompt_tokens_details.cached_tokens` |
 | Moonshot / Kimi | Automatic cache-hit/miss pricing + **cache affinity key**. On the Kimi Code Plan endpoint (`api.kimi.com/coding`) `prompt_cache_key` is *required* for good hit rates; use a stable per-session value that survives resume. | `prompt_cache_key` = agent name, falling back to `AgentConfig::session_id` (MoonshotPlugin). | top-level `usage.cached_tokens` |
 | LM Studio (local) | Engine-level KV reuse (llama.cpp/MLX) for shared prefixes. No billing — the win is prefill latency. | Nothing extra (plugin strips extension fields); `stream_options.include_usage` **is** sent so token counts flow. | Cache hits not reported; prompt/completion/total tokens are |

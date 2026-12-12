@@ -19,7 +19,6 @@
 #include "core/FileIO.h"
 #include "core/utils.h"
 #include "daedalus/AgentSink.h"
-#include "daedalus/ChatGptCredentials.h"
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -34,7 +33,8 @@ struct Scratch {
     explicit Scratch(std::string_view tag) {
         static std::atomic<int> next{0};
         path = fs::temp_directory_path() / ("openai-responses-" + std::string(tag) + "-" +
-            std::to_string(next.fetch_add(1)) + "-" + daedalus::random_urlsafe_token(6));
+            std::to_string(next.fetch_add(1)) + "-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(path);
     }
     ~Scratch() { std::error_code ec; fs::remove_all(path, ec); }
@@ -127,37 +127,22 @@ struct ErrorSink : daedalus::AgentSink {
     }
 };
 
-std::string oauth_reference(const Scratch& scratch) {
-    daedalus::ChatGptTokenRecord tokens;
-    tokens.client_id = "oaiapp_test";
-    tokens.subject = "subject";
-    tokens.issuer = "https://auth.openai.com";
-    tokens.id_token = "id";
-    tokens.access_token = "loopback-access-token";
-    tokens.refresh_token = "refresh";
-    tokens.scopes = {"chatgpt.tokens.use.direct"};
-    tokens.expires_at = std::time(nullptr) + 3600;
-    auto account = daedalus::ChatGptCredentials::create_account(scratch.path, tokens, "urn:uuid:test");
-    REQUIRE(account);
-    return account->reference;
-}
-
 AppConfig config(const Scratch& scratch, const SseServer& server) {
     AppConfig cfg;
     cfg.base_url = server.url();
     cfg.chat_endpoint = "/v1/responses";
-    cfg.api_key = oauth_reference(scratch);
+    cfg.api_key = "loopback-access-token";
     cfg.model = "gpt-test";
-    cfg.plugin = "openai-chatgpt";
+    cfg.plugin = "openai";
     cfg.target_directory = scratch.path;
     cfg.memory_disabled = true;
-    cfg.stream = false; // The ChatGPT plugin must force this on.
+    cfg.stream = true;
     return cfg;
 }
 
 } // namespace
 
-TEST_CASE("ChatGPT LLM integration sends final history and image exactly once") {
+TEST_CASE("OpenAI LLM integration sends final history and image exactly once") {
     Scratch scratch("history");
     const auto png = base64_decode_binary(kTinyPng);
     {
@@ -177,9 +162,6 @@ TEST_CASE("ChatGPT LLM integration sends final history and image exactly once") 
     CHECK(body["stream"] == true);
     CHECK(body["store"] == false);
     CHECK_FALSE(body.contains("messages"));
-    CHECK_FALSE(body.contains("temperature"));
-    CHECK_FALSE(body.contains("max_output_tokens"));
-    CHECK_FALSE(body.contains("metadata"));
     bool original_user = false;
     bool image_message = false;
     for (const auto& item : body["input"]) {
@@ -195,7 +177,7 @@ TEST_CASE("ChatGPT LLM integration sends final history and image exactly once") 
     CHECK(image_message);
 }
 
-TEST_CASE("Interrupted ChatGPT stream errors without non-streaming retry") {
+TEST_CASE("Interrupted OpenAI stream uses bounded retries") {
     Scratch scratch("interrupted");
     SseServer server(false);
     auto sink = std::make_shared<ErrorSink>();
@@ -203,12 +185,11 @@ TEST_CASE("Interrupted ChatGPT stream errors without non-streaming retry") {
     client.set_sink(sink);
     client.initialize();
     (void)client.run_one_turn("hello");
-    CHECK(server.requests().size() == 1);
+    CHECK(server.requests().size() == 4);
     REQUIRE_FALSE(sink->errors.empty());
-    CHECK(sink->errors.back().find("does not allow non-streaming fallback") != std::string::npos);
 }
 
-TEST_CASE("ChatGPT keeps cache affinity and distinguishes miss, hit and missing usage details") {
+TEST_CASE("OpenAI keeps cache affinity and distinguishes miss, hit and missing usage details") {
     Scratch scratch("affinity");
     SseServer server;
     auto cfg = config(scratch, server);

@@ -159,7 +159,7 @@ std::shared_ptr<ProviderPlugin> plugin_for_row(std::string_view hint,
 // ============================================================================
 namespace {
 
-constexpr int kSchemaVersion = 10;
+constexpr int kSchemaVersion = 11;
 
 /// §SECOND-BRAIN (schema v10): brain_notes metadata + brain_fts FTS5
 /// index. The markdown files are the source of truth; these tables
@@ -600,6 +600,24 @@ void migrate_to_v10(OmniNet::DB::Database& db)
         "tokenize = 'porter unicode61')");
 }
 
+void migrate_to_v11(OmniNet::DB::Database& db)
+{
+    // §CHATGPT-REMOVAL (2026-12-12): the ChatGPT-plan OAuth provider was
+    // removed. Delete only its explicitly tagged providers and dependent
+    // models/selections. Ordinary OpenAI API-key providers are untouched.
+    const std::string chatgpt_providers =
+        "(SELECT name FROM providers WHERE plugin = 'openai-chatgpt')";
+    const std::string chatgpt_models =
+        "(SELECT name FROM models WHERE provider IN " + chatgpt_providers + ")";
+    db.execute("DELETE FROM kv_settings WHERE key IN "
+        "('default_model_name', 'selected-model', 'read_image_model_name') "
+        "AND value IN " + chatgpt_models);
+    db.execute("DELETE FROM kv_settings WHERE key = 'read_image_provider' "
+        "AND value IN " + chatgpt_providers);
+    db.execute("DELETE FROM models WHERE provider IN " + chatgpt_providers);
+    db.execute("DELETE FROM providers WHERE plugin = 'openai-chatgpt'");
+}
+
 void ensure_schema(OmniNet::DB::Database& db)
 {
     db.execute(kSchemaSql);
@@ -630,6 +648,7 @@ void ensure_schema(OmniNet::DB::Database& db)
     if (current_version < 8) migrate_to_v8(db);
     if (current_version < 9) migrate_to_v9(db);
     if (current_version < 10) migrate_to_v10(db);
+    if (current_version < 11) migrate_to_v11(db);
 
     // §WEB-SEARCH-CORE: seed the provider registry whenever it is empty —
     // covers fresh DBs (schema_version is written as v8 immediately, so

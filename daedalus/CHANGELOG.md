@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.11.0] — 2026-12-12
+
+### Removed
+
+- ChatGPT-plan OAuth sign-in, account storage, provider/model synchronization,
+  and MonkeyByte/Icarus account controls. Ordinary OpenAI API-key providers
+  remain supported. Settings schema v11 removes only legacy `openai-chatgpt`
+  providers, their models, and their selections.
+
+
 ## [1.10.1] — 2026-12-12
 
 - Native OpenAI and ChatGPT chat requests now send a stable, scoped prompt

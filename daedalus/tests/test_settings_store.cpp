@@ -481,6 +481,51 @@ void test_s13_second_brain_directory() {
     std::cout << "[ok] S13: Second Brain directory defaults, validates, and persists\n";
 }
 
+// S14: removing ChatGPT OAuth must not remove ordinary OpenAI API-key settings.
+void test_s14_chatgpt_provider_removal() {
+    TmpHome h("s14");
+    const fs::path db_path = h.path / "daedalus.db";
+    {
+        OmniNet::DB::Database db;
+        db.open(db_path.string());
+        db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)");
+        db.execute("INSERT INTO schema_version(version) VALUES (10)");
+        db.execute("CREATE TABLE providers (name TEXT PRIMARY KEY, host TEXT NOT NULL, "
+            "api_key TEXT NOT NULL, chat_endpoint TEXT NOT NULL DEFAULT '/v1/responses', "
+            "discovery_endpoint TEXT NOT NULL DEFAULT '/v1/models', "
+            "timeout_seconds INTEGER NOT NULL DEFAULT 30, plugin TEXT NOT NULL DEFAULT '')");
+        db.execute("CREATE TABLE models (name TEXT PRIMARY KEY, provider TEXT NOT NULL, "
+            "model_id TEXT NOT NULL, max_context_size INTEGER NOT NULL DEFAULT 0, "
+            "temperature REAL NOT NULL DEFAULT 0)");
+        db.execute("CREATE TABLE kv_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+        db.execute("INSERT INTO providers(name, host, api_key, plugin) VALUES "
+            "('chatgpt-account', 'https://api.openai.com', 'secret-reference', 'openai-chatgpt'), "
+            "('openai-api', 'https://api.openai.com', 'api-key-reference', 'openai')");
+        db.execute("INSERT INTO models(name, provider, model_id) VALUES "
+            "('chatgpt-account/GPT', 'chatgpt-account', 'gpt-test'), "
+            "('openai-api/GPT', 'openai-api', 'gpt-test')");
+        db.execute("INSERT INTO kv_settings(key, value) VALUES "
+            "('default_model_name', 'chatgpt-account/GPT'), "
+            "('selected-model', 'chatgpt-account/GPT'), "
+            "('read_image_model_name', 'chatgpt-account/GPT'), "
+            "('read_image_provider', 'chatgpt-account'), "
+            "('unrelated', 'keep-me')");
+    }
+    auto s = daedalus::SettingsStore::for_home(h.path);
+    EXPECT(!s.get_provider("chatgpt-account"));
+    EXPECT(!s.get_model("chatgpt-account/GPT"));
+    const auto openai = s.get_provider("openai-api");
+    EXPECT(openai.has_value());
+    EXPECT(s.get_model("openai-api/GPT").has_value());
+    EXPECT(openai && openai->api_key == "api-key-reference");
+    EXPECT(s.get_default_model_name().empty());
+    EXPECT(s.get_string("selected-model").empty());
+    EXPECT(s.get_read_image_model_selection().model_name.empty());
+    EXPECT(s.get_read_image_model_selection().provider.empty());
+    EXPECT(s.get_string("unrelated") == "keep-me");
+    std::cout << "[ok] S14: ChatGPT provider cleanup preserves OpenAI API-key settings\n";
+}
+
 }  // namespace
 
 int main() {
@@ -497,12 +542,13 @@ int main() {
     test_s11_provider_migration();
     test_s12_compression_ratio();
     test_s13_second_brain_directory();
+    test_s14_chatgpt_provider_removal();
 
     if (failures) {
         std::cerr << "\ntest_settings_store: " << failures
-                  << " FAILED (of 13 tests)\n";
+                  << " FAILED (of 14 tests)\n";
         return 1;
     }
-    std::cout << "\ntest_settings_store: 13 tests passed\n";
+    std::cout << "\ntest_settings_store: 14 tests passed\n";
     return 0;
 }

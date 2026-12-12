@@ -50,7 +50,6 @@ void ensure_builtins() {
         // registered after it win host matching over its catch-all.
         plugins().push_back(std::make_shared<OpenAiCompatiblePlugin>());
         plugins().push_back(std::make_shared<OpenAiPlugin>());
-        plugins().push_back(std::make_shared<ChatGptPlugin>());
         plugins().push_back(std::make_shared<MiniMaxPlugin>());
         plugins().push_back(std::make_shared<MoonshotPlugin>());
         plugins().push_back(std::make_shared<LmStudioPlugin>());

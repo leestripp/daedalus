@@ -516,21 +516,6 @@ target_link_libraries(daedalus_openai_responses_integration_tests PRIVATE
 )
 add_test(NAME openai_responses_integration_tests COMMAND daedalus_openai_responses_integration_tests)
 
-add_executable(daedalus_chatgpt_oauth_tests
-    test_chatgpt_oauth.cpp
-)
-target_include_directories(daedalus_chatgpt_oauth_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-    ${PROJECT_SOURCE_DIR}/src
-)
-target_link_libraries(daedalus_chatgpt_oauth_tests PRIVATE
-    daedalus
-    nlohmann_json::nlohmann_json
-    OpenSSL::Crypto
-    pthread
-)
-add_test(NAME chatgpt_oauth_tests COMMAND daedalus_chatgpt_oauth_tests)
-
 # ============================================================================
 # CurlHandle tests were removed 2026-07-16 as part of §NOMORE-CURL.
 # CurlHandle.h is gone; the libcurl easy-handle RAII wrapper is no

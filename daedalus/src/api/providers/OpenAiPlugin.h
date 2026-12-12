@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSL-1.0
-// Native OpenAI Responses providers (API key and ChatGPT-plan OAuth).
+// Native OpenAI Responses provider for API-key authentication.
 #pragma once
 
 #include <string>
@@ -11,15 +11,13 @@
 
 namespace daedalus {
 
-/// Stateless Chat Completions <-> Responses wire translation shared by the
-/// API-key and ChatGPT-plan providers. Kept separate for hermetic unit tests.
+/// Stateless Chat Completions <-> Responses wire translation, kept separate
+/// for hermetic unit tests.
 struct OpenAiResponsesCodec {
     static void mutate_payload(nlohmann::json& payload,
-                               const ProviderChatContext& ctx,
-                               bool chatgpt_plan);
+                               const ProviderChatContext& ctx);
     static nlohmann::json normalize_response(const nlohmann::json& response);
-    static ModelListParseResult parse_models(const nlohmann::json& body,
-                                             bool chatgpt_plan);
+    static ModelListParseResult parse_models(const nlohmann::json& body);
 };
 
 class OpenAiResponsesStreamParser final : public ProviderStreamParser {
@@ -79,22 +77,6 @@ public:
     ErrorKind classify_api_error_type(std::string_view error_type) const override;
     std::vector<ThinkingLevel>
         supported_thinking_levels(std::string_view model_id) const override;
-};
-
-class ChatGptPlugin final : public OpenAiPlugin {
-public:
-    std::string name() const override { return "openai-chatgpt"; }
-    bool matches(std::string_view) const override { return false; }
-    bool requires_streaming() const override { return true; }
-
-    void mutate_chat_payload(nlohmann::json& payload,
-                             const ProviderChatContext& ctx) const override;
-    ModelListParseResult parse_models_response(const nlohmann::json& body) const override;
-
-    std::expected<std::string, std::string>
-        bearer_token(std::string_view configured_api_key) const override;
-    bool refresh_bearer_token(std::string_view configured_api_key,
-                              std::string_view rejected_token) override;
 };
 
 } // namespace daedalus

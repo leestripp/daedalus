@@ -145,7 +145,6 @@ daedalus's **user-tier store**:
 | Path | Shared by | Contents |
 |------|-----------|----------|
 | `$XDG_DATA_HOME/daedalus/daedalus.db` | both hosts | Providers, models, MCP servers, encrypted vault, brain index (FTS5), tuning limits |
-| `$XDG_DATA_HOME/daedalus/chatgpt/` | both hosts | Owner-only (`0700`/`0600`) ChatGPT OAuth account mappings and token files; provider rows contain only `chatgpt-oauth:` references — never copy these into workspaces, logs, or transcripts |
 | `$XDG_DATA_HOME/daedalus/brain/` | both hosts | §SECOND-BRAIN: global markdown knowledge base (PARA folders; `brain` tool) — source of truth, safe to edit by hand |
 | `$XDG_CONFIG_HOME/daedalus/vault.key` | both hosts | Vault master key |
 | `$XDG_DATA_HOME/daedalus/skills/` | both hosts | User-global skills |
@@ -349,7 +348,7 @@ into `build/_deps/` on first build.
 | `src/library` | `Agent*.cpp`, `paths.cpp`, `project_paths.cpp`, ... | Public facade and PIMPL internals |
 | `src/library/a2a` | `A2aClient.cpp`, `A2aServer.cpp` | A2A (Agent2Agent Protocol) HTTP+JSON client + server |
 | `src/core` | `SettingsStore.cpp`, `SecondBrain.cpp`, `InterprocessLock.cpp`, `Messages.cpp`, `Logger.cpp`, ... | Settings, global brain + process locking, persistence, logging, compression, metrics |
-| `src/api` | `LLMClient.cpp`, `HttpSession.cpp`, `providers/*.cpp` | Provider-agnostic HTTP/SSE chat client + provider plugins (`ProviderPlugin` hook implementations: OpenAI Responses (API key + official ChatGPT-plan OAuth), OpenAI-compatible default, MiniMax, Moonshot, LM Studio; see `docs/provider-plugins.md`) + prompt-cache helpers (`ContextStatus.h`, §ContextCache) |
+| `src/api` | `LLMClient.cpp`, `HttpSession.cpp`, `providers/*.cpp` | Provider-agnostic HTTP/SSE chat client + provider plugins (`ProviderPlugin` hook implementations: OpenAI Responses (API key), OpenAI-compatible default, MiniMax, Moonshot, LM Studio; see `docs/provider-plugins.md`) + prompt-cache helpers (`ContextStatus.h`, §ContextCache) |
 | `src/tools` | `ToolFactory.cpp`, `BashTool.cpp`, `SkillTool.cpp`, `MemoryTool.cpp`, `WebSearchTool.cpp`, `VaultTool.cpp`, `BrainTool.cpp`, `PDFTool.cpp` (read_pdf, §PDF-CORE), ... | Core tool implementations registered by default |
 | `demos/example-tools` | `GitTool.cpp`, `NetworkTool.cpp`, `SearchTool.cpp` (grep/wiki), `SystemInfoTool.cpp`, `BackgroundTool.cpp`, ... | Optional example / reference tool implementations |
 | `src/mcp` | `McpClient.cpp`, `McpServerManager.cpp`, `StdioMcpTransport.cpp`, `HttpMcpTransport.cpp` | MCP server integration |
@@ -684,7 +683,7 @@ Other notable features:
 - MCP support — connects to MCP servers for additional tool access.
 - Provider plugins (daedalus §ProviderPlugins) — per-provider behavior
   (payload shaping, temperature clamps, auth-less local servers, SSE
-  dialects) via built-in `openai`/`openai-chatgpt`/
+  dialects) via built-in `openai`/
   `openai-compatible`/`minimax`/`moonshot`/
   `lmstudio` plugins, auto-detected from the provider host or pinned with
   `/provider-add ... [plugin]` / the settings TUI plugin field.
@@ -1325,7 +1324,7 @@ center → Chat panel docked right → Status Bar at the bottom.
   **daedalus's** store (`$XDG_DATA_HOME/daedalus/daedalus.db`): shared
   `ProviderConfig` (host/key/endpoints + a `plugin` column selecting a
   daedalus provider plugin — empty = auto-detect from name/host, daedalus
-  §ProviderPlugins; built-ins `openai`, `openai-chatgpt`,
+  §ProviderPlugins; built-ins `openai`,
   `openai-compatible`, `minimax`, `moonshot`, `lmstudio` — configured once) + `ModelConfig`
   referencing a provider by name — the registry the agent resolves models
   from. MCP servers live there too, as do agent tuning limits (max

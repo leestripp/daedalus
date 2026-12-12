@@ -1,5 +1,4 @@
 #include "api/LLMClient.h"
-#include "daedalus/ChatGptOAuth.h"
 #include "api/MiniMaxSseParser.h"   // §BUG-001: exposed for tests
 #include "api/ThinkTagFilter.h"     // inline <think>...</think> stripping
 #include "api/ContextStatus.h"      // §ContextCache: prompt-cache helpers
@@ -24,10 +23,13 @@
 #include "daedalus/types/AgentState.h"  // §State Machine — agent_state_from()
 #include "mcp/McpServerManager.h"  // §Phase 11 — injected via ctor
 
+#include <openssl/evp.h>
+
 #include <OmniNet.h>
 #include <http/HttpClient.h>
 #include <http/HttpResponse.h>
 
+#include <array>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -57,6 +59,31 @@
     } while (0)
 
 namespace {
+
+// §ContextCache: local SHA-256/base64url helper for OpenAI cache affinity.
+// Kept independent of any authentication or account-management code.
+std::string scoped_prompt_cache_key(std::string_view scope) {
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+    unsigned int size = 0;
+    using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+    Context ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1 ||
+        EVP_DigestUpdate(ctx.get(), scope.data(), scope.size()) != 1 ||
+        EVP_DigestFinal_ex(ctx.get(), digest.data(), &size) != 1) return {};
+    static constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    for (unsigned int i = 0; i < size; i += 3) {
+        const unsigned int value = static_cast<unsigned int>(digest[i]) << 16 |
+            (i + 1 < size ? static_cast<unsigned int>(digest[i + 1]) << 8 : 0) |
+            (i + 2 < size ? static_cast<unsigned int>(digest[i + 2]) : 0);
+        out += alphabet[(value >> 18) & 63];
+        out += alphabet[(value >> 12) & 63];
+        if (i + 1 < size) out += alphabet[(value >> 6) & 63];
+        if (i + 2 < size) out += alphabet[value & 63];
+    }
+    return out;
+}
 
 constexpr std::string_view kDefaultVerificationPrompt = R"(
 # Verification Agent
@@ -1732,7 +1759,7 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
         if (!config_.session_id.empty() || !config_.agent_name.empty()) {
             const auto scope = json::array({config_.target_directory.generic_string(),
                 config_.agent_name, config_.session_id, config_.model});
-            pctx.cache_key = daedalus::pkce_s256_challenge(
+            pctx.cache_key = scoped_prompt_cache_key(
                 scope.dump(-1, ' ', false, json::error_handler_t::replace));
         }
         pctx.stream = config_.stream;

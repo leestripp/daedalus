@@ -2,7 +2,6 @@
 
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/backend/ChimpFlowClient.h"
-#include "monkeybyte/backend/ChatGptStatus.h"
 #include "monkeybyte/backend/ProjectTypes.h"
 #include "monkeybyte/backend/McpBridge.h"
 #include "monkeybyte/backend/ModelBridge.h"
@@ -280,14 +279,8 @@ void fetch_models_async(Gtk::Window* parent, UiProvider p,
         // HTTP + JSON, so catch everything and report via the picker.
         daedalus::ModelDiscoveryResult result;
         ui_guard("fetch_models", [&] {
-            daedalus::ResolvedModelConfig endpoint;
-            endpoint.provider = p.name;
-            endpoint.host = p.host;
-            endpoint.api_key = model_bridge::resolve_env_key(p.api_key);
-            endpoint.chat_endpoint = p.chat_endpoint;
-            endpoint.discovery_endpoint = p.discovery_endpoint;
-            endpoint.plugin = p.plugin;
-            result = daedalus::discover_models(endpoint);
+            const std::string key = model_bridge::resolve_env_key(p.api_key);
+            result = daedalus::discover_models(p.host, key, p.discovery_endpoint);
         });
         Glib::signal_idle().connect_once(
             [parent, p = std::move(p), result = std::move(result),
@@ -301,10 +294,6 @@ void fetch_models_async(Gtk::Window* parent, UiProvider p,
 } // namespace
 
 SettingsPanel::~SettingsPanel() {
-    chatgpt_timer_.disconnect();
-    if (chatgpt_flow_) chatgpt_flow_->cancel();
-    if (chatgpt_model_sync_.valid()) chatgpt_model_sync_.wait();
-    if (chatgpt_sign_out_.valid()) chatgpt_sign_out_.wait();
     *alive_ = false;
     ++chimpflow_discovery_generation_;
     ++chimpflow_preview_generation_;
@@ -705,7 +694,6 @@ Gtk::Widget* SettingsPanel::build_providers_tab() {
     auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
     box->set_margin(12);
 
-    box->append(*build_chatgpt_section());
     box->append(*group_header("CONFIGURED PROVIDERS"));
     providers_list_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
     box->append(*providers_list_);
@@ -771,46 +759,21 @@ void SettingsPanel::refresh_providers() {
         name->set_hexpand(true);
         head->append(*name);
         // §4.5 — discover models from the provider's /v1/models endpoint.
-        const bool chatgpt_provider = p.plugin == "openai-chatgpt";
-        const bool fetching = chatgpt_syncing_provider_ == p.name;
-        auto* fetch = Gtk::make_managed<Gtk::Button>(fetching ? "Fetching…" : "Fetch Models");
-        // A flat grey ChatGPT button looked disabled even when it was active.
-        // Keep this action framed and disable it only during an actual fetch.
-        fetch->set_has_frame(chatgpt_provider);
-        if (chatgpt_provider) {
-            fetch->set_sensitive(chatgpt_syncing_provider_.empty());
-            fetch->set_tooltip_text(fetching
-                ? "Fetching ChatGPT models; results will appear on this provider card"
-                : "Fetch and save the models available to this ChatGPT account");
-        }
+        auto* fetch = Gtk::make_managed<Gtk::Button>("Fetch Models");
+        fetch->set_has_frame(false);
         fetch->signal_clicked().connect([this, p] {
-            if (p.plugin == "openai-chatgpt") {
-                auto account = daedalus::ChatGptCredentials::load_account(p.api_key);
-                if (account) {
-                    begin_chatgpt_model_sync(*account);
-                } else {
-                    chatgpt_sync_result_provider_ = p.name;
-                    chatgpt_sync_result_ = "Account unavailable — reconnect above";
-                    if (chatgpt_status_) chatgpt_status_->set_text(account.error());
-                    refresh_providers();
-                }
-            } else {
-                fetch_models_async(toplevel_of(*this), p,
-                                   [this] { refresh_models(); });
-            }
+            fetch_models_async(toplevel_of(*this), p,
+                               [this] { refresh_models(); });
         });
         head->append(*fetch);
-        if (!chatgpt_provider) {
-            auto* edit = Gtk::make_managed<Gtk::Button>("Edit");
-            edit->set_has_frame(false);
-            edit->signal_clicked().connect([this, p] {
-                auto* dlg = Gtk::make_managed<ProviderEditDialog>(
-                    *toplevel_of(*this), services_, p);
-                dlg->signal_saved().connect([this] { refresh_providers(); });
-                dlg->present();
-            });
-            head->append(*edit);
-        }
+        auto* edit = Gtk::make_managed<Gtk::Button>("Edit");
+        edit->set_has_frame(false);
+        edit->signal_clicked().connect([this, p] {
+            auto* dlg = Gtk::make_managed<ProviderEditDialog>(
+                *toplevel_of(*this), services_, p);
+            dlg->signal_saved().connect([this] { refresh_providers(); });
+            dlg->present();
+        });
         auto* del = Gtk::make_managed<Gtk::Button>("Delete");
         del->set_has_frame(false);
         del->signal_clicked().connect([this, pname = p.name] {
@@ -825,6 +788,7 @@ void SettingsPanel::refresh_providers() {
                                refresh_models();
                            });
         });
+        head->append(*edit);
         head->append(*del);
         card->append(*head);
 
@@ -853,31 +817,12 @@ void SettingsPanel::refresh_providers() {
         }
         detail("PLUGIN", plugin_display);
 
-        const bool oauth = p.api_key.starts_with(daedalus::kChatGptOAuthPrefix);
         const bool env_key = p.api_key.find("${") != std::string::npos;
         std::string key_display;
-        if (oauth) {
-            auto account = daedalus::ChatGptCredentials::load_account(p.api_key);
-            key_display = account ? (account->connected ? "OAuth • connected" : "OAuth • signed out")
-                                  : "OAuth • account unavailable";
-        } else if (env_key) key_display = "env: " + p.api_key;
+        if (env_key) key_display = "env: " + p.api_key;
         else if (!p.api_key.empty())
             key_display = "•••••••• (" + std::to_string(p.api_key.size()) + " chars)";
-        detail(oauth ? "AUTH" : "API KEY", key_display);
-        if (chatgpt_provider) {
-            std::string model_status;
-            if (fetching) {
-                model_status = "Fetching models…";
-            } else if (chatgpt_sync_result_provider_ == p.name) {
-                model_status = chatgpt_sync_result_;
-            } else {
-                const auto count = chatgpt::saved_model_count(
-                    daedalus::SettingsStore::instance(), p.name);
-                model_status = count == 0 ? "No models fetched yet"
-                    : std::to_string(count) + (count == 1 ? " saved model" : " saved models");
-            }
-            detail("MODELS", model_status);
-        }
+        detail("API KEY", key_display);
 
         providers_list_->append(*card);
     }
@@ -1121,6 +1066,7 @@ void SettingsPanel::refresh_models() {
                                refresh_models();
                            });
         });
+        head->append(*edit);
         head->append(*del);
         card->append(*head);
 
@@ -1329,6 +1275,7 @@ void SettingsPanel::refresh_prompts() {
                                refresh_prompts();
                            });
         });
+        head->append(*edit);
         head->append(*del);
         card->append(*head);
 
@@ -1442,6 +1389,7 @@ void SettingsPanel::refresh_mcp() {
                                signal_agent_config_changed_.emit();
                            });
         });
+        head->append(*edit);
         head->append(*del);
         card->append(*head);
 
