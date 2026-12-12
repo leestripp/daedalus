@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace monkeybyte {
@@ -21,10 +22,10 @@ public:
     virtual void set_volume(float volume) = 0;
 };
 
-// RMS loudness normalisation shared by every PipeWire playback. Targets
-// 0.12 RMS, limits gain to 4x, and keeps peaks at or below 0.98. Silence is
-// unchanged; non-finite input samples are sanitized to zero.
-void normalise_playback_samples(std::vector<float>& samples);
+// Apply the user's linear playback gain. ChimpFlow already normalizes speech,
+// so unity gain must leave its decoded samples untouched. A gain of 0.5 is
+// -6.02 dB; zero is silence.
+void apply_playback_volume(std::span<float> samples, float volume);
 
 // Construction initializes PipeWire only; no device/stream opens until a
 // recording or playback operation is requested.

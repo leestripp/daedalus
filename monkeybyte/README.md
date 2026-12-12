@@ -91,9 +91,10 @@ machine; MonkeyByte accepts only loopback HTTP URLs (`localhost`,
 4. Enable local voice support, read-aloud, and/or dictation as desired,
    then click **Save Settings**. The master switch is off by default.
 
-All playback is loudness-normalised to a consistent RMS level, with capped
-gain and peak limiting so quiet voices are not excessively amplified and
-loud voices do not clip.
+ChimpFlow normalizes the generated speech. MonkeyByte plays those samples
+without another loudness pass; the speech-volume control applies only the
+selected playback gain (100% is unity gain, with no extra amplification or
+attenuation).
 
 The chat microphone records on the first click and transcribes on the
 second. The transcript is inserted at the input cursor for review and is

@@ -15,25 +15,10 @@
 
 namespace monkeybyte {
 
-void normalise_playback_samples(std::vector<float>& samples) {
-    if (samples.empty()) return;
-    double sum_squares = 0.0;
-    double peak = 0.0;
-    for (auto& sample : samples) {
-        if (!std::isfinite(sample)) sample = 0.0f;
-        const double value = sample;
-        sum_squares += value * value;
-        peak = std::max(peak, std::abs(value));
-    }
-    const double rms = std::sqrt(sum_squares / samples.size());
-    if (rms < 1e-9 || peak < 1e-9) return;
-
-    constexpr double target_rms = 0.12;
-    constexpr double max_gain = 4.0;
-    constexpr double peak_limit = 0.98;
-    const double gain = std::min({max_gain, target_rms / rms, peak_limit / peak});
-    for (auto& sample : samples)
-        sample = static_cast<float>(sample * gain);
+void apply_playback_volume(std::span<float> samples, float volume) {
+    volume = std::clamp(volume, 0.0F, 1.0F);
+    if (volume == 1.0F) return;
+    for (float& sample : samples) sample *= volume;
 }
 
 namespace {
@@ -163,9 +148,6 @@ public:
     void start(std::uint32_t rate, std::vector<float> samples,
                std::function<void()> on_drained) {
         if (samples.empty()) throw std::invalid_argument("Cannot play empty audio");
-        // TTS voices have different loudness. Normalise every utterance
-        // before it reaches the stream, including Settings previews.
-        normalise_playback_samples(samples);
         stop();
         {
             std::lock_guard lock(mutex_);
@@ -264,10 +246,7 @@ private:
                                 destination);
                     const float volume =
                         self.volume_.load(std::memory_order_acquire);
-                    if (volume != 1.0F) {
-                        std::for_each_n(destination, count,
-                            [volume](float& sample) { sample *= volume; });
-                    }
+                    apply_playback_volume({destination, count}, volume);
                     self.position_ += count;
                     std::fill(destination + count, destination + frames, 0.0f);
                     data.chunk->size = frames * sizeof(float);

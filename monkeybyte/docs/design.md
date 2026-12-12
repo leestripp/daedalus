@@ -373,11 +373,12 @@ retains their pointers. Streams are destroyed under the thread-loop lock and
 unlocked before stopping/joining the loop. Playback completion is based on the
 `drained` event.
 
-Playback is normalized to 0.12 RMS with at most 4× gain and a 0.98 peak limit.
-The Agent header's speaker popover controls live playback gain for both read-aloud
-and voice previews. Mute sets gain to zero and unmute restores the last audible
-level. `io.github.monkeybyte.chat playback-volume` is loaded at startup and saved
-by the window close handler.
+ChimpFlow normalizes generated speech; MonkeyByte does not apply a second
+loudness pass. The Agent header's speaker popover controls live linear playback
+gain for both read-aloud and voice previews: 100% is unity gain and leaves the
+decoded samples unchanged. Mute sets gain to zero and unmute restores the last
+audible level. `io.github.monkeybyte.chat playback-volume` is loaded at startup
+and saved by the window close handler.
 Read-aloud segments streamed assistant/tell_user sentences FIFO; restored
 history, user messages, tool cards, and status notices are not spoken.
 Dictation inserts text at the input cursor for review and never auto-sends.

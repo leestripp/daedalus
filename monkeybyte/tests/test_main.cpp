@@ -642,55 +642,48 @@ void test_speech_stream() {
     check(stream.take_remainder().empty(), "clear drops stale stream state");
 }
 
-void test_audio_normalisation() {
-    std::cout << "Audio normalisation\n";
+void test_audio_playback_volume() {
+    std::cout << "Audio playback volume\n";
     const auto near = [](float actual, float expected) {
         return std::abs(actual - expected) < 0.0005f;
     };
-    const auto rms = [](const std::vector<float>& samples) {
-        double sum = 0.0;
-        for (const float sample : samples) sum += sample * sample;
-        return std::sqrt(sum / samples.size());
-    };
 
-    std::vector<float> quiet{0.01f, -0.01f};
-    monkeybyte::normalise_playback_samples(quiet);
-    check(near(quiet[0], 0.04f) && near(quiet[1], -0.04f),
-          "quiet voice gain is capped at 4x instead of boosting noise without limit");
+    const std::vector<float> raw{0.01f, -0.01f, 0.05f, -0.05f,
+                                 0.5f, -0.5f, 0.98f, -0.98f};
+    auto samples = raw;
+    monkeybyte::apply_playback_volume(samples, 1.0F);
+    // cppcheck-suppress knownConditionTrueFalse // std::span mutation is opaque to cppcheck
+    check(samples == raw, "100 percent volume preserves every ChimpFlow sample exactly");
 
-    std::vector<float> medium{0.05f, -0.05f};
-    monkeybyte::normalise_playback_samples(medium);
-    check(near(medium[0], 0.12f) && std::abs(rms(medium) - 0.12) < 0.0005,
-          "medium voice reaches the RMS loudness target");
+    monkeybyte::apply_playback_volume(samples, 0.5F);
+    check(std::equal(samples.begin(), samples.end(), raw.begin(),
+                     [&](float actual, float source) {
+                         return near(actual, source * 0.5F);
+                     }),
+          "50 percent volume applies -6.02 dB of amplitude gain");
 
-    std::vector<float> loud{0.5f, -0.5f};
-    monkeybyte::normalise_playback_samples(loud);
-    check(near(loud[0], 0.12f) && std::abs(rms(loud) - 0.12) < 0.0005,
-          "loud voice is attenuated to the same RMS target");
+    samples = raw;
+    monkeybyte::apply_playback_volume(samples, 0.25F);
+    check(std::equal(samples.begin(), samples.end(), raw.begin(),
+                     [&](float actual, float source) {
+                         return near(actual, source * 0.25F);
+                     }),
+          "25 percent volume applies -12.04 dB of amplitude gain");
 
-    std::vector<float> spiky(1024, 0.001f);
-    spiky[0] = 1.0f;
-    monkeybyte::normalise_playback_samples(spiky);
-    check(near(spiky[0], 0.98f) &&
-              std::all_of(spiky.begin(), spiky.end(),
-                          [](float sample) { return std::abs(sample) <= 0.98001f; }),
-          "peak limiter prevents clipping on transient-heavy voices");
+    monkeybyte::apply_playback_volume(samples, 0.0F);
+    check(std::all_of(samples.begin(), samples.end(),
+                      [](float sample) { return sample == 0.0F; }),
+          "zero percent volume is digital silence");
 
-    std::vector<float> silence(8, 0.0f);
-    monkeybyte::normalise_playback_samples(silence);
-    check(std::all_of(silence.begin(), silence.end(),
-                      [](float sample) { return sample == 0.0f; }),
-          "digital silence remains silent");
-
-    std::vector<float> nonfinite{std::numeric_limits<float>::quiet_NaN(),
-                                 std::numeric_limits<float>::infinity(),
-                                 0.05f, -0.05f};
-    monkeybyte::normalise_playback_samples(nonfinite);
-    check(nonfinite[0] == 0.0f && nonfinite[1] == 0.0f &&
-              std::all_of(nonfinite.begin(), nonfinite.end(),
-                          [](float sample) { return std::isfinite(sample); }) &&
-              std::abs(rms(nonfinite) - 0.12) < 0.0005,
-          "non-finite samples are sanitized before gain calculation");
+    samples = raw;
+    monkeybyte::apply_playback_volume(samples, -1.0F);
+    check(std::all_of(samples.begin(), samples.end(),
+                      [](float sample) { return sample == 0.0F; }),
+          "negative gain clamps to silence");
+    samples = raw;
+    monkeybyte::apply_playback_volume(samples, 2.0F);
+    // cppcheck-suppress knownConditionTrueFalse // std::span mutation is opaque to cppcheck
+    check(samples == raw, "excessive gain clamps to unchanged unity playback");
 }
 
 class FakeAudioBackend final : public monkeybyte::AudioBackend {
@@ -2639,7 +2632,7 @@ int main() {
     test_chimpflow_http_contract();
     test_wav_contract();
     test_speech_stream();
-    test_audio_normalisation();
+    test_audio_playback_volume();
     test_chimpflow_voice_service();
     test_settings_store();
     test_mcp_bridge();
