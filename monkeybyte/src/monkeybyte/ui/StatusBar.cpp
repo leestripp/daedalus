@@ -29,6 +29,18 @@ std::string commit_count(unsigned int count) {
 
 } // namespace
 
+std::string format_cache_status(const daedalus::AgentStats& stats) {
+    using Status = daedalus::AgentStats::CacheStatus;
+    if (stats.cache_status == Status::Unavailable) return "cached —";
+    if (stats.cache_status == Status::HitOnly && stats.cached_tokens <= 0) return {};
+    std::string text = "cached " + kformat(stats.cached_tokens) + "/" + kformat(stats.prompt_tokens);
+    if (stats.cache_status == Status::Reported && stats.prompt_tokens > 0) {
+        const int pct = static_cast<int>(100.0 * stats.cached_tokens / stats.prompt_tokens + 0.5);
+        text += " (" + std::to_string(pct) + "%)";
+    }
+    return text;
+}
+
 std::string format_git_status(const GitService::Status& status) {
     std::string text = status.branch;
     if (status.upstream.empty()) {
@@ -118,12 +130,8 @@ void StatusBar::refresh_model_label() {
         } else {
             text += " tok";
         }
-        if (stats_.cached_tokens > 0)
-            // §ContextCache — per LAST response (daedalus resets it from
-            // each response's usage); show cached/prompt so a partial hit
-            // reads as such instead of looking like a reset.
-            text += " · cached " + kformat(stats_.cached_tokens) + "/" +
-                    kformat(stats_.prompt_tokens);
+        if (const auto cache = format_cache_status(stats_); !cache.empty())
+            text += " · " + cache;
         text += " · iter " + std::to_string(stats_.iteration);
         if (stats_.completed_tool_calls > 0 || stats_.failed_tool_calls > 0) {
             text += " · tools " + std::to_string(stats_.completed_tool_calls);

@@ -28,6 +28,10 @@ struct AgentStats {
 
     std::vector<std::string> active_skill_names;
     std::vector<std::string> loaded_mcp_servers;
+
+    // Native Responses distinguishes a reported zero from missing telemetry.
+    enum class CacheStatus { HitOnly, Unavailable, Reported };
+    CacheStatus cache_status = CacheStatus::HitOnly;
 };
 
 }  // namespace daedalus

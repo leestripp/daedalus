@@ -210,6 +210,7 @@ cache management for an agent loop.
 
 | Provider | Mechanism | What the library sends | Hit reporting |
 |----------|-----------|------------------------|---------------|
+| OpenAI Responses / ChatGPT | Automatic prefix caching with a routing hint, not a guaranteed hit. | Main chat sends `prompt_cache_key` (base64url SHA-256 of workspace, agent, session and model when an agent or session is set). No retention override. | `usage.input_tokens_details.cached_tokens` normalized to `prompt_tokens_details.cached_tokens`; `AgentStats::cache_status` distinguishes unavailable from reported zero. |
 | MiniMax | **Automatic** prefix cache (≥ 512 input tokens; prefix order tools → system → messages; load-adjusted expiry). Cache reads bill at ~0.1× input. | Nothing extra — eligibility is automatic. | `usage.prompt_tokens_details.cached_tokens` |
 | Moonshot / Kimi | Automatic cache-hit/miss pricing + **cache affinity key**. On the Kimi Code Plan endpoint (`api.kimi.com/coding`) `prompt_cache_key` is *required* for good hit rates; use a stable per-session value that survives resume. | `prompt_cache_key` = agent name, falling back to `AgentConfig::session_id` (MoonshotPlugin). | top-level `usage.cached_tokens` |
 | LM Studio (local) | Engine-level KV reuse (llama.cpp/MLX) for shared prefixes. No billing — the win is prefill latency. | Nothing extra (plugin strips extension fields); `stream_options.include_usage` **is** sent so token counts flow. | Cache hits not reported; prompt/completion/total tokens are |

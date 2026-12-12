@@ -157,6 +157,13 @@ The side-panel chat is a full agent session, not a one-shot prompt box:
   reading), host tools (web fetch and UI/browser control), and configured MCP
   servers; each group can be disabled in Settings → Agent.
 
+### OpenAI prompt cache
+
+For native OpenAI Responses and ChatGPT, `cached 42k/50k (84%)` means 84%
+of the last request’s input tokens were served from cache. `cached 0/50k (0%)`
+is a reported miss; `cached —` means no measurement is available. Other
+providers, including Strata, keep their existing hit-only display.
+
 ### ChatGPT plan sign-in
 
 Open **Settings → Providers → Continue with ChatGPT** to use an eligible

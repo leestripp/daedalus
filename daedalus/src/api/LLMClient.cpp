@@ -1,4 +1,5 @@
 #include "api/LLMClient.h"
+#include "daedalus/ChatGptOAuth.h"
 #include "api/MiniMaxSseParser.h"   // §BUG-001: exposed for tests
 #include "api/ThinkTagFilter.h"     // inline <think>...</think> stripping
 #include "api/ContextStatus.h"      // §ContextCache: prompt-cache helpers
@@ -982,6 +983,10 @@ LLMClient::ApiResponse LLMClient::make_http_request_with_retry(
 // Without this, the user sees "0/1000000 (0.0%)" even though the LLM
 // is responding - because we never capture the usage field from responses.
 void LLMClient::update_token_usage(const json& response_json) {
+    if (plugin_ && plugin_->uses_responses_api()) {
+        last_cached_tokens_ = 0;
+        cache_reported_ = false;
+    }
     // §Phase 9.10: MiniMax SSE API returns "usage": null on every chunk
     // (confirmed by /tmp/test_sse_raw.py). The non-streaming path gets real
     // counts. Log a warning so operators know why token counts are 0 during
@@ -1012,6 +1017,11 @@ void LLMClient::update_token_usage(const json& response_json) {
         // §ContextCache: provider prompt-cache hit count (both wire
         // shapes folded in daedalus::context_status::extract_cached_tokens).
         last_cached_tokens_ = daedalus::context_status::extract_cached_tokens(usage);
+        if (plugin_ && plugin_->uses_responses_api()) {
+            const auto details = usage.find("prompt_tokens_details");
+            cache_reported_ = details != usage.end() && details->contains("cached_tokens") &&
+                              details->at("cached_tokens").is_number_integer();
+        }
         if (last_cached_tokens_ > 0) {
             LOG_INFO("[LLM] prompt cache hit: " +
                      std::to_string(last_cached_tokens_) + "/" +
@@ -1716,6 +1726,15 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
         pctx.model_name = config_.model_name;
         pctx.provider = config_.provider;
         pctx.base_url = config_.base_url;
+        // §ContextCache: the final Responses payload uses a fresh context.
+        // Hash the scope (base64url SHA-256) rather than sending workspace
+        // paths or host identifiers. MonkeyByte reuses gtk-chat across projects.
+        if (!config_.session_id.empty() || !config_.agent_name.empty()) {
+            const auto scope = json::array({config_.target_directory.generic_string(),
+                config_.agent_name, config_.session_id, config_.model});
+            pctx.cache_key = daedalus::pkce_s256_challenge(
+                scope.dump(-1, ' ', false, json::error_handler_t::replace));
+        }
         pctx.stream = config_.stream;
         pctx.temperature = config_.temperature;
         pctx.thinking_level = config_.thinking_level;
@@ -3750,6 +3769,7 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
     last_total_tokens_ = static_cast<int>(
         estimate_request_tokens(current_tool_definitions_json()));
     last_cached_tokens_ = 0;
+    cache_reported_ = false;
     consecutive_compress_count_ = 0;  // §BUG-COMPRESS-LOOP
 
     AgentState final_state = AgentState::DONE;
@@ -3933,6 +3953,7 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
                 last_total_tokens_ = static_cast<int>(
                     estimate_request_tokens(tool_defs));
                 last_cached_tokens_ = 0;
+                cache_reported_ = false;
                 continue;
             }
             // §BUG-COMPRESS-LOOP: this cycle completed below the threshold —

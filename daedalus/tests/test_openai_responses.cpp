@@ -235,3 +235,24 @@ TEST_CASE("OpenAI providers are built in and force the official endpoint rules")
     CHECK(chatgpt->requires_streaming());
     CHECK(openai->matches("https://api.openai.com"));
 }
+
+TEST_CASE("Native Responses forwards an affinity key without requesting retention") {
+    auto ctx = context();
+    ctx.cache_key = "stable";
+    for (bool plan : {false, true}) {
+        json payload = json::object();
+        OpenAiResponsesCodec::mutate_payload(payload, ctx, plan);
+        CHECK(payload.at("prompt_cache_key") == "stable");
+        CHECK_FALSE(payload.contains("prompt_cache_retention"));
+        CHECK(payload.at("store") == false);
+    }
+}
+
+TEST_CASE("Missing or invalid cache measurements are not reported as misses") {
+    for (const auto& details : json::array({nullptr, json::object(), {{"cached_tokens", nullptr}},
+                                           {{"cached_tokens", -1}}, {{"cached_tokens", 12}}})) {
+        const auto out = OpenAiResponsesCodec::normalize_response({
+            {"usage", {{"input_tokens", 10}, {"input_tokens_details", details}}}});
+        CHECK_FALSE(out.at("usage").contains("prompt_tokens_details"));
+    }
+}

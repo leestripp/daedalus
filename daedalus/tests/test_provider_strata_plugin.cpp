@@ -54,11 +54,15 @@ void test_thinking_levels() {
     daedalus::ProviderChatContext ctx;
     ctx.model_id = "qwen3.8-flash-next-iq3_xxs";
     ctx.stream = true;
+    ctx.cache_key = "gtk-chat";
+    EXPECT(!plugin->uses_responses_api());
     ctx.thinking_level = daedalus::ThinkingLevel::None;
     json payload = {{"stream", true}};
     plugin->mutate_chat_payload(payload, ctx);
     EXPECT(payload["chat_template_kwargs"]["enable_thinking"] == false);
     EXPECT(!payload.contains("reasoning_effort"));
+    EXPECT(!payload.contains("prompt_cache_key"));
+    EXPECT(!payload.contains("prompt_cache_retention"));
     EXPECT(payload["stream_options"]["include_usage"] == true);
 
     ctx.thinking_level = daedalus::ThinkingLevel::Low;

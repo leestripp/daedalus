@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.10.1] — 2026-12-12
+
+- Native OpenAI and ChatGPT chat requests now send a stable, scoped prompt
+  cache key. MonkeyByte distinguishes unavailable cache data, misses and
+  hits with a percentage of input tokens. Strata is unchanged.
+
 ## [1.10.0] — 2026-12-12
 
 ### Added

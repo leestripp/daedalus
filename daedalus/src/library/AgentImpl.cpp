@@ -1155,6 +1155,10 @@ AgentStats AgentImpl::stats() const noexcept
         s.prompt_tokens     = body_->client->get_prompt_tokens();
         s.completion_tokens = body_->client->get_completion_tokens();
         s.cached_tokens     = body_->client->get_cached_tokens();
+        if (body_->client->uses_responses_api()) {
+            s.cache_status = body_->client->cache_reported()
+                ? AgentStats::CacheStatus::Reported : AgentStats::CacheStatus::Unavailable;
+        }
         s.total_tokens      = body_->client->get_total_tokens();
         s.max_context_size  = body_->client->get_max_context_size();
         s.message_count     = body_->client->get_message_count();

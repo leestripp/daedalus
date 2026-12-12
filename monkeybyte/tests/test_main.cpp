@@ -2634,6 +2634,21 @@ void test_version() {
           "title preserves the workspace name");
 }
 
+static void test_cache_status() {
+    using Status = daedalus::AgentStats::CacheStatus;
+    daedalus::AgentStats stats;
+    stats.prompt_tokens = 50000;
+    check(monkeybyte::format_cache_status(stats).empty(), "Strata hides zero hits");
+    stats.cached_tokens = 42000;
+    check(monkeybyte::format_cache_status(stats) == "cached 42k/50k", "Strata unchanged");
+    stats.cache_status = Status::Reported;
+    check(monkeybyte::format_cache_status(stats) == "cached 42k/50k (84%)", "Responses hit");
+    stats.cached_tokens = 0;
+    check(monkeybyte::format_cache_status(stats) == "cached 0/50k (0%)", "Responses miss");
+    stats.cache_status = Status::Unavailable;
+    check(monkeybyte::format_cache_status(stats) == "cached —", "Responses unavailable");
+}
+
 int main() {
     // giomm object wrapping (FileKind content-type queries) needs glibmm
     // initialized; in the app Gtk::Application does this for us.
@@ -2641,6 +2656,7 @@ int main() {
     Gio::init(); // giomm wrap table (GFileInfo, GAppInfo, …)
 
     test_version();
+    test_cache_status();
     test_browser_launcher_contract();
     test_file_service();
     test_git_service();

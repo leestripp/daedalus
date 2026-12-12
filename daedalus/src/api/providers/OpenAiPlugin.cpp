@@ -159,15 +159,17 @@ json normalized_usage(const json& response) {
     if (usage.contains("input_tokens_details") || usage.contains("prompt_tokens_details")) {
         const auto details = usage.contains("input_tokens_details")
             ? usage["input_tokens_details"] : usage["prompt_tokens_details"];
-        out["prompt_tokens_details"] = {
-            {"cached_tokens", details.value("cached_tokens", 0)}
-        };
+        const auto cached = details.find("cached_tokens");
+        if (cached != details.end() && cached->is_number_integer() && *cached >= 0 &&
+            *cached <= prompt) {
+            out["prompt_tokens_details"] = {{"cached_tokens", *cached}};
+        }
     }
     if (usage.contains("output_tokens_details") || usage.contains("completion_tokens_details")) {
         const auto details = usage.contains("output_tokens_details")
             ? usage["output_tokens_details"] : usage["completion_tokens_details"];
         out["completion_tokens_details"] = {
-            {"reasoning_tokens", details.value("reasoning_tokens", 0)}
+            {"reasoning_tokens", details.is_object() ? details.value("reasoning_tokens", 0) : 0}
         };
     }
     return out;
@@ -270,7 +272,6 @@ void OpenAiResponsesCodec::mutate_payload(json& payload,
         payload.erase("temperature");
         payload.erase("top_p");
         payload.erase("metadata");
-        payload.erase("prompt_cache_key");
         payload.erase("prompt_cache_retention");
         payload.erase("previous_response_id");
         payload.erase("user");
@@ -281,6 +282,8 @@ void OpenAiResponsesCodec::mutate_payload(json& payload,
         }
         payload.erase("max_completion_tokens");
     }
+    if (!ctx.cache_key.empty()) payload["prompt_cache_key"] = ctx.cache_key;
+    else if (chatgpt_plan) payload.erase("prompt_cache_key");
     payload.erase("stream_options");
     payload["store"] = false;
     payload["stream"] = chatgpt_plan || ctx.stream;

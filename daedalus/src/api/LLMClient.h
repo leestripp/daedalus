@@ -158,6 +158,7 @@ private:
     // §ContextCache: prompt tokens served from the provider's server-side
     // context cache on the last response (0 = miss / unsupported).
     int last_cached_tokens_ = 0;
+    bool cache_reported_ = false;
 
     // §B32: suppresses duplicate "no usage" warnings per turn.
     bool warned_no_usage_this_turn_ = false;
@@ -638,6 +639,8 @@ public:
     // counter: Moonshot's top-level usage.cached_tokens and the
     // OpenAI-style usage.prompt_tokens_details.cached_tokens (MiniMax).
     int get_cached_tokens() const { return last_cached_tokens_; }
+    bool uses_responses_api() const { return plugin_ && plugin_->uses_responses_api(); }
+    bool cache_reported() const { return cache_reported_; }
     int get_max_context_size() const {
         if (messages_) {
             return static_cast<int>(messages_->get_config().max_context_size);

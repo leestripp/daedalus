@@ -95,10 +95,14 @@ private:
                 "event: response.output_text.delta\n"
                 "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n";
             if (complete_) {
-                const json response = {{"id", "resp-1"}, {"model", "gpt-test"}, {"status", "completed"}, {"error", nullptr},
+                json response = {{"id", "resp-1"}, {"model", "gpt-test"}, {"status", "completed"}, {"error", nullptr},
                     {"output", json::array({{{"type", "message"}, {"content", json::array({
                         {{"type", "output_text"}, {"text", "hello"}}})}}})},
                     {"usage", {{"input_tokens", 10}, {"output_tokens", 1}, {"total_tokens", 11}}}};
+                const auto count = requests().size();
+                if (count <= 2) {
+                    response["usage"]["input_tokens_details"]["cached_tokens"] = count == 1 ? 0 : 8;
+                }
                 events += "event: response.completed\ndata: " +
                     json{{"type", "response.completed"}, {"response", response}}.dump() + "\n\n";
             }
@@ -202,4 +206,29 @@ TEST_CASE("Interrupted ChatGPT stream errors without non-streaming retry") {
     CHECK(server.requests().size() == 1);
     REQUIRE_FALSE(sink->errors.empty());
     CHECK(sink->errors.back().find("does not allow non-streaming fallback") != std::string::npos);
+}
+
+TEST_CASE("ChatGPT keeps cache affinity and distinguishes miss, hit and missing usage details") {
+    Scratch scratch("affinity");
+    SseServer server;
+    auto cfg = config(scratch, server);
+    cfg.session_id = "private-session";
+    LLMClient client(cfg);
+    client.set_sink(std::make_shared<daedalus::AgentSink>());
+    client.initialize();
+    std::string key;
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(client.run_one_turn("hello") == AgentState::DONE);
+        CHECK(client.cache_reported() == (i < 2));
+        CHECK(client.get_cached_tokens() == (i == 1 ? 8 : 0));
+        const auto requests = server.requests();
+        REQUIRE(requests.size() == static_cast<std::size_t>(i + 1));
+        const auto& raw = requests.back().second;
+        const auto body = json::parse(raw.substr(raw.find("\r\n\r\n") + 4));
+        const auto current = body.at("prompt_cache_key").get<std::string>();
+        REQUIRE(current.size() == 43);
+        CHECK(current.find(cfg.session_id) == std::string::npos);
+        if (i == 0) key = current;
+        CHECK(current == key);
+    }
 }
