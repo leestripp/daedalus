@@ -277,6 +277,9 @@ inline void print_help(const char* program_name) {
     std::cout << "  --acp-url URL       Deprecated alias for --a2a-url\n";
     std::cout << "  --acp-agent         Deprecated alias for --a2a-agent\n";
     std::cout << "\nArguments:\n";
+    std::cout << "  --chatgpt-login   Sign in a new ChatGPT account with official OAuth\n";
+    std::cout << "  --chatgpt-reauth ID  Reauthorize a saved ChatGPT account\n";
+    std::cout << "  --chatgpt-logout ID  Revoke and clear a saved account's tokens\n";
     std::cout << "  directory       Target project directory (default: .)\n";
     std::cout << "\nIn-session commands:\n";
     std::cout << "  /quit, /exit           Exit\n";
@@ -292,6 +295,9 @@ inline void print_help(const char* program_name) {
     std::cout << "                           optional plugin (auto-detected when omitted)\n";
     std::cout << "  /provider-delete NAME|#  Delete a provider by name or index\n";
     std::cout << "  /provider NAME|#       Switch to provider by name or index\n";
+    std::cout << "  /chatgpt               List saved ChatGPT accounts\n";
+    std::cout << "  /chatgpt-login [ID]    Official browser sign-in; reconnect ID when given\n";
+    std::cout << "  /chatgpt-logout ID     Revoke and clear local ChatGPT tokens\n";
     std::cout << "  /models                Discover models for current provider\n";
     std::cout << "                         (falls back to that provider's configured models\n";
     std::cout << "                         if it has no /v1/models endpoint)\n";
@@ -397,6 +403,9 @@ struct CliArgs {
     // §Task B4 (CodeMax.md §16): --discover-models NAME queries the
     // provider's /v1/models endpoint for the configured model NAME and
     // exits. Like --model-list, this short-circuits before Agent init.
+    bool        chatgpt_login = false;
+    bool        chatgpt_logout = false;
+    std::string chatgpt_account_id;
     bool        discover_models_only = false;
     std::string discover_model_name;
     bool        stream_enabled      = true;
@@ -430,6 +439,19 @@ inline CliArgs parse_cli_args(int argc, char* argv[]) {
         else if (arg == "--no-memory")       args.no_memory = true;
         else if (arg == "--clear-memory")    args.clear_memory_flag = true;
         else if (arg == "--model-list")     args.model_list_only = true;
+        else if (arg == "--chatgpt-login")  args.chatgpt_login = true;
+        else if (arg == "--chatgpt-reauth") {
+            if (i + 1 < argc) {
+                args.chatgpt_login = true;
+                args.chatgpt_account_id = argv[++i];
+            } else { std::cerr << "Error: --chatgpt-reauth requires an account ID\n"; std::exit(1); }
+        }
+        else if (arg == "--chatgpt-logout") {
+            if (i + 1 < argc) {
+                args.chatgpt_logout = true;
+                args.chatgpt_account_id = argv[++i];
+            } else { std::cerr << "Error: --chatgpt-logout requires an account ID\n"; std::exit(1); }
+        }
         else if (arg == "--discover-models") {
             // §Task B4 (CodeMax.md §16): --discover-models NAME
             if (i + 1 < argc) {

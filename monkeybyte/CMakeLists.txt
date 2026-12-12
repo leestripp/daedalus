@@ -134,6 +134,8 @@ install(CODE "execute_process(COMMAND \"${GLIB_COMPILE_SCHEMAS}\"
 enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
 list(REMOVE_ITEM TEST_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/browser_launcher_tests.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/chatgpt_status_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/conversation_view_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_tests.cpp)
 if(TEST_SOURCES)
@@ -143,6 +145,18 @@ if(TEST_SOURCES)
   # §Monorepo (2026-09-24): "app" label for `ctest -L app` slices.
   set_tests_properties(unit_tests PROPERTIES LABELS app TIMEOUT 60)
 endif()
+
+# Persisted ChatGPT connection state shown by the Providers panel.
+add_executable(chatgpt_status_tests tests/chatgpt_status_tests.cpp)
+target_link_libraries(chatgpt_status_tests PRIVATE ${MONKEYBYTE_CORE_LIB})
+add_test(NAME chatgpt_status_tests COMMAND chatgpt_status_tests)
+set_tests_properties(chatgpt_status_tests PROPERTIES LABELS app TIMEOUT 20)
+
+# Real asynchronous OpenURI portal transport, against a private fake bus.
+add_executable(browser_launcher_tests tests/browser_launcher_tests.cpp)
+target_link_libraries(browser_launcher_tests PRIVATE ${MONKEYBYTE_CORE_LIB})
+add_test(NAME browser_launcher_tests COMMAND browser_launcher_tests)
+set_tests_properties(browser_launcher_tests PROPERTIES LABELS app TIMEOUT 20)
 
 # Real-display virtualization, scrolling and panel-region geometry tests.
 find_program(XVFB_EXECUTABLE Xvfb)

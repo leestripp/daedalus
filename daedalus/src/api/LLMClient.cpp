@@ -311,6 +311,8 @@ LLMClient::LLMClient(const AppConfig& config, daedalus::SettingsStore* settings_
     // config. Falls back to the OpenAI-compatible default when the
     // provider label/host names no registered plugin.
     plugin_ = resolve_provider_plugin(config_);
+    if (plugin_->uses_responses_api()) config_.chat_endpoint = plugin_->chat_endpoint();
+    if (plugin_->requires_streaming()) config_.stream = true;
     LOG_INFO(std::string("[ProviderPlugin] active plugin: ") + plugin_->name() +
              " (provider='" + config_.provider + "', model='" + config_.model + "')");
 
@@ -404,11 +406,21 @@ LLMClient::LLMClient(const AppConfig& config, daedalus::SettingsStore* settings_
                 pctx.model_name = config_.model_name;
                 pctx.provider = config_.provider;
                 pctx.base_url = config_.base_url;
-                pctx.stream = false;
+                pctx.stream = plugin_->requires_streaming();
                 pctx.one_shot = true;
                 pctx.temperature = config_.temperature;
                 pctx.thinking_level = config_.thinking_level;
                 plugin_->mutate_chat_payload(payload, pctx);
+            };
+        messages_config.create_compression_stream_parser =
+            [this]() { return plugin_->create_stream_parser({}); };
+        messages_config.normalize_compression_response =
+            [this](const json& response) {
+                return plugin_->normalize_chat_response(response);
+            };
+        messages_config.compression_bearer_token =
+            [this](std::string_view configured) {
+                return plugin_->bearer_token(configured);
             };
 
         // §Phase 8.8 / §Phase 16: resolve the per-agent namespace dir.
@@ -435,11 +447,21 @@ LLMClient::LLMClient(const AppConfig& config, daedalus::SettingsStore* settings_
                 pctx.model_name = config_.model_name;
                 pctx.provider = config_.provider;
                 pctx.base_url = config_.base_url;
-                pctx.stream = false;
+                pctx.stream = plugin_->requires_streaming();
                 pctx.one_shot = true;
                 pctx.temperature = config_.temperature;
                 pctx.thinking_level = config_.thinking_level;
                 plugin_->mutate_chat_payload(payload, pctx);
+            };
+        messages_config.create_compression_stream_parser =
+            [this]() { return plugin_->create_stream_parser({}); };
+        messages_config.normalize_compression_response =
+            [this](const json& response) {
+                return plugin_->normalize_chat_response(response);
+            };
+        messages_config.compression_bearer_token =
+            [this](std::string_view configured) {
+                return plugin_->bearer_token(configured);
             };
         messages_ = std::make_unique<Messages>(
             daedalus::resolve_agent_dir(config.target_directory, config.agent_name),
@@ -514,6 +536,8 @@ void LLMClient::set_config(const AppConfig& config) {
     config_ = config;
     // §ProviderPlugins: a model switch may cross providers — re-resolve.
     plugin_ = resolve_provider_plugin(config_);
+    if (plugin_->uses_responses_api()) config_.chat_endpoint = plugin_->chat_endpoint();
+    if (plugin_->requires_streaming()) config_.stream = true;
     LOG_INFO(std::string("[ProviderPlugin] active plugin: ") + plugin_->name() +
              " (provider='" + config_.provider + "', model='" + config_.model + "')");
     if (!messages_) return;
@@ -599,6 +623,7 @@ std::future<LLMClient::ApiResponse> LLMClient::make_api_request_async(
             int max_retries = server_error_settings.max_retries_per_call;
             int wait_time = server_error_settings.initial_wait_seconds;
             bool last_attempt_was_transport = false;  // §B14 fix
+            bool oauth_refresh_retried = false;
             ApiResponse last_response;
 
             for (int attempt = 1; attempt <= max_retries; ++attempt) {
@@ -626,7 +651,9 @@ std::future<LLMClient::ApiResponse> LLMClient::make_api_request_async(
                     req.headers.push_back("Accept: application/json");
                 }
                 if (!config_.api_key.empty()) {
-                    req.bearer_token = config_.api_key;
+                    auto token = plugin_->bearer_token(config_.api_key);
+                    if (!token) throw std::runtime_error(token.error());
+                    req.bearer_token = std::move(*token);
                 }
                 req.timeout_seconds = 900;  // 15 minutes
                 req.follow_redirects = true;
@@ -650,6 +677,11 @@ std::future<LLMClient::ApiResponse> LLMClient::make_api_request_async(
                         }
                         return last_response;  // Success
                     } else if (code == 401) {
+                        if (!oauth_refresh_retried &&
+                            plugin_->refresh_bearer_token(config_.api_key, req.bearer_token)) {
+                            oauth_refresh_retried = true;
+                            continue;
+                        }
                         // Auth failure: never retry. The body (now preserved
                         // even in streaming mode) is returned so the
                         // downstream status-first handler can surface the
@@ -779,6 +811,7 @@ LLMClient::ApiResponse LLMClient::make_http_request_with_retry(
 
     int attempt = 0;
     int wait_time = server_error_settings.initial_wait_seconds;
+    bool oauth_refresh_retried = false;
 
     while (attempt < max_retries) {
         attempt++;
@@ -792,14 +825,20 @@ LLMClient::ApiResponse LLMClient::make_http_request_with_retry(
         req.body(payload);
         req.header("Content-Type", "application/json");
         req.header("Accept",       "application/json");
+        std::string bearer;
         if (!config_.api_key.empty()) {
+            auto token = plugin_->bearer_token(config_.api_key);
+            if (!token) throw std::runtime_error(token.error());
+            bearer = std::move(*token);
+        }
+        if (!bearer.empty()) {
             // OmniNet::HTTP::ClientRequest::header() expects JUST the
             // header value (the library prepends "name: " itself).
             // Previously this passed "Authorization: Bearer XXX" as
             // the value, producing an invalid HTTP header
             // ("Authorization: Authorization: Bearer XXX") and
             // triggering MiniMax's `authorized_error` (401).
-            req.header("Authorization", "Bearer " + config_.api_key);
+            req.header("Authorization", "Bearer " + bearer);
         }
 
         OmniNet::HTTP::ClientConfig cfg;
@@ -832,6 +871,11 @@ LLMClient::ApiResponse LLMClient::make_http_request_with_retry(
                 if (sink_) sink_->on_llm_response_started();
                 break; // Success
             } else if (code == 401) {
+                if (!oauth_refresh_retried &&
+                    plugin_->refresh_bearer_token(config_.api_key, bearer)) {
+                    oauth_refresh_retried = true;
+                    continue;
+                }
                 // Don't retry on authentication errors - they won't succeed
                 if (sink_) {
                     std::ostringstream e401;
@@ -1466,7 +1510,9 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
         pctx.stream      = config_.stream;
         pctx.temperature = config_.temperature;
         pctx.thinking_level = config_.thinking_level;
-        plugin_->mutate_chat_payload(request_payload, pctx);
+        if (!plugin_->uses_responses_api()) {
+            plugin_->mutate_chat_payload(request_payload, pctx);
+        }
     }
 
     // Validate JSON serialization before sending.
@@ -1490,16 +1536,17 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
     // Verify payload can be parsed back (catch JSON corruption)
     try {
         json parsed_verify = json::parse(payload_str);
-        if (!parsed_verify.contains("messages") || !parsed_verify["messages"].is_array()) {
-            LOG_ERROR("JSON validation failed: messages array missing or invalid");
+        const char* history_key = "messages";
+        if (!parsed_verify.contains(history_key) || !parsed_verify[history_key].is_array()) {
+            LOG_ERROR(std::string("JSON validation failed: ") + history_key + " array missing or invalid");
             emit_error(daedalus::ErrorKind::Internal,
-                       "JSON validation failed: messages array missing or invalid",
+                       std::string("JSON validation failed: ") + history_key + " array missing or invalid",
                        /*will_retry=*/false);
             return AgentState::DONE;
         }
         
         // Validate each tool_call's arguments are valid JSON
-        auto& msgs = parsed_verify["messages"];
+        auto& msgs = parsed_verify[history_key];
         for (size_t i = 0; i < msgs.size(); i++) {
             auto& msg = msgs[i];
             if (msg.value("role", "") == "assistant" && msg.contains("tool_calls")) {
@@ -1657,6 +1704,22 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                 "image was not sent.");
         }
         pending_images_.clear();
+    }
+
+    // Responses input must be rebuilt only after the final wire-render and
+    // request-only image message have been appended. Earlier temporary
+    // `messages` assignments above intentionally support the existing
+    // sanitize/truncate pipeline for both wire dialects.
+    if (plugin_->uses_responses_api()) {
+        daedalus::ProviderChatContext pctx;
+        pctx.model_id = config_.model;
+        pctx.model_name = config_.model_name;
+        pctx.provider = config_.provider;
+        pctx.base_url = config_.base_url;
+        pctx.stream = config_.stream;
+        pctx.temperature = config_.temperature;
+        pctx.thinking_level = config_.thinking_level;
+        plugin_->mutate_chat_payload(request_payload, pctx);
     }
 
     // Reset cancellation flag
@@ -1889,6 +1952,12 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                 // §SYNC-FALLBACK-STREAM (2026-08-01): the sync fallback
                 // cannot consume SSE — force a buffered response or the
                 // server streams "data: ..." and json::parse fails on 'd'.
+                if (plugin_->requires_streaming()) {
+                    emit_error(daedalus::ErrorKind::Parse,
+                               "Responses stream did not complete; this provider does not allow non-streaming fallback",
+                               false);
+                    return AgentState::DONE;
+                }
                 json sync_payload = request_payload;
                 sync_payload["stream"] = false;
                 sync_payload.erase("stream_options");
@@ -1915,7 +1984,7 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
         }
 
         try {
-            response_json = json::parse(response_body);
+            response_json = plugin_->normalize_chat_response(json::parse(response_body));
             parse_success = true;
             break;  // Success, continue processing
         } catch (const json::parse_error& e) {
@@ -1934,6 +2003,12 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                 // Try to get a fresh response from the API (non-streaming fallback)
                 try {
                     // §SYNC-FALLBACK-STREAM: see above — force stream off.
+                    if (plugin_->requires_streaming()) {
+                        emit_error(daedalus::ErrorKind::Parse,
+                                   "Responses stream did not complete; this provider does not allow non-streaming fallback",
+                                   false);
+                        return AgentState::DONE;
+                    }
                     json sync_payload = request_payload;
                     sync_payload["stream"] = false;
                     sync_payload.erase("stream_options");
@@ -2091,6 +2166,12 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
             
             try {
                 // §SYNC-FALLBACK-STREAM: see above — force stream off.
+                if (plugin_->requires_streaming()) {
+                    emit_error(daedalus::ErrorKind::Parse,
+                               "Responses stream did not complete; this provider does not allow non-streaming fallback",
+                               false);
+                    return AgentState::DONE;
+                }
                 json sync_payload = request_payload;
                 sync_payload["stream"] = false;
                 sync_payload.erase("stream_options");
@@ -2105,7 +2186,7 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                     } else if (!fb_err_json.is_null()) {
                         response_json = std::move(fb_err_json);
                     } else {
-                        response_json = json::parse(response_body);
+                        response_json = plugin_->normalize_chat_response(json::parse(response_body));
                     }
                 }
 
@@ -2271,6 +2352,12 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
             
             try {
                 // §SYNC-FALLBACK-STREAM: see above — force stream off.
+                if (plugin_->requires_streaming()) {
+                    emit_error(daedalus::ErrorKind::Parse,
+                               "Responses stream did not complete; this provider does not allow non-streaming fallback",
+                               false);
+                    return AgentState::DONE;
+                }
                 json sync_payload = request_payload;
                 sync_payload["stream"] = false;
                 sync_payload.erase("stream_options");
@@ -2285,7 +2372,7 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                     } else if (!fb_err_json.is_null()) {
                         response_json = std::move(fb_err_json);
                     } else {
-                        response_json = json::parse(response_body);
+                        response_json = plugin_->normalize_chat_response(json::parse(response_body));
                     }
                 }
                 

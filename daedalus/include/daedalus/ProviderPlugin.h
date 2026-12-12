@@ -21,6 +21,7 @@
  */
 #pragma once
 
+#include <expected>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -131,6 +132,28 @@ public:
     /// False for providers that need no API key (e.g. local LM Studio).
     virtual bool requires_auth() const;
 
+    /// Resolve the bearer credential for one request. Ordinary providers
+    /// return configured_api_key unchanged. OAuth-backed providers may
+    /// refresh and return a short-lived access token; an error explains
+    /// why authentication must be repaired before dispatch.
+    virtual std::expected<std::string, std::string>
+        bearer_token(std::string_view configured_api_key) const;
+
+    /// Handle a confirmed HTTP 401. `rejected_token` is the access token
+    /// used by that request, allowing a credential store to reuse a token
+    /// another process/thread already refreshed instead of rotating twice.
+    /// Return true only when exactly one retry is safe. Default: false.
+    virtual bool refresh_bearer_token(std::string_view configured_api_key,
+                                      std::string_view rejected_token);
+
+    /// True when the provider accepts only streaming Responses requests.
+    virtual bool requires_streaming() const;
+
+    /// True when chat payloads use OpenAI Responses `input` items rather
+    /// than Chat Completions `messages`. Used by request validation and
+    /// buffered-response normalization.
+    virtual bool uses_responses_api() const;
+
     // -- Model knowledge -----------------------------------------------------
 
     /// Static model table. Empty means "discovery is the source of
@@ -164,6 +187,12 @@ public:
     /// (reasoning-field preservation, single-system-message rules).
     /// Default: no-op.
     virtual void sanitize_history(nlohmann::json& messages) const;
+
+    /// Normalize a buffered provider response to the classic
+    /// choices[0].message shape consumed by the agent loop. Default:
+    /// identity. Responses providers override this for non-streaming calls.
+    virtual nlohmann::json
+        normalize_chat_response(const nlohmann::json& response) const;
 
     // -- Streaming -----------------------------------------------------------
 

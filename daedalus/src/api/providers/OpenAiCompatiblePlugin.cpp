@@ -23,6 +23,15 @@ std::string ProviderPlugin::chat_endpoint() const { return "/v1/chat/completions
 std::string ProviderPlugin::models_endpoint() const { return "/v1/models"; }
 bool ProviderPlugin::requires_auth() const { return true; }
 
+std::expected<std::string, std::string>
+ProviderPlugin::bearer_token(std::string_view configured_api_key) const {
+    return std::string(configured_api_key);
+}
+
+bool ProviderPlugin::refresh_bearer_token(std::string_view, std::string_view) { return false; }
+bool ProviderPlugin::requires_streaming() const { return false; }
+bool ProviderPlugin::uses_responses_api() const { return false; }
+
 std::vector<ProviderModelInfo> ProviderPlugin::known_models() const { return {}; }
 int64_t ProviderPlugin::context_size_for(std::string_view) const { return 0; }
 
@@ -32,6 +41,11 @@ void ProviderPlugin::mutate_chat_payload(nlohmann::json&,
 double ProviderPlugin::clamp_temperature(std::string_view, double t) const { return t; }
 
 void ProviderPlugin::sanitize_history(nlohmann::json&) const {}
+
+nlohmann::json ProviderPlugin::normalize_chat_response(
+    const nlohmann::json& response) const {
+    return response;
+}
 
 std::unique_ptr<ProviderStreamParser>
 ProviderPlugin::create_stream_parser(std::weak_ptr<AgentSink>) const { return nullptr; }

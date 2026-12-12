@@ -93,11 +93,49 @@ changes must land in the repo. In the monorepo that just means committing
 both sides together; the superbuild always builds hosts against the
 in-tree library.
 
-**Static-link gotcha:** `libdaedalus.a` does not propagate its PRIVATE
-dependencies through plain `.a` linking, so hosts explicitly link
-daedalus's transitive system libs (OpenSSL, libpng, libjpeg, poppler-cpp,
-sqlite3). When you add a new system dependency inside daedalus, expect
-matching `target_link_libraries` updates in **both** hosts.
+### Link targets and runtime entry points
+
+| Host | CMake link path | Where to trace a turn |
+|------|-----------------|-----------------------|
+| Icarus REPL | `icarus → daedalus` | `icarus/src/main.cpp` drives the agent with `ConsoleAgentSink` |
+| Icarus A2A | Same executable | `icarus/src/a2a_agent.cpp` uses `A2aAgentSink` and the library's A2A server |
+| MonkeyByte | `monkeybyte → monkeybyte_core → daedalus` | `monkeybyte/src/monkeybyte/ui/chat/ChatController.cpp` drives the worker and defines `PanelSink` |
+
+Follow `submit_user_message()` and `run_one_turn()` through
+`daedalus/src/library/Agent.cpp` into `AgentImpl.cpp`. Keep shared turn
+behaviour in the library and presentation in each host's sink.
+
+Link the CMake target when adding a consumer. CMake carries the static
+library's link requirements to the final executable. A bare `libdaedalus.a`
+has no dependency metadata. Icarus also lists several system libraries
+explicitly. After changing dependencies, check both executable link lines.
+
+### OmniNet ownership and integration
+
+OmniNet is our separately maintained C++ networking library. Its source,
+tests and releases live in [leestripp/omninet](https://gitlab.com/leestripp/omninet).
+Make reusable transport changes there. Keep provider protocols, retry policy
+and A2A behaviour in Daedalus.
+
+- The root and library share `daedalus/cmake/FetchOmniNet.cmake`, which tracks
+  `main`. `daedalus/CMakeLists.txt` populates it once and links the static
+  `OmniNet` target publicly via `BUILD_INTERFACE`. Both hosts inherit it.
+  Consumers of the installed export must supply OmniNet separately.
+- For HTTP and streaming, start at `daedalus/src/api/HttpSession.cpp`.
+  The A2A client uses that wrapper. The A2A server uses OmniNet directly,
+  as do MonkeyByte's `backend/WebFetch.cpp` and `http/ControlServer.cpp`
+  under `monkeybyte/src/monkeybyte/`.
+- Header changes can affect both hosts even outside networking.
+  `daedalus/include/daedalus/settings.h` includes OmniNet's `<db/Database.h>`.
+- To test a separate checkout, configure from the monorepo root with
+  `cmake -S . -B build -DOMNINET_LOCAL=/absolute/path/to/omninet`.
+  Confirm the “Using local OmniNet” message. An invalid path falls back to
+  fetching. Return to the default with `cmake -S . -B build -UOMNINET_LOCAL`.
+- The local override skips the configure-time fixes for OmniNet's
+  `tools/tools_common/{colors,table}.cpp`. Keep durable fixes in the OmniNet
+  repository. Treat `build/_deps/omninet-src/` as disposable build input.
+  Daedalus disables OmniNet's tests, tools, demos and installation. Run
+  OmniNet's own suite in its repository for changes to that library.
 
 ## Shared runtime state (important)
 
@@ -107,6 +145,7 @@ daedalus's **user-tier store**:
 | Path | Shared by | Contents |
 |------|-----------|----------|
 | `$XDG_DATA_HOME/daedalus/daedalus.db` | both hosts | Providers, models, MCP servers, encrypted vault, brain index (FTS5), tuning limits |
+| `$XDG_DATA_HOME/daedalus/chatgpt/` | both hosts | Owner-only (`0700`/`0600`) ChatGPT OAuth account mappings and token files; provider rows contain only `chatgpt-oauth:` references — never copy these into workspaces, logs, or transcripts |
 | `$XDG_DATA_HOME/daedalus/brain/` | both hosts | §SECOND-BRAIN: global markdown knowledge base (PARA folders; `brain` tool) — source of truth, safe to edit by hand |
 | `$XDG_CONFIG_HOME/daedalus/vault.key` | both hosts | Vault master key |
 | `$XDG_DATA_HOME/daedalus/skills/` | both hosts | User-global skills |
@@ -165,6 +204,9 @@ ctest --test-dir build --output-on-failure   # all suites, one run
 ctest --test-dir build -L lib       # or cli / app slices
 cmake --build build --target static_analysis  # cppcheck umbrella
 ```
+
+When MonkeyByte is enabled, its own configure step also requires libcurl,
+SQLite and PipeWire development packages, plus md4c-html at link time.
 
 Per-component test notes: daedalus is a doctest suite (100+ test binaries;
 live-LLM tests skipped unless `DAEDALUS_RUN_LIVE_LLM_TESTS=1`); icarus
@@ -307,7 +349,7 @@ into `build/_deps/` on first build.
 | `src/library` | `Agent*.cpp`, `paths.cpp`, `project_paths.cpp`, ... | Public facade and PIMPL internals |
 | `src/library/a2a` | `A2aClient.cpp`, `A2aServer.cpp` | A2A (Agent2Agent Protocol) HTTP+JSON client + server |
 | `src/core` | `SettingsStore.cpp`, `SecondBrain.cpp`, `InterprocessLock.cpp`, `Messages.cpp`, `Logger.cpp`, ... | Settings, global brain + process locking, persistence, logging, compression, metrics |
-| `src/api` | `LLMClient.cpp`, `HttpSession.cpp`, `providers/*.cpp` | Provider-agnostic HTTP/SSE chat client + provider plugins (`ProviderPlugin` hook implementations: OpenAI-compatible default, MiniMax, Moonshot, LM Studio; see `docs/provider-plugins.md`) + prompt-cache helpers (`ContextStatus.h`, §ContextCache) |
+| `src/api` | `LLMClient.cpp`, `HttpSession.cpp`, `providers/*.cpp` | Provider-agnostic HTTP/SSE chat client + provider plugins (`ProviderPlugin` hook implementations: OpenAI Responses (API key + official ChatGPT-plan OAuth), OpenAI-compatible default, MiniMax, Moonshot, LM Studio; see `docs/provider-plugins.md`) + prompt-cache helpers (`ContextStatus.h`, §ContextCache) |
 | `src/tools` | `ToolFactory.cpp`, `BashTool.cpp`, `SkillTool.cpp`, `MemoryTool.cpp`, `WebSearchTool.cpp`, `VaultTool.cpp`, `BrainTool.cpp`, `PDFTool.cpp` (read_pdf, §PDF-CORE), ... | Core tool implementations registered by default |
 | `demos/example-tools` | `GitTool.cpp`, `NetworkTool.cpp`, `SearchTool.cpp` (grep/wiki), `SystemInfoTool.cpp`, `BackgroundTool.cpp`, ... | Optional example / reference tool implementations |
 | `src/mcp` | `McpClient.cpp`, `McpServerManager.cpp`, `StdioMcpTransport.cpp`, `HttpMcpTransport.cpp` | MCP server integration |
@@ -642,7 +684,8 @@ Other notable features:
 - MCP support — connects to MCP servers for additional tool access.
 - Provider plugins (daedalus §ProviderPlugins) — per-provider behavior
   (payload shaping, temperature clamps, auth-less local servers, SSE
-  dialects) via built-in `openai-compatible`/`minimax`/`moonshot`/
+  dialects) via built-in `openai`/`openai-chatgpt`/
+  `openai-compatible`/`minimax`/`moonshot`/
   `lmstudio` plugins, auto-detected from the provider host or pinned with
   `/provider-add ... [plugin]` / the settings TUI plugin field.
 - Context caching (daedalus §ContextCache) — server-side prompt cache keys
@@ -700,8 +743,8 @@ static C library. **FTXUI** (pinned to `v7.0.1`) is fetched for the embedded
 settings TUI: the tab sources from daedalus's
 `demos/daedalus-settings-tui/` (all except its `main.cpp`) are compiled
 straight into the icarus binary so bare `/settings` can open the TUI
-in-process. In the monorepo superbuild, daedalus demos are disabled, so
-the standalone settings-TUI demo executable is not built. The Models tab's text thinking dropdown
+in-process. The root superbuild enables daedalus demos and tests by default.
+Icarus builds its embedded TUI even with `DAEDALUS_BUILD_DEMOS=OFF`. The Models tab's text thinking dropdown
 persists a generic `thinking_level` kv row — a host-side convention
 daedalus never reads itself; icarus honors it by re-applying the level at
 startup, via `/level`, and when the TUI closes. Its separate image thinking
@@ -782,8 +825,8 @@ Notes for adding tests:
   (they would kill the test runner).
 - UI (`AnsiRenderer`, `StatusHud`, spinner) and A2A code are still
   untested — the obvious next coverage targets.
-- Dependencies (daedalus, OmniNet) ship and run their own tests upstream;
-  they are neither run nor duplicated here.
+- The root CTest run includes Daedalus tests under label `lib`. Use
+  `-L cli` for Icarus alone. OmniNet tests run separately.
 
 #### Static analysis
 
@@ -1246,7 +1289,7 @@ Core loop: the user picks a workspace folder, edits files in a
 GtkSourceView editor, and talks to an LLM agent in a side chat panel. The
 agent backend is the **daedalus** agent library (linked in-tree in the
 monorepo superbuild; standalone MonkeyByte builds fetch it from GitLab via
-CMake FetchContent). daedalus in turn fetches **OmniNet**, an HTTP library.
+CMake FetchContent). Both hosts inherit our OmniNet networking library through daedalus.
 LLM providers are configured through an OpenAI-compatible chat API
 (base URL + endpoint + model name + API key per provider).
 LLM API requests identify the client via `AgentConfig::user_agent`, set to
@@ -1282,8 +1325,8 @@ center → Chat panel docked right → Status Bar at the bottom.
   **daedalus's** store (`$XDG_DATA_HOME/daedalus/daedalus.db`): shared
   `ProviderConfig` (host/key/endpoints + a `plugin` column selecting a
   daedalus provider plugin — empty = auto-detect from name/host, daedalus
-  §ProviderPlugins; built-ins `openai-compatible`, `minimax`, `moonshot`,
-  `lmstudio` — configured once) + `ModelConfig`
+  §ProviderPlugins; built-ins `openai`, `openai-chatgpt`,
+  `openai-compatible`, `minimax`, `moonshot`, `lmstudio` — configured once) + `ModelConfig`
   referencing a provider by name — the registry the agent resolves models
   from. MCP servers live there too, as do agent tuning limits (max
   iterations, tool-result/request/response sizes); the Settings →
@@ -1304,9 +1347,8 @@ center → Chat panel docked right → Status Bar at the bottom.
   because dconf does not persist in every environment (e.g. containers
   sharing a foreign session bus).
 - **JSON:** nlohmann_json (≥ 3.11).
-- **Agent:** `daedalus` static library (FetchContent from
-  `https://gitlab.com/leestripp/daedalus.git`, tag `main`, demos/tests off,
-  `EXCLUDE_FROM_ALL`). First configure needs network access.
+- **Agent:** `monkeybyte_core` links the in-tree static `daedalus` target
+  publicly. Only standalone host builds fetch daedalus from GitLab.
 - **Static analysis:** optional `cppcheck` target (`monkeybyte_cppcheck`).
 
 ### Build, run, test

@@ -88,6 +88,23 @@ For containers, run the install as the runtime user so it lands in that
 user's `~/.local/bin`, or override the prefix with
 `-DCMAKE_INSTALL_PREFIX=/usr/local` / `cmake --install build --prefix ...`.
 
+## ChatGPT plan sign-in
+
+Run `icarus --chatgpt-login` for a new account, or
+`icarus --chatgpt-reauth ACCOUNT_ID` to reconnect an existing registration.
+The command prints an authorization URL for your normal browser, listens on
+`127.0.0.1`, and accepts a pasted final callback URL if needed. After
+validating the signed ID token it discovers and imports the account's actual
+models. Use `/model` to select one.
+
+Inside the REPL, `/chatgpt-login [ACCOUNT_ID]`, `/chatgpt`, and
+`/chatgpt-logout ACCOUNT_ID` provide the same sign-in, account-list, and
+revocation flows. MonkeyByte and Icarus share these accounts and provider
+settings. OAuth tokens live in owner-only Daedalus credential files, not in
+the provider API-key field. Ordinary paid OpenAI API access remains available
+with the `openai` plugin and an OpenAI platform API key; it is separate from
+ChatGPT-plan usage.
+
 ## Usage
 
 ### Interactive mode

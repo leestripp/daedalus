@@ -11,7 +11,8 @@
 namespace daedalus {
 
 struct DiscoveredModel {
-    std::string id;        ///< Model identifier sent in chat requests.
+    std::string id;           ///< Model identifier sent in chat requests.
+    std::string display_name; ///< Optional account-catalog display label.
     std::string owned_by;  ///< Provider or organization that owns the model.
     int64_t created = 0;   ///< Unix timestamp (seconds) when the model was created.
 

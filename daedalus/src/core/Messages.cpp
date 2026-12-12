@@ -1724,6 +1724,8 @@ std::string Messages::call_llm_for_summary(const std::string& prompt) {
         config_.mutate_compression_request(request_payload);
     }
 
+    const bool stream_response = request_payload.value("stream", false) &&
+                                 static_cast<bool>(config_.create_compression_stream_parser);
     std::string request_body = request_payload.dump();
 
     // Timeout sequence: base, 2x base, 4x base (2x growth per retry).
@@ -1743,9 +1745,28 @@ std::string Messages::call_llm_for_summary(const std::string& prompt) {
         req.method = "POST";
         req.body = request_body;
         req.headers.push_back("Content-Type: application/json");
-        req.headers.push_back("Accept: application/json");
+        std::unique_ptr<daedalus::ProviderStreamParser> stream_parser;
+        if (stream_response) {
+            req.headers.push_back("Accept: text/event-stream");
+            stream_parser = config_.create_compression_stream_parser();
+            req.stream_callback = [&stream_parser](std::string_view chunk) {
+                if (stream_parser) stream_parser->on_chunk(chunk);
+            };
+        } else {
+            req.headers.push_back("Accept: application/json");
+        }
         if (!config_.api_key.empty()) {
-            req.bearer_token = config_.api_key;
+            if (config_.compression_bearer_token) {
+                auto token = config_.compression_bearer_token(config_.api_key);
+                if (!token) {
+                    LOG_CERR(ERROR, "[Messages] Compression authentication failed: "
+                                  << token.error() << '\n');
+                    return {};
+                }
+                req.bearer_token = std::move(*token);
+            } else {
+                req.bearer_token = config_.api_key;
+            }
         }
         req.timeout_seconds = timeouts[attempt];  // 30s, 60s, 120s
         req.follow_redirects = true;
@@ -1758,31 +1779,45 @@ std::string Messages::call_llm_for_summary(const std::string& prompt) {
         auto result = fut.get();
 
         if (result && result->status_code >= 200 && result->status_code < 300) {
-            // SUCCESS — extract summary text AND usage for token reporting
-            LOG_CERR(INFO,  "[Messages] Compression attempt " << (attempt + 1)
-                      << " succeeded" << '\n');
-            // §Phase 9.10: extract usage from compression response so the main
-            // agent's token bar is accurate. (MiniMax SSE is always usage=null.)
-            if (config_.on_compression_tokens) {
-                try {
-                    json resp = json::parse(result->body);
-                    if (resp.contains("usage") && !resp["usage"].is_null()) {
-                        int pt = resp["usage"].value("prompt_tokens", 0);
-                        int ct = resp["usage"].value("completion_tokens", 0);
-                        int tt = resp["usage"].value("total_tokens", 0);
-                        LOG_CERR(INFO,  "[Messages] Compression usage: prompt=" << pt
-                                  << " completion=" << ct << " total=" << tt << '\n');
-                        config_.on_compression_tokens(pt, ct, tt);
-                    } else {
-                        LOG_CERR(INFO,  "[Messages] Compression response has no usage data"
-                                         " — skipping token report" << '\n');
+            json normalized;
+            try {
+                if (stream_response) {
+                    if (stream_parser) stream_parser->finish();
+                    normalized = stream_parser ? stream_parser->final_event() : json();
+                } else {
+                    normalized = json::parse(result->body);
+                    if (config_.normalize_compression_response) {
+                        normalized = config_.normalize_compression_response(normalized);
                     }
-                } catch (const std::exception& e) {
-                    LOG_CERR(INFO,  "[Messages] Could not parse compression usage: "
-                                  << e.what() << '\n');
+                }
+            } catch (const std::exception& e) {
+                LOG_CERR(INFO, "[Messages] Could not parse compression response: "
+                              << e.what() << '\n');
+                continue;
+            }
+            if (!normalized.is_object() || !normalized.contains("choices") ||
+                normalized["choices"].empty()) {
+                LOG_CERR(ERROR, "[Messages] Compression response had no terminal assistant choice" << '\n');
+                continue;
+            }
+
+            LOG_CERR(INFO, "[Messages] Compression attempt " << (attempt + 1)
+                      << " succeeded" << '\n');
+            if (config_.on_compression_tokens) {
+                if (normalized.contains("usage") && normalized["usage"].is_object()) {
+                    const auto& usage = normalized["usage"];
+                    const int pt = usage.value("prompt_tokens", 0);
+                    const int ct = usage.value("completion_tokens", 0);
+                    const int tt = usage.value("total_tokens", 0);
+                    LOG_CERR(INFO, "[Messages] Compression usage: prompt=" << pt
+                              << " completion=" << ct << " total=" << tt << '\n');
+                    config_.on_compression_tokens(pt, ct, tt);
+                } else {
+                    LOG_CERR(INFO, "[Messages] Compression response has no usage data"
+                                     " — skipping token report" << '\n');
                 }
             }
-            return extract_summary_text(result->body);
+            return extract_summary_text(normalized.dump());
         }
 
         if (!result) {

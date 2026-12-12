@@ -1,6 +1,39 @@
 # Changelog
 
-## [Unreleased]
+## [1.10.0] — 2026-12-12
+
+### Added
+
+- **Native ChatGPT-plan OAuth and OpenAI Responses providers shared by
+  MonkeyByte and Icarus.** Official dynamic-client sign-in uses loopback
+  OAuth with state, nonce, PKCE S256, signed ID-token/JWKS validation, and a
+  manual normal-browser callback fallback. Owner-only credential storage,
+  serialized near-expiry/401 refresh with rejected-token race protection,
+  revocation, account isolation, and opaque provider references keep tokens
+  out of provider settings and logs. Account-specific model discovery feeds
+  both hosts. Responses translation covers mixed history, images, parallel
+  local function calls/results, reasoning, streaming terminal events, usage,
+  compression, and `read_image`; ChatGPT-plan requests enforce streaming and
+  `store:false` and omit unsupported preview fields. MonkeyByte adds a
+  **Continue with ChatGPT** account card; Icarus adds `--chatgpt-login`,
+  `--chatgpt-reauth`, `--chatgpt-logout`, and matching REPL commands.
+  Ordinary OpenAI platform API keys use the same Responses transport.
+  Hermetic tests cover OAuth, payload/SSE translation, final image-history
+  integration, and mandatory-stream failure behavior; live account
+  acceptance remains a separate sign-in step.
+
+### Fixed
+
+- **ChatGPT replies now finish cleanly in MonkeyByte and Icarus.** The
+  shared OpenAI Responses parser accepts `"error": null` on successful
+  replies and preserves the final message, tool calls and token usage.
+
+- **MonkeyByte ChatGPT browser buttons now reach the host browser from
+  containers.** Continue, Open in System Browser, and ChatGPT Usage use the
+  freedesktop OpenURI portal instead of silently swallowing Gio launch errors.
+  Native desktops retain the normal handler fallback; containers never fall
+  back to a container browser and can use an explicitly configured host
+  command. The settings card reports launch and clipboard outcomes visibly.
 
 ### Changed
 

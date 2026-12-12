@@ -2,10 +2,14 @@
 
 #include "monkeybyte/backend/SettingsStore.h"
 
+#include <daedalus/ChatGptOAuth.h>
+#include <daedalus/ChatGptProvisioning.h>
 #include <daedalus/types/ThinkingLevel.h>
 #include <daedalus/types/ToolInfo.h>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <memory>
 #include <gtkmm.h>
 
 namespace monkeybyte {
@@ -72,6 +76,13 @@ private:
     Gtk::Widget* build_paths_tab();
 
     void refresh_providers();
+    Gtk::Widget* build_chatgpt_section();
+    void refresh_chatgpt_accounts();
+    void start_chatgpt_sign_in(std::string account_reference = "");
+    void open_chatgpt_browser(const std::string& uri, const std::string& success_message);
+    void begin_chatgpt_model_sync(const daedalus::ChatGptAccount& account);
+    bool poll_chatgpt_work();
+    void ensure_chatgpt_timer();
     void refresh_prompts();
     void refresh_project_types();
     void refresh_mcp();
@@ -97,6 +108,19 @@ private:
 
     // Providers tab
     Gtk::Box* providers_list_ = nullptr;
+    Gtk::Box* chatgpt_accounts_list_ = nullptr;
+    Gtk::Entry* chatgpt_auth_url_ = nullptr;
+    Gtk::Entry* chatgpt_callback_ = nullptr;
+    Gtk::Label* chatgpt_status_ = nullptr;
+    Gtk::Button* chatgpt_continue_ = nullptr;
+    std::unique_ptr<daedalus::ChatGptOAuthFlow> chatgpt_flow_;
+    std::string chatgpt_pending_reference_;
+    sigc::connection chatgpt_timer_;
+    std::future<daedalus::ChatGptModelSyncResult> chatgpt_model_sync_;
+    std::string chatgpt_syncing_provider_;
+    std::string chatgpt_sync_result_provider_;
+    std::string chatgpt_sync_result_;
+    std::future<std::expected<std::string, std::string>> chatgpt_sign_out_;
     // Models tab
     Gtk::DropDown* default_model_dropdown_ = nullptr;
     Gtk::DropDown* text_thinking_dropdown_ = nullptr;

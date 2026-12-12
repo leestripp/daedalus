@@ -19,15 +19,11 @@
 using json = nlohmann::json;
 
 namespace daedalus {
-
-ModelDiscoveryResult discover_models(const ResolvedModelConfig& endpoint) {
-    return discover_models(endpoint.host, endpoint.api_key,
-                           endpoint.discovery_endpoint);
-}
-
-ModelDiscoveryResult discover_models(std::string_view host,
-                                     std::string_view api_key,
-                                     std::string_view path) {
+namespace {
+ModelDiscoveryResult discover_with_plugin(std::string_view host,
+                                          std::string_view api_key,
+                                          std::string_view path,
+                                          std::shared_ptr<ProviderPlugin> plugin) {
     ModelDiscoveryResult result;
 
     if (host.empty()) {
@@ -55,7 +51,14 @@ ModelDiscoveryResult discover_models(std::string_view host,
     daedalus::net::HttpRequest req;
     req.url = url;
     req.method = "GET";
-    req.bearer_token = std::string(api_key);
+    if (!api_key.empty()) {
+        auto token = plugin->bearer_token(api_key);
+        if (!token) {
+            result.error_message = "Model discovery authentication failed: " + token.error();
+            return result;
+        }
+        req.bearer_token = std::move(*token);
+    }
     req.timeout_seconds = 30;
 
     auto future = daedalus::net::HttpSession::get_instance().submit(req);
@@ -85,7 +88,6 @@ ModelDiscoveryResult discover_models(std::string_view host,
         // default handles the classic {"object":"list","data":[...]}
         // shape). Providers with a different models-endpoint dialect
         // override parse_models_response().
-        auto plugin = ProviderRegistry::resolve("", host_str);
         auto parsed = plugin->parse_models_response(doc);
 
         if (!parsed.error.empty()) {
@@ -106,6 +108,24 @@ ModelDiscoveryResult discover_models(std::string_view host,
     }
 
     return result;
+}
+} // namespace
+
+ModelDiscoveryResult discover_models(const ResolvedModelConfig& endpoint) {
+    std::shared_ptr<ProviderPlugin> plugin;
+    if (!endpoint.plugin.empty()) {
+        plugin = ProviderRegistry::plugin_for_name(endpoint.plugin);
+    }
+    if (!plugin) plugin = ProviderRegistry::resolve(endpoint.provider, endpoint.host);
+    return discover_with_plugin(endpoint.host, endpoint.api_key,
+                                endpoint.discovery_endpoint, std::move(plugin));
+}
+
+ModelDiscoveryResult discover_models(std::string_view host,
+                                     std::string_view api_key,
+                                     std::string_view path) {
+    return discover_with_plugin(host, api_key, path,
+                                ProviderRegistry::resolve("", host));
 }
 
 }  // namespace daedalus

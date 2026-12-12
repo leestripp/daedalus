@@ -170,7 +170,7 @@ ReadImageDescription ReadImageModelClient::describe(
     context.model_name = config_.name;
     context.provider = config_.provider;
     context.base_url = config_.host;
-    context.stream = false;
+    context.stream = plugin->requires_streaming();
     context.one_shot = true;
     context.temperature = config_.temperature;
     context.thinking_level = thinking_level_;
@@ -179,14 +179,32 @@ ReadImageDescription ReadImageModelClient::describe(
     plugin->mutate_chat_payload(payload, context);
 
     net::HttpRequest request;
-    request.url = endpoint_url(config_);
+    if (plugin->uses_responses_api()) {
+        ResolvedModelConfig responses_config = config_;
+        responses_config.chat_endpoint = plugin->chat_endpoint();
+        request.url = endpoint_url(responses_config);
+    } else {
+        request.url = endpoint_url(config_);
+    }
     request.method = "POST";
     request.body = payload.dump();
+    const bool stream_response = payload.value("stream", false);
     request.headers = {
         "Content-Type: application/json",
-        "Accept: application/json",
+        stream_response ? "Accept: text/event-stream" : "Accept: application/json",
     };
-    request.bearer_token = config_.api_key;
+    std::unique_ptr<ProviderStreamParser> stream_parser;
+    if (stream_response) {
+        stream_parser = plugin->create_stream_parser({});
+        request.stream_callback = [&stream_parser](std::string_view chunk) {
+            if (stream_parser) stream_parser->on_chunk(chunk);
+        };
+    }
+    if (!config_.api_key.empty()) {
+        auto token = plugin->bearer_token(config_.api_key);
+        if (!token) throw std::runtime_error(token.error());
+        request.bearer_token = std::move(*token);
+    }
     request.timeout_seconds = config_.timeout_seconds;
     request.follow_redirects = true;
     request.user_agent = user_agent_;
@@ -215,12 +233,20 @@ ReadImageDescription ReadImageModelClient::describe(
 
     json parsed;
     try {
-        parsed = json::parse(response->body);
+        if (stream_response) {
+            if (stream_parser) stream_parser->finish();
+            parsed = stream_parser ? stream_parser->final_event() : json();
+        } else {
+            parsed = plugin->normalize_chat_response(json::parse(response->body));
+        }
     } catch (const json::exception&) {
         throw std::runtime_error(
             "read_image provider returned malformed or non-JSON success response");
     }
 
+    if (parsed.is_object() && parsed.contains("error")) {
+        throw std::runtime_error(provider_error_message(200, parsed.dump()));
+    }
     const auto choices = parsed.find("choices");
     if (choices == parsed.end() || !choices->is_array() || choices->empty()) {
         throw std::runtime_error("read_image provider response has no choices");

@@ -48,6 +48,7 @@
 
 #include "ConsoleAgentSink.h"
 #include "util.h"
+#include "chatgpt_auth.h"
 #include "banner.h"
 #include "migrate.h"
 #include "a2a_tools.h"
@@ -512,6 +513,16 @@ int main(int argc, char* argv[]) {
             store.get_bool("verification_enabled", false);
     }
 
+    if (args.chatgpt_login || args.chatgpt_logout) {
+        if (args.chatgpt_login && args.chatgpt_logout) {
+            std::cerr << "Choose only one ChatGPT sign-in/sign-out action.\n";
+            return 1;
+        }
+        if (args.chatgpt_logout)
+            return icarus::chatgpt_sign_out(settings_home, args.chatgpt_account_id, std::cout);
+        return icarus::chatgpt_sign_in(settings_home, args.chatgpt_account_id, std::cin, std::cout);
+    }
+
     daedalus::Agent agent(std::move(cfg), sink);
 
     // §Demo fix 2026-07-14: register the agent with the SIGINT
@@ -783,6 +794,37 @@ int main(int argc, char* argv[]) {
                 } catch (...) {}
                 return std::nullopt;
             };
+            if (line == "/chatgpt") {
+                icarus::list_chatgpt_accounts(settings_home, std::cout);
+                continue;
+            }
+            if (line == "/chatgpt-login" || line.rfind("/chatgpt-login ", 0) == 0) {
+                std::string account_id = line.size() > 14 ? line.substr(15) : "";
+                const auto first = account_id.find_first_not_of(" \t");
+                const auto last = account_id.find_last_not_of(" \t");
+                account_id = first == std::string::npos ? "" : account_id.substr(first, last - first + 1);
+                if (account_id.find_first_of(" \t") != std::string::npos) {
+                    std::cout << "Usage: /chatgpt-login [account-id]\n";
+                    continue;
+                }
+                input_thread.pause();
+                struct ResumeGuard { icarus::ui::InputThread* t; ~ResumeGuard() { if (t) t->resume(); } } resume_guard{&input_thread};
+                (void)icarus::chatgpt_sign_in(settings_home, account_id, std::cin, std::cout);
+                continue;
+            }
+            if (line == "/chatgpt-logout" || line.rfind("/chatgpt-logout ", 0) == 0) {
+                std::string account_id = line.size() > 15 ? line.substr(16) : "";
+                const auto first = account_id.find_first_not_of(" \t");
+                const auto last = account_id.find_last_not_of(" \t");
+                account_id = first == std::string::npos ? "" : account_id.substr(first, last - first + 1);
+                if (account_id.empty() || account_id.find_first_of(" \t") != std::string::npos) {
+                    std::cout << "Usage: /chatgpt-logout account-id\n";
+                    continue;
+                }
+                (void)icarus::chatgpt_sign_out(settings_home, account_id, std::cout);
+                continue;
+            }
+
             if (line == "/providers") {
                 last_providers = agent.list_providers_detailed();
                 if (last_providers.empty()) {

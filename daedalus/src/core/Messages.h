@@ -22,12 +22,15 @@
 
 #pragma once
 
+#include <expected>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <filesystem>
 #include <optional>
 #include <unordered_set>
 #include <nlohmann/json.hpp>
+#include "daedalus/ProviderPlugin.h"
 #include "daedalus/types/HistoryEntry.h"   // §HISTORY-SNAPSHOT
 #include <future>
 #include <thread>
@@ -120,6 +123,14 @@ struct MessageCompressionConfig {
     // Installed by LLMClient so Messages remains provider-agnostic. Strata,
     // for example, marks this request one-shot and disables xhigh thinking.
     std::function<void(json& payload)> mutate_compression_request;
+
+    // Optional Responses/streaming and per-request OAuth hooks. Existing
+    // providers leave these unset and retain the original buffered path.
+    std::function<std::unique_ptr<daedalus::ProviderStreamParser>()>
+        create_compression_stream_parser;
+    std::function<json(const json& response)> normalize_compression_response;
+    std::function<std::expected<std::string, std::string>(std::string_view)>
+        compression_bearer_token;
 };
 
 /**

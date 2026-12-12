@@ -157,6 +157,31 @@ The side-panel chat is a full agent session, not a one-shot prompt box:
   reading), host tools (web fetch and UI/browser control), and configured MCP
   servers; each group can be disabled in Settings → Agent.
 
+### ChatGPT plan sign-in
+
+Open **Settings → Providers → Continue with ChatGPT** to use an eligible
+ChatGPT plan through OpenAI's official OAuth flow. MonkeyByte opens your
+normal system browser and also shows copyable authorization and manual
+callback fields; the embedded WebKit browser is not required. After the
+account is verified, **Sync Models** imports the models exposed to that
+account into the ordinary Models tab. Use **Reauthorize** to repair a saved
+connection or **Sign out** to revoke and erase its local tokens. **ChatGPT
+Usage** opens OpenAI's account usage page.
+
+Browser buttons use the freedesktop **OpenURI portal**, so a container asks
+its host desktop to open the normal default browser rather than trying to
+launch a container browser. Native desktop installations retain the ordinary
+Gio browser-handler fallback. If a container has no portal connection, set
+`MONKEYBYTE_HOST_BROWSER_COMMAND` to an explicit host launcher such as
+`ssh user@host xdg-open`; the URL is appended as one literal argument, or use a
+separate `{uri}` argument to place it explicitly. Launch failures are shown in
+the ChatGPT settings status instead of being silently ignored.
+
+The same account and provider configuration is available to Icarus. OAuth
+tokens are stored only in owner-only Daedalus credential files; the provider
+row stores an opaque reference, never the tokens or browser cookies. Plan
+eligibility and usage limits are enforced by OpenAI.
+
 ## Project types
 
 Workspaces can have a **project type** that focuses the agent: a tailored

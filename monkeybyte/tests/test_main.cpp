@@ -3,6 +3,7 @@
 // SettingsStore, FileService).
 
 #include "monkeybyte/Version.h"
+#include "monkeybyte/backend/BrowserLauncher.h"
 #include "monkeybyte/backend/FileService.h"
 #include "monkeybyte/backend/GitService.h"
 #include "monkeybyte/backend/AudioEngine.h"
@@ -2594,6 +2595,32 @@ void test_chat_drain_policy() {
           "errors stop the drain regardless of pending work");
 }
 
+void test_browser_launcher_contract() {
+    std::cout << "Browser launcher contract\n";
+    using monkeybyte::browser::detail::host_command_arguments;
+    using monkeybyte::browser::detail::is_http_uri;
+
+    check(is_http_uri("https://chatgpt.com/"), "HTTPS browser URL accepted");
+    check(is_http_uri("http://127.0.0.1:8080"), "HTTP URL without a path accepted");
+    check(!is_http_uri("file:///etc/passwd"), "file URL rejected");
+    check(!is_http_uri("javascript:alert(1)"), "script URL rejected");
+    check(!is_http_uri("https://example.com/a b"), "URL containing whitespace rejected");
+
+    const std::string uri = "https://auth.example.test/callback?a=1&b=two";
+    auto appended = host_command_arguments("ssh desktop@example.test xdg-open", uri);
+    check(appended && appended->size() == 4 && appended->back() == uri,
+          "host command appends URI as one literal argument");
+    auto substituted = host_command_arguments(
+        "ssh desktop@example.test env BROWSER=firefox xdg-open {uri}", uri);
+    check(substituted && substituted->size() == 6 && substituted->back() == uri,
+          "host command substitutes only a complete {uri} argument");
+    auto quoted = host_command_arguments("ssh 'desktop name@example.test' xdg-open", uri);
+    check(quoted && quoted->at(1) == "desktop name@example.test" && quoted->back() == uri,
+          "host command preserves shell quoting without shell interpolation");
+    auto invalid = host_command_arguments("ssh 'unterminated", uri);
+    check(!invalid, "malformed host command reports an error");
+}
+
 void test_version() {
     std::cout << "Version\n";
     check(monkeybyte::is_version_flag("-V"), "short version flag");
@@ -2614,6 +2641,7 @@ int main() {
     Gio::init(); // giomm wrap table (GFileInfo, GAppInfo, …)
 
     test_version();
+    test_browser_launcher_contract();
     test_file_service();
     test_git_service();
     test_file_kind();

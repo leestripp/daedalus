@@ -167,6 +167,7 @@ FetchContent_MakeAvailable(ftxui)
 add_executable(icarus
     src/main.cpp
     src/ConsoleAgentSink.cpp
+    src/chatgpt_auth.cpp
     src/ui/AnsiRenderer.cpp
     src/ui/StatusHud.cpp
     src/migrate.cpp

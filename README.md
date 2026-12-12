@@ -45,6 +45,38 @@ monkeybyte's desktop integration (absolute `Exec` path in the `.desktop`
 file, GSettings schema compiled into the prefix, desktop/icon cache
 refresh).
 
+## ChatGPT plans and OpenAI Responses
+
+MonkeyByte and Icarus share a native OpenAI Responses provider with two
+authentication modes:
+
+- **ChatGPT plan:** OpenAI's official **Sign in with ChatGPT** OAuth flow for
+  eligible accounts. In MonkeyByte open **Settings → Providers → Continue
+  with ChatGPT**. In Icarus run `icarus --chatgpt-login`, or use
+  `/chatgpt-login` in the REPL. The normal system browser is used; a copyable
+  authorization URL and manual loopback-callback fallback are available when
+  a browser CAPTCHA or redirect misbehaves. `/chatgpt` lists accounts and
+  `/chatgpt-logout ACCOUNT_ID` revokes and clears local tokens.
+- **OpenAI API key:** add an OpenAI provider with plugin `openai`, host
+  `https://api.openai.com`, and your own platform API key. This uses paid API
+  usage, not a ChatGPT subscription.
+
+After sign-in, **Sync Models** (or the Icarus sign-in command) discovers the
+models actually exposed to that account; select one in the normal model
+picker. ChatGPT-plan requests always use streamed Responses with `store:
+false`, retain Daedalus's local function tools and image input, and omit
+unsupported preview controls. Account eligibility, shared plan limits, and
+model availability remain OpenAI's decisions; the apps surface those errors
+rather than treating model-list presence as a guarantee of inference.
+
+OAuth access, refresh, and ID tokens are kept in owner-only files under the
+shared Daedalus data directory's `chatgpt/` folder, with near-expiry refresh,
+serialized rotation, and one retry using a replacement token after a 401.
+Provider settings contain only an opaque account reference. No browser
+cookies, ChatGPT web sessions, or ChatGPT conversation history are accessed.
+See [OpenAI's token-sharing documentation](https://developers.openai.com/siwc/token-sharing-open-source)
+for the account flow and its current preview limitations.
+
 ## Use just the library
 
 Each subdir also builds standalone — and other CMake projects can embed

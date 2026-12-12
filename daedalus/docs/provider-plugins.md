@@ -1,8 +1,8 @@
 # Provider Plugins
 
 daedalus talks to LLM providers through a **plugin system**. Each provider
-(MiniMax, Moonshot AI/Kimi, LM Studio, Strata, generic OpenAI-compatible, or your
-own) is described by a `ProviderPlugin` that encapsulates everything that
+(OpenAI Responses, ChatGPT-plan OAuth, MiniMax, Moonshot AI/Kimi, LM Studio,
+Strata, generic OpenAI-compatible, or your own) is described by a `ProviderPlugin` that encapsulates everything that
 differs between providers, while `LLMClient` remains the single engine
 (retry/backoff, compression triggers, size caps, token accounting, tool
 loop).
@@ -34,6 +34,8 @@ The active plugin for a running session is logged
 
 | Plugin | Matches | Key behavior |
 |--------|---------|--------------|
+| `openai` | host containing `api.openai.com` | Native Responses `input` translation for platform API keys; buffered or streamed requests, local function tools, images, reasoning, account discovery, and normalized usage. |
+| `openai-chatgpt` | explicit only | Official Sign in with ChatGPT OAuth for eligible plan accounts. Uses the same Responses codec, requires streaming and `store:false`, resolves per-request bearer tokens from owner-only credential storage, refreshes near expiry, and retries one rejected token without double rotation. Account `models[]` discovery is authoritative. |
 | `openai-compatible` (default) | — (fallback) | `stream_options.include_usage` when streaming; classic SSE parser; classic error mapping. |
 | `minimax` | name `minimax`, host containing `minimax` | Adds `reasoning_split: true` (§BUG-MINIMAX-105) and `stream_options.continuous_usage_stats`; static M3/M2.x context-size table. |
 | `moonshot` | name `moonshot`, host containing `moonshot` or `kimi` | Forces `temperature = 1.0` for K3.1 Pro, `kimi-k2.7-code`, and the constrained Kimi Code IDs; sends `prompt_cache_key` from the agent name; static table for the pay-as-you-go platform (`api.moonshot.ai`/`api.moonshot.cn`: `kimi-k3.1-pro[-highspeed]`, `kimi-k3`, k2.x, moonshot-v1) **and** Kimi Code (`api.kimi.com`/`api.kimi.ai` `/coding/v1`: `k3.1-pro[-highspeed]`, `k3`, `k3-256k`, `kimi-for-coding[-highspeed]`). |
@@ -52,6 +54,10 @@ The active plugin for a running session is logged
 | `default_base_url()` | — (pure) | Base URL offered when adding the provider. |
 | `chat_endpoint()` / `models_endpoint()` | `/v1/chat/completions`, `/v1/models` | Endpoint paths. |
 | `requires_auth()` | `true` | `false` for key-less providers (e.g. local LM Studio). |
+| `bearer_token(configured)` | configured key unchanged | Resolve one request's bearer credential; OAuth plugins may refresh and return a short-lived token. |
+| `refresh_bearer_token(configured, rejected)` | `false` | After a confirmed 401, obtain/reuse a replacement for the actual rejected token and allow one retry. |
+| `requires_streaming()` / `uses_responses_api()` | `false` | Enforce streaming-only providers and select Responses `input` normalization instead of Chat Completions `messages`. |
+| `normalize_chat_response(response)` | identity | Convert buffered provider output to the classic `choices[0].message` agent-loop shape. |
 | `known_models()` | `{}` | Static model table; empty = discovery is the source of truth. |
 | `context_size_for(model_id)` | `0` (unknown) | Context window lookup; consulted by `SettingsStore::get_max_context_size_for_model()` after the user-set value and before the legacy built-in map. |
 | `mutate_chat_payload(payload, ctx)` | no-op | Shape the request before send (thinking switches, cache keys, stripping). `ctx` carries model id/name, provider, base URL, `cache_key` (agent name), stream flag, `one_shot` flag, temperature, the host-selected `thinking_level`, and `preserve_explicit_thinking_level` for dedicated one-shot tools with an explicit non-default level. |

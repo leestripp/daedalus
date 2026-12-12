@@ -267,10 +267,14 @@ set(CORE_SOURCES
 
 set(API_SOURCES
 	src/api/LLMClient.cpp
+	src/api/ChatGptCredentials.cpp          # Owner-only ChatGPT account/token storage
+	src/api/ChatGptOAuth.cpp
+	src/api/ChatGptProvisioning.cpp         # Shared account provider/model synchronization                # ChatGPT dynamic-client OIDC + PKCE
 	src/api/HttpSession.cpp
 	src/api/ReadImageModelClient.cpp          # Dedicated read_image provider/model
 	src/api/providers/ProviderRegistry.cpp     # §ProviderPlugins
 	src/api/providers/OpenAiCompatiblePlugin.cpp # §ProviderPlugins
+	src/api/providers/OpenAiPlugin.cpp          # Native OpenAI Responses + ChatGPT plan
 	src/api/providers/MiniMaxPlugin.cpp        # §ProviderPlugins Phase 3
 	src/api/providers/MoonshotPlugin.cpp       # §ProviderPlugins Phase 4
 	src/api/providers/LmStudioPlugin.cpp       # §ProviderPlugins Phase 5
