@@ -113,11 +113,20 @@ void on_decide_destination(WebKitDownload* download,
         return;
     }
 
+    // WebKitGTK 6 requires an absolute filesystem path. A file:// URI
+    // fails its g_path_is_absolute check and leaves the download pending.
+    const auto destination = chosen->get_path();
+    if (!g_path_is_absolute(destination.c_str())) {
+        Logger::instance().error("download FAILED: destination has no absolute filesystem path");
+        webkit_download_cancel(download);
+        return;
+    }
+
     // allow-overwrite: the GTK save dialog already confirms overwrites
     // with the user — without this, WebKit vetoes the confirmed overwrite
     // and the download fails (allow-overwrite defaults to FALSE).
     webkit_download_set_allow_overwrite(download, TRUE);
-    webkit_download_set_destination(download, chosen->get_uri().c_str());
+    webkit_download_set_destination(download, destination.c_str());
 }
 
 void hook_downloads(WebKitWebView* view) {
