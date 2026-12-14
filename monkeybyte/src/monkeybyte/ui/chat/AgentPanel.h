@@ -145,6 +145,7 @@ private:
     // header
     Gtk::DropDown engine_dropdown_;
     Gtk::DropDown access_dropdown_;
+    Gtk::DropDown approval_dropdown_;
     nlohmann::json efforts_ = nlohmann::json::object();
     std::string engine_ = "icarus";
     std::vector<std::string> codex_models_;

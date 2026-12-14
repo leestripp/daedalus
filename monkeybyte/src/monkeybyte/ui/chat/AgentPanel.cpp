@@ -127,6 +127,7 @@ AgentPanel::~AgentPanel() {
 void AgentPanel::populate_models() {
     ui_guard("populate_models", [this] {
     access_dropdown_.set_visible(engine_ == "codex");
+    approval_dropdown_.set_visible(engine_ == "codex");
     thinking_dropdown_.set_visible(engine_ != "codex");
     if (engine_ == "codex") {
         updating_models_ = true;
@@ -361,13 +362,29 @@ void AgentPanel::build_header() {
     auto* title = Gtk::make_managed<Gtk::Label>("Agent");
     title->set_halign(Gtk::Align::START);
 
-    access_dropdown_.set_model(Gtk::StringList::create({"Read only","Workspace write"}));
-    access_dropdown_.set_tooltip_text("Codex sandbox · changes take effect on the next message");
-    access_dropdown_.set_selected(services_.store.get("codex.sandbox") == "workspace-write" ? 1 : 0);
+    access_dropdown_.set_model(Gtk::StringList::create({"Read only", "Workspace write", "Full access"}));
+    access_dropdown_.set_tooltip_text(
+        "Full access disables the Codex sandbox. Commands can use all your account permissions, "
+        "including sudo where available. Applies across workspaces from the next message.");
+    const auto sandbox = services_.store.get("codex.sandbox");
+    access_dropdown_.set_selected(sandbox == "danger-full-access" ? 2 :
+                                  sandbox == "workspace-write" ? 1 : 0);
     access_dropdown_.property_selected().signal_changed().connect([this] {
         ui_guard("Codex access", [this] {
-            services_.store.set("codex.sandbox", access_dropdown_.get_selected() == 1 ?
-                                "workspace-write" : "read-only");
+            const auto selected = access_dropdown_.get_selected();
+            services_.store.set("codex.sandbox", selected == 2 ? "danger-full-access" :
+                                selected == 1 ? "workspace-write" : "read-only");
+        });
+    });
+    approval_dropdown_.set_model(Gtk::StringList::create({"Ask when needed", "Never ask"}));
+    approval_dropdown_.set_tooltip_text(
+        "Codex command approvals · Never ask blocks actions that require extra permissions. "
+        "Applies to all workspaces from the next message.");
+    approval_dropdown_.set_selected(services_.store.get("codex.approval_policy") == "never" ? 1 : 0);
+    approval_dropdown_.property_selected().signal_changed().connect([this] {
+        ui_guard("Codex approvals", [this] {
+            services_.store.set("codex.approval_policy", approval_dropdown_.get_selected() == 1 ?
+                                "never" : "on-request");
         });
     });
     engine_dropdown_.set_model(Gtk::StringList::create({"Icarus", "Codex"}));
@@ -444,6 +461,7 @@ void AgentPanel::build_header() {
     engines->append(*title);
     engines->append(engine_dropdown_);
     engines->append(access_dropdown_);
+    engines->append(approval_dropdown_);
     append(*engines);
     header->append(model_dropdown_);
     header->append(thinking_dropdown_);
@@ -885,6 +903,7 @@ void AgentPanel::set_processing(bool processing) {
     processing_ = processing;
     engine_dropdown_.set_sensitive(!processing);
     access_dropdown_.set_sensitive(!processing);
+    approval_dropdown_.set_sensitive(!processing);
     model_dropdown_.set_sensitive(!processing);
     if (!processing && engine_ == "codex" && !codex_models_.empty() &&
         model_dropdown_.get_model()->get_n_items() == 1) populate_models();

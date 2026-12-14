@@ -12,7 +12,14 @@ an agent in the chat panel. The engine selector starts the matching
 matching Icarus binary beside MonkeyByte or on PATH for native providers
 including Strata. Codex is optional and uses its own CLI login, model list,
 reasoning levels and sandbox. It starts read-only. Select Workspace write
-for edits. Switch engines while idle. Clearing a Codex chat starts a new
+for edits. **Full access** disables the Codex sandbox across workspaces.
+Use it only for trusted projects. Commands inherit the desktop user's file,
+network and display access and can use sudo if the operating system permits it.
+With **Never ask**, commands can run without approval outside the workspace.
+While idle, choose **Ask when needed** (default) or **Never ask**
+for Codex command approvals. **Never ask** runs permitted commands and blocks
+actions requiring extra permission. This preference applies across workspaces
+from the next message. Switch engines while idle. Clearing a Codex chat starts a new
 conversation on the next send and leaves the old thread in Codex.
 
 ## Requirements

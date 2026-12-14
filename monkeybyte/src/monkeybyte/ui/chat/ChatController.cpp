@@ -436,9 +436,11 @@ void ChatController::ensure_remote(const std::string& display) {
     auto workspace = std::filesystem::canonical(services_.files.workspace()).string();
     json params = {{"cwd", workspace}};
     if (codex) {
-        params["sandbox"] = services_.store.get("codex.sandbox") == "workspace-write" ?
-                            "workspace-write" : "read-only";
-        params["approvalPolicy"] = "on-request";
+        const auto sandbox = services_.store.get("codex.sandbox");
+        params["sandbox"] = sandbox == "danger-full-access" || sandbox == "workspace-write"
+                                ? *sandbox : "read-only";
+        params["approvalPolicy"] = services_.store.get("codex.approval_policy") == "never" ?
+                                   "never" : "on-request";
         if (display != "Codex default") params["model"] = display;
     } else {
         auto& db = daedalus::SettingsStore::instance();
@@ -532,7 +534,8 @@ void ChatController::ensure_remote(const std::string& display) {
                                     p.value("willRetry",false));
             }
         },
-        .approve = [this](const std::string& action) {
+        .approve = [this, neverAsk = codex && params["approvalPolicy"] == "never"](const std::string& action) {
+            if (neverAsk) return false;
             return state() == ChatState::Processing && sink_->request_command_approval(action);
         },
         .pending = [this] {

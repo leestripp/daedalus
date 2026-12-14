@@ -135,8 +135,15 @@ not be cleaned up as ordinary project cruft.
 on a worker and marshals events to GTK. The engine picker is idle-only.
 Icarus owns the native loop, settings, tools and project transcript described
 below. Codex owns its separate thread, tools, authentication and sandbox.
-Codex defaults to read-only in MonkeyByte. The UI remembers its model,
-advertised effort and access separately. Clear detaches the thread binding
+Codex defaults to read-only in MonkeyByte. The access selector stores
+`codex.sandbox` globally. Full access requests `danger-full-access` and
+requires a `dangerFullAccess` response on start and resume. Other modes
+reject that response. OS permissions and container mounts still apply. The UI remembers its model,
+advertised effort, access and command approvals separately. The idle-only
+approval selector stores `codex.approval_policy` across workspaces. **Ask when
+needed** sends `on-request` by default. **Never ask** sends `never` and declines
+any unexpected approval request. Changing policy reopens the current thread
+on the next message with the same sandbox. Clear detaches the thread binding
 without deleting Codex history. Restoration checks the workspace before reuse.
 
 `ConversationModel` is the single ordered store for user, assistant, tool,

@@ -322,8 +322,10 @@ AppSession::Result AppSession::open(bool codex, Json params) {
     if (!result) return result;
     if (codex) {
         const auto actual = field((*result)["sandbox"], "type");
-        if (actual != "readOnly" &&
-            !(actual == "workspaceWrite" && field(params, "sandbox") == "workspace-write"))
+        // §Router (2026-12-14): require explicit full access on both start and resume.
+        const auto requested = field(params, "sandbox");
+        if (requested == "danger-full-access" ? actual != "dangerFullAccess" :
+            actual != "readOnly" && !(actual == "workspaceWrite" && requested == "workspace-write"))
             return std::unexpected("Codex did not confirm the selected sandbox");
     }
     auto thread = field((*result)["thread"], "id");

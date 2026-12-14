@@ -146,9 +146,12 @@ event("turn/completed",turn=dict(id="B",status="completed",error=None))
     result = subprocess.run(args, input="hi\n/quit\n", text=True, env=env,
                             capture_output=True, timeout=10)
     assert result.returncode == 0 and result.stdout.strip() == "ROUTE", result
-    fake.write_text(fake.read_text().replace('sandbox=dict(type="readOnly")', 'sandbox=None'))
-    rejected = subprocess.run(args, input="hi\n", text=True, env=env, capture_output=True, timeout=5)
-    assert rejected.returncode != 0 and "sandbox" in rejected.stderr, rejected
+    fixture = fake.read_text()
+    # A workspace-write client must reject an unsolicited full-access session.
+    for sandbox in ('None', 'dict(type="dangerFullAccess")'):
+        fake.write_text(fixture.replace('sandbox=dict(type="readOnly")', 'sandbox=' + sandbox))
+        rejected = subprocess.run(args, input="hi\n", text=True, env=env, capture_output=True, timeout=5)
+        assert rejected.returncode != 0 and "sandbox" in rejected.stderr, rejected
     fake.write_text("#!/bin/sh\nexit 1\n")
     assert subprocess.run(args, input="hi\n", text=True, env=env, timeout=5).returncode != 0
 

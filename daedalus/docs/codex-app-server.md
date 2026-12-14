@@ -23,7 +23,11 @@ in with `codex login`. Run `icarus --engine codex --model-list` to check
 discovery. Select Codex in an idle MonkeyByte panel, choose a model and
 ask it to identify the workspace. No separate daemon is needed.
 
-MonkeyByte starts Codex read-only. Select Workspace write for edits.
+MonkeyByte starts Codex read-only. Select Workspace write for edits. **Full access** disables the Codex sandbox across workspaces.
+Use it only for trusted projects. Commands inherit the desktop user's file,
+network and display access and can use sudo if the operating system permits it.
+With **Never ask**, commands can run without approval outside the workspace.
+
 The terminal client requests workspace-write. Both rely on Codex for
 authentication and sandbox enforcement. Piped terminal input cannot grant
 approval. Native provider credentials and auto-approval settings stay
