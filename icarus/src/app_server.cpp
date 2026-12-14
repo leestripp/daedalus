@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: BSL-1.0
+#include <algorithm>
+#include <atomic>
+#include <iterator>
+#include <condition_variable>
+#include <csignal>
+#include <daedalus/Agent.h>
+#include <daedalus/AgentSink.h>
+#include <daedalus/paths.h>
+#include <daedalus/settings.h>
+#include <daedalus/types/AgentStats.h>
+#include <daedalus/types/BaseTool.h>
+#include <daedalus/types/SkillInfo.h>
+#include <daedalus/types/ThinkingLevel.h>
+#include <daedalus/types/ToolInfo.h>
+#include <fcntl.h>
+#include <iostream>
+#include <map>
+#include <thread>
+#include <unistd.h>
+
+namespace {
+using namespace daedalus;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+// The protocol descriptor must never reach tool children. Redirect incidental
+// stdout (including inherited helper output) away from the JSONL stream.
+struct Channel final : AgentSink {
+    int fd;
+    explicit Channel(int out) : fd(out) {}
+    std::mutex output, gates;
+    std::condition_variable wake;
+    std::map<int, std::optional<json>> pending;
+    int sequence = 0;
+    std::atomic<bool> cancelled{false};
+    std::atomic<int> turn{0};
+    std::string thread_id = "workspace";
+
+    void send(const json &message) {
+        auto line = message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
+        std::lock_guard lock(output);
+        for (size_t off = 0; off < line.size();) {
+            auto n = write(fd, line.data() + off, line.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return;
+            off += n;
+        }
+    }
+    void event(std::string_view method, json p) {
+        p["threadId"] = thread_id;
+        p["turnId"] = std::to_string(turn.load());
+        send({{"method", method}, {"params", p}});
+    }
+    void on_assistant_delta(std::string_view text) noexcept override {
+        event("item/agentMessage/delta", {{"itemId", "assistant"}, {"delta", text}});
+    }
+    void on_tool_call(std::string_view name, std::string_view id, const json &args) noexcept override {
+        event("item/started",
+              {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"args", args}}}});
+    }
+    void on_tool_progress(std::string_view name, std::string_view id,
+                          const json &data) noexcept override {
+        event("icarus/progress", {{"name", name}, {"itemId", id}, {"progress", data}});
+    }
+    void on_tool_result(std::string_view name, std::string_view id,
+                        const json &data) noexcept override {
+        event("item/completed",
+              {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"result", data}}}});
+    }
+    void on_error(ErrorKind, std::string_view message, bool retry) noexcept override {
+        event("error", {{"error", {{"message", message}}}, {"willRetry", retry}});
+    }
+    std::atomic<Agent *> current{nullptr};
+    void on_state_change(AgentState, AgentState state) noexcept override {
+        const auto *agent = current.load();
+        event("icarus/state", {{"verifier", agent && agent->verifier_active()},
+                               {"compressing", state == AgentState::Compressing}});
+    }
+    void on_compaction(size_t before, size_t after) noexcept override {
+        event("icarus/compacted", {{"before", before}, {"after", after}});
+    }
+    void on_turn_requested(std::string_view source) noexcept override {
+        event("icarus/pending", {{"source", source}});
+    }
+    void stop() {
+        std::lock_guard lock(gates);
+        cancelled = true;
+        wake.notify_all();
+    }
+    void on_background_process_completed(std::string_view process,
+                                         const json &result) noexcept override {
+        event("icarus/background", {{"process", process}, {"result", result}});
+    }
+    void on_command_auto_approved(std::string_view command, ApprovalSource source) noexcept override {
+        event("icarus/approved", {{"command", command}, {"source", source}});
+    }
+    json request(const std::string &method, json params) {
+        std::unique_lock lock(gates);
+        if (cancelled) return nullptr;
+        const int id = ++sequence;
+        pending[id] = std::nullopt;
+        params["threadId"] = thread_id;
+        params["turnId"] = std::to_string(turn.load());
+        send({{"method", method}, {"id", id}, {"params", params}});
+        wake.wait(lock, [&] { return cancelled || pending.at(id).has_value(); });
+        json result = cancelled ? json(nullptr) : pending.at(id).value_or(json(nullptr));
+        pending.erase(id);
+        return result;
+    }
+    bool request_command_approval(std::string_view command) override {
+        auto result = request("item/commandExecution/requestApproval", {{"command", command}});
+        return result.is_object() && result.contains("decision") && result["decision"] == "accept";
+    }
+    void answer(const json &msg) {
+        std::lock_guard lock(gates);
+        if (!msg.at("id").is_number_integer()) return;
+        auto it = pending.find(msg.at("id").get<int>());
+        if (it != pending.end() && !it->second.has_value()) {
+            it->second = msg.value("result", json(nullptr));
+            wake.notify_all();
+        }
+    }
+};
+
+// Host extensions stay in the parent. Only named, explicitly advertised
+// tools can be invoked through the private channel.
+class DesktopTool final : public daedalus::BaseTool {
+    std::weak_ptr<Channel> parent;
+    json definition;
+
+  public:
+    DesktopTool(std::shared_ptr<Channel> c, json schema) : parent(c), definition(std::move(schema)) {}
+    std::string get_name() const override { return definition.at("function").at("name"); }
+    std::string get_description() const override { return definition.at("function").at("description"); }
+    json get_definition() const override { return definition; }
+    json execute(const json &args, HostToolContext &) override {
+        if (auto c = parent.lock()) {
+            auto result = c->request("icarus/hostTool", {{"name", get_name()}, {"args", args}});
+            if (result.is_object()) return result;
+        }
+        return {{"status", "error"}, {"error", "Host tool unavailable"}};
+    }
+};
+
+struct Server {
+    std::shared_ptr<Channel> channel;
+    std::unique_ptr<Agent> agent;
+    std::jthread worker;
+    std::atomic<bool> busy{false};
+    bool initialized = false;
+    std::string source = "user";
+    explicit Server(int fd) : channel(std::make_shared<Channel>(fd)) {}
+    ~Server() {
+        channel->stop();
+        if (agent) agent->cancel();
+        if (worker.joinable()) worker.join();
+        if (agent) agent->shutdown();
+        channel->current = nullptr;
+    }
+    void run(std::string text, bool compress) {
+        std::string status = "completed", error;
+        try {
+            if (compress) {
+                auto outcome = agent->compress_context();
+                if (outcome != CompressResult::Compressed && outcome != CompressResult::Deferred) {
+                    status = "failed";
+                    error = std::string("Compression: ") + daedalus::to_string(outcome);
+                }
+            } else {
+                if (!text.empty()) agent->submit_user_message(std::move(text), {}, source);
+                if (!channel->cancelled) agent->run_one_turn();
+            }
+            if (channel->cancelled || agent->state() == AgentState::Cancelled) {
+                agent->clear_pending_messages();
+                status = "interrupted";
+            } else if (agent->state() == AgentState::Error || agent->turn_had_terminal_error())
+                status = "failed";
+            if (status != "completed") agent->clear_steer_messages();
+        } catch (const std::exception &e) {
+            status = "failed";
+            error = e.what();
+        }
+        json turn = {{"id", std::to_string(channel->turn.load())}, {"status", status}};
+        if (!error.empty()) turn["error"] = {{"message", error}};
+        const auto st = agent->stats();
+        channel->event("icarus/stats", {{"iteration", st.iteration},
+                                        {"max_iterations", st.max_iterations},
+                                        {"prompt_tokens", st.prompt_tokens},
+                                        {"completion_tokens", st.completion_tokens},
+                                        {"total_tokens", st.total_tokens},
+                                        {"cached_tokens", st.cached_tokens},
+                                        {"max_context_size", st.max_context_size},
+                                        {"message_count", st.message_count},
+                                        {"completed_tool_calls", st.completed_tool_calls},
+                                        {"failed_tool_calls", st.failed_tool_calls},
+                                        {"active_skill_names", st.active_skill_names},
+                                        {"loaded_mcp_servers", st.loaded_mcp_servers},
+                                        {"cache_status", st.cache_status}});
+        busy = false;
+        channel->event("turn/completed", {{"turn", turn}});
+        if (status == "completed" && (agent->pending_count() || agent->pending_steer_count()))
+            channel->on_turn_requested("trigger:pending");
+    }
+    void dispatch(const json &msg) {
+        auto id = msg.value("id", json(nullptr));
+        if (!msg.contains("method")) {
+            if (!id.is_null()) channel->answer(msg);
+            return;
+        }
+        auto method = msg.at("method").get<std::string>();
+        if (id.is_null()) return;
+        auto p = msg.value("params", json::object());
+        auto reply = [&](json r) { channel->send({{"id", id}, {"result", r}}); };
+        auto fail = [&](std::string message, int code = -32602) {
+            channel->send({{"id", id}, {"error", {{"code", code}, {"message", message}}}});
+        };
+        if (method == "initialize") {
+            if (initialized) return fail("Already initialized");
+            initialized = true;
+            return reply({{"userAgent", "icarus/" ICARUS_VERSION}, {"protocolVersion", 1}});
+        }
+        if (!initialized) return fail("Initialize first");
+        auto &db = SettingsStore::instance();
+        if (method == "model/list") {
+            json models = json::array();
+            std::ranges::transform(db.list_models(), std::back_inserter(models), [](const auto &m) {
+                return json{{"id", m.name}, {"model", m.name},
+                            {"displayName", m.model_id}, {"provider", m.provider}};
+            });
+            return reply({{"data", models}, {"nextCursor", nullptr}});
+        }
+        if (method == "thread/start") {
+            if (agent) return fail("One workspace per process");
+            AgentConfig cfg;
+            cfg.project_root = fs::canonical(p.at("cwd").get<std::string>());
+            if (!fs::is_directory(cfg.project_root)) return fail("Invalid workspace");
+            cfg.model_name = p.value("model", db.get_default_model_name());
+            auto model = db.resolve_model(cfg.model_name);
+            if (!model) return fail("Unknown Icarus model");
+            cfg.max_context_size = model->max_context_size;
+            cfg.temperature = model->temperature;
+            cfg.session_id =
+                "icarus-" + std::to_string(std::hash<std::string>{}(cfg.project_root.string()));
+            cfg.user_agent = "daedalus-icarus/" ICARUS_VERSION;
+            cfg.auto_approve = p.value("autoApprove", false);
+            cfg.verification_enabled = db.get_bool("verification_enabled", false);
+            cfg.system_prompt = p.value("systemPrompt", "");
+            cfg.thinking_level = thinking_level_from_string(p.value("thinking", "Default"));
+            cfg.skills_dirs = {Paths::global().global_skills_dir()};
+            cfg.mcp_enabled = p.value("mcp", true);
+            cfg.tools_disabled = p.value("disabledTools", std::set<std::string>{});
+            cfg.skills_disabled = p.value("disabledSkills", std::set<std::string>{});
+            for (const auto &s : db.list_mcp_servers())
+                if (!s.enabled) cfg.mcp_servers_disabled.insert(s.name);
+            cfg.max_agent_iterations = db.get_max_agent_iterations();
+            cfg.max_tool_result_size = db.get_max_tool_result_size();
+            cfg.max_request_size = db.get_max_request_size();
+            cfg.max_response_size = db.get_max_response_size();
+            auto next = std::make_unique<Agent>(cfg, channel);
+            next->initialize();
+            next->set_remember_approvals(false);
+            source = p.value("source", "user");
+            if (!source.starts_with("user:")) source = "user";
+            for (const auto &def : p.value("hostTools", json::array())) {
+                const auto name = def.at("function").at("name").get<std::string>();
+                if (name != "app_ui_control" && name != "web_fetch")
+                    return fail("Unsupported desktop tool");
+                next->register_tool(std::make_unique<DesktopTool>(channel, def));
+            }
+            agent = std::move(next);
+            channel->current = agent.get();
+            json tools = json::array(), skills = json::array();
+            auto describe = [](const auto &entry) {
+                return json{{"name", entry.name}, {"description", entry.description}};
+            };
+            std::ranges::transform(agent->list_tools(), std::back_inserter(tools), describe);
+            std::ranges::transform(agent->list_skills(), std::back_inserter(skills), describe);
+            channel->event("icarus/catalog", {{"tools", tools},
+                                              {"skills", skills},
+                                              {"mcp", agent->mcp_configured_servers()},
+                                              {"plugin", agent->active_provider_plugin()}});
+            return reply({{"thread", {{"id", channel->thread_id}}},
+                          {"model", cfg.model_name},
+                          {"cwd", cfg.project_root.string()}});
+        }
+        if (!agent || p.value("threadId", "") != channel->thread_id) return fail("Invalid thread");
+        if (method == "turn/interrupt" || method == "turn/steer") {
+            if (!busy || p.value(method == "turn/steer" ? "expectedTurnId" : "turnId", "") !=
+                             std::to_string(channel->turn.load()))
+                return fail("Turn is no longer active");
+            if (method == "turn/interrupt") {
+                channel->stop();
+                agent->cancel();
+                return reply(json::object());
+            }
+        }
+        if (method != "turn/start" && method != "turn/steer" && method != "icarus/drain" &&
+            method != "icarus/compress")
+            return fail("Unknown method", -32601);
+        std::string text;
+        if (method != "icarus/drain" && method != "icarus/compress") {
+            const auto &input = p.at("input");
+            if (!input.is_array() || input.size() != 1 || input[0].value("type", "") != "text")
+                return fail("Expected one text input");
+            text = input[0].at("text").get<std::string>();
+            if (text.empty()) return fail("Empty input");
+        }
+        if (method == "turn/steer") {
+            if (agent->verifier_active()) return fail("Verifier active");
+            agent->submit_steer_message(text, source);
+            return reply({{"turnId", p["expectedTurnId"]}});
+        }
+        if (busy) return fail("Turn already active");
+        if (worker.joinable()) worker.join();
+        // §Router (2026-12-14): a regular send can consume a queued
+        // completion before its wake arrives. An empty drain is a no-op.
+
+        channel->cancelled = false;
+        const auto tid = std::to_string(++channel->turn);
+        busy = true;
+        reply({{"turn", {{"id", tid}, {"status", "inProgress"}}}});
+        worker =
+            std::jthread([this, text, compress = method == "icarus/compress"] { run(text, compress); });
+    }
+};
+} // namespace
+
+int run_app_server() {
+    std::signal(SIGPIPE, SIG_IGN);
+    int fd = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+    if (fd < 0 || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 1;
+    Server server(fd);
+    for (std::string line; std::getline(std::cin, line);) {
+        if (line.size() > 32 * 1024 * 1024) return 1;
+        auto msg = json::parse(line, nullptr, false);
+        try {
+            if (msg.is_object()) {
+                server.dispatch(msg);
+                continue;
+            }
+        } catch (const std::exception &) {
+        }
+        server.channel->send({{"id", msg.is_object() ? msg.value("id", json(nullptr)) : json(nullptr)},
+                              {"error",
+                               {{"code", msg.is_discarded() ? -32700 : -32602},
+                                {"message", "Invalid request or session configuration"}}}});
+    }
+    return 0;
+}

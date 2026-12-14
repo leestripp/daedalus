@@ -42,7 +42,8 @@ public:
     }
 
     nlohmann::json execute(const nlohmann::json& args,
-                           daedalus::HostToolContext&) override;
+                           daedalus::HostToolContext&) override { return run(args); }
+    static nlohmann::json run(const nlohmann::json& args);
 };
 
 } // namespace monkeybyte

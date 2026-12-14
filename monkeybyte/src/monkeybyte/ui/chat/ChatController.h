@@ -3,7 +3,8 @@
 #include "monkeybyte/backend/AgentHistoryLoader.h"
 #include "monkeybyte/ui/chat/ConversationModel.h"
 
-#include <daedalus/Agent.h>
+#include <daedalus/AgentSink.h>
+#include <daedalus/AppSession.h>
 #include <daedalus/types/AgentStats.h>
 #include <daedalus/types/HistoryEntry.h>
 #include <daedalus/types/SkillInfo.h>
@@ -31,7 +32,7 @@ class PanelSink;
 // §7.6 — agent lifecycle state machine.
 enum class ChatState { Idle, Processing, Cancelling, Error };
 
-// Drives an in-process daedalus::Agent (design §10, single-process variant).
+// Routes the panel to one owned Icarus or Codex app-server process.
 // The agent runs turns on a worker thread; sink callbacks arrive on the
 // agent/HTTP threads, so UI receivers MUST marshal to the GTK main loop
 // (AgentPanel does this via Glib::signal_idle().connect_once).
@@ -43,6 +44,7 @@ public:
     ChatController(const ChatController&) = delete;
     ChatController& operator=(const ChatController&) = delete;
 
+    void set_engine(std::string engine) { engine_ = std::move(engine); }
     void send_message(const std::string& text, const std::string& model_display);
     // Inject guidance into the active turn after its current complete
     // tool-call batch. Returns false when no agent turn is actively running.
@@ -66,7 +68,7 @@ public:
 
     // §7.8 — user commands. Idle-only, main-thread accessors; return
     // empty/nullopt when no agent session exists yet.
-    bool has_agent() const { return agent_ != nullptr; }
+    bool has_agent() const { return remote_.load() != nullptr; }
     std::optional<daedalus::AgentStats> stats() const;
     // §7.2 — last terminal on_error text of the current/last turn (""
     // when none): the same string the error banner shows. Exposed for the
@@ -84,8 +86,7 @@ public:
     std::string active_plugin() const;
 
     // §ThinkingLevel — host-selected thinking level (chat header dropdown).
-    // Applied at runtime to the live agent (daedalus Agent::set_thinking_level,
-    // next-request effect, no rebuild); also seeded into AgentConfig on
+    // Passed to Icarus on the next session configuration. Updated on
     // every build so a fresh session keeps the selection.
     void set_thinking_level(daedalus::ThinkingLevel level);
 
@@ -113,6 +114,7 @@ public:
     // must invoke `respond(approved)` exactly once.
     using ApprovalHandler =
         std::function<void(const std::string& command, std::function<void(bool)> respond)>;
+    bool approve_terminal(const std::string& input);
     void set_approval_handler(ApprovalHandler handler);
 
     // Optional hook returning extra context (e.g. the current editor
@@ -151,7 +153,6 @@ private:
     friend class PanelSink;
 
     void set_state(ChatState s);
-    void ensure_agent(const std::string& model_display); // create/recreate
     void emit_stats(); // agent thread: publish current AgentStats
     // Remove daedalus's persisted session for `root` (messages.json +
     // .tmp/.crash mirrors + SQLite mirror row) via daedalus's public
@@ -160,39 +161,39 @@ private:
 
     AppServices& services_;
     std::shared_ptr<PanelSink> sink_;
-    std::unique_ptr<daedalus::Agent> agent_;
+    mutable std::mutex snapshot_mutex_;
+    std::optional<daedalus::AgentStats> stats_;
+    std::vector<daedalus::ToolInfo> tools_;
+    std::vector<daedalus::SkillInfo> skills_;
+    std::vector<std::string> servers_;
+    std::string plugin_;
+    bool compress_pending_ = false;
+    std::string engine_ = "icarus";
+    std::atomic<std::shared_ptr<daedalus::AppSession>> remote_;
+    std::atomic<bool> remote_pending_{false};
+    nlohmann::json remote_config_;
+    bool streamed_ = false;
+    std::string codex_thread_;
+    void ensure_remote(const std::string& display);
+    std::string remote_turn(const std::string& text, bool compress);
     AgentHistoryLoader history_loader_;
+    std::stop_source tool_stop_;
     std::jthread turn_thread_;
 
     std::string active_model_display_;
     std::string active_workspace_;
-    bool active_auto_approve_ = false; // rebuild the agent when the toggle flips
-    // §ThinkingLevel — pending (UI-set) vs. applied-to-live-agent levels.
-    daedalus::ThinkingLevel thinking_level_ = daedalus::ThinkingLevel::Default;
-    daedalus::ThinkingLevel active_thinking_level_ = daedalus::ThinkingLevel::Default;
+    std::atomic<daedalus::ThinkingLevel> thinking_level_{daedalus::ThinkingLevel::Default};
 
     ApprovalHandler approval_handler_;
     std::function<std::string()> context_provider_;
 
     mutable std::mutex state_mutex_;
     ChatState state_ = ChatState::Idle;
-    // User messages typed while a turn runs (design §7.5). daedalus's
-    // message queue is internally synchronized since 2b25f27
-    // (§QUEUE-MUTEX, our BUG-3) and Agent::cancel() is callable from any
-    // thread, so this relay is no longer needed for thread safety — it is
-    // kept for its semantics: strict FIFO, an error stops the drain with
-    // the remainder going FIRST on the next send, and sharing
-    // state_mutex_ makes "busy -> enqueue" vs. "queue empty -> go Idle"
-    // atomic so a message can never strand behind the drain loop's final
-    // empty check. The turn thread alone feeds this NORMAL queue;
-    // steer_message() uses daedalus's separate synchronized mid-turn queue.
-    // §QUEUE-JOIN (2026-10-04) — the drain loop joins the whole queue into ONE
-    // message per submit + run_one_turn, in FIFO order.
+    // Busy sends are joined in FIFO order by the driver under state_mutex_.
     std::deque<std::string> queued_messages_;
     // Set by a background-completion wake while the worker is busy. If the
     // turn thread has returned, the wake starts a fresh drain via send_message("").
-    // The final drain check consumes it together with Agent::pending_count()
-    // and Agent::pending_steer_count(), closing the completion-vs-Idle race.
+    // Icarus owns pending messages. The host only forwards a drain request.
     bool turn_requested_ = false;
 };
 

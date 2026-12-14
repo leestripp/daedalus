@@ -1,10 +1,8 @@
 # MonkeyByte — Current Design
 
 MonkeyByte is a native C++23 GTK4/gtkmm desktop AI code editor. The current
-application is a **single-process native host**: GTK widgets, workspace
-services, the Daedalus agent, and WebKitGTK run in one application. The retired
-browser frontend and its workspace/chat/settings HTTP backend are not part of
-the current runtime contract.
+application owns the editor and presentation. Chat runs in an external
+Icarus or Codex app server, connected over a private JSONL stream.
 
 For user-facing features and build instructions see [`../README.md`](../README.md).
 For detailed contributor invariants and regression history see the MonkeyByte
@@ -20,12 +18,10 @@ Gtk::Application / MainWindow (GTK main thread)
 │   └── VoiceService → ChimpFlow + PipeWire
 ├── Workspace tree, search, Git panel, editor, previews, terminals
 ├── AgentPanel → ConversationModel / ConversationView
-│   └── ChatController → daedalus::Agent
-│   ├── AppUiTool      (app_ui_control)
-│   ├── WebFetchTool   (web_fetch)
-│   └── core web_search, execute_bash, memory, MCP, …
+│   ├── ChatController → AppSession → Icarus or Codex child
+│   └── AppUiTool and WebFetchTool respond to Icarus host requests
 ├── UiControl command registry
-│   ├── embedded app_ui_control tool
+│   ├── bridged app_ui_control tool
 │   ├── GTK/D-Bus actions
 │   └── loopback ControlServer
 └── WebKitGTK browser/preview tabs + VTE terminal tabs
@@ -135,10 +131,13 @@ not be cleaned up as ordinary project cruft.
 
 ## 4. Agent and chat lifecycle
 
-`ChatController` owns the Daedalus agent and a turn worker. `AgentPanel` owns
-presentation. Agent callbacks can arrive on worker/HTTP threads and are
-marshalled to GTK with dispatchers; widgets are only touched on the GTK main
-thread.
+`ChatController` drives [AppSession](../../icarus/docs/app-server.md)
+on a worker and marshals events to GTK. The engine picker is idle-only.
+Icarus owns the native loop, settings, tools and project transcript described
+below. Codex owns its separate thread, tools, authentication and sandbox.
+Codex defaults to read-only in MonkeyByte. The UI remembers its model,
+advertised effort and access separately. Clear detaches the thread binding
+without deleting Codex history. Restoration checks the workspace before reuse.
 
 `ConversationModel` is the single ordered store for user, assistant, tool,
 info, and welcome rows. `ConversationView` renders that store through one
@@ -169,7 +168,7 @@ session for the next visit.
 ### Input queue and cancellation
 
 Users may continue typing while a turn runs. Submitted messages are FIFO. The
-host pairs submissions with `run_one_turn()` and must account for Daedalus's
+Icarus server pairs submissions with `run_one_turn()` and must account for Daedalus's
 queue-join behavior: messages accumulated before a dispatch can be joined into
 one model input, with image attachments concatenated and origin metadata
 retained. Never leave an idle submission without a driving turn.
@@ -177,9 +176,8 @@ retained. Never leave an idle submission without a driving turn.
 The composer has separate **Send** and **Steer** buttons. Send always uses the
 normal FIFO above, including during validation and background waits; it is
 never submitted to the verifier. Steer is enabled only while the worker is
-processing and calls `Agent::submit_steer_message()` through its own
-synchronized queue. Interactive steers remain deferred throughout verification
-and drain at the next correction-worker handoff or new worker turn. Daedalus
+processing. Icarus rejects new steers during verification and routes accepted
+worker steers to `Agent::submit_steer_message()` via its synchronized queue. Daedalus
 injects them before the next worker model cycle, only after the current complete
 assistant tool-call batch and every matching result are committed. It never
 injects inside per-tool execution/cleanup or between results in a multi-tool
@@ -208,13 +206,13 @@ chain. Error, completion, and queued-turn transitions are delivered through
 
 The `/` menu exposes `/help`, `/clear`, `/init`, `/compress`, `/usage`,
 `/tools`, `/skills`, and `/mcp`. Commands run through `UserCommands`.
-`/compress` calls `Agent::compress_context()` on the turn thread and reports
+Native `/compress` waits for an active turn to finish, then Icarus calls `Agent::compress_context()` on the turn thread and reports
 success, deferral, or an incompressible/empty history. It never submits a fake
 summary as a user message.
 
 ### Tool policy and safety
 
-MonkeyByte registers `AppUiTool` and `WebFetchTool`; Daedalus supplies its core
+MonkeyByte advertises `AppUiTool` and `WebFetchTool` to Icarus; Daedalus supplies its core
 tools including `execute_bash` and unified `web_search`. Configured MCP tools
 appear as `mcp__<server>__<tool>`. Settings → Agent controls disabled tools,
 skills, and MCP servers. Its **Context Compression** slider selects 50–90% of
@@ -273,11 +271,9 @@ restarts. `terminal.read` returns at most `max_chars` Unicode characters from
 the end of the scrollback (default 12,000, maximum 50,000).
 
 `terminal.send {id,input}` is command execution, not harmless UI automation,
-so it uses exactly the same approval policy as `execute_bash`. The public
-`daedalus::request_bash_command_approval` bridge applies auto-approve,
-session/persisted approval caches, and the ordinary host approval handler,
-then follows the configured remember-approvals behavior. There is no separate
-terminal-only approval dialog and no forced prompt on every input. Approval
+so desktop Icarus requests use the same auto-approve setting as Bash.
+Otherwise the desktop asks for the exact input. A loopback HTTP caller
+cannot inherit Icarus auto-approval. Approval
 runs on the agent/HTTP worker while GTK remains free; the target and ownership
 are checked before the approval policy runs and revalidated after the decision,
 immediately before writing to the PTY. A closed/replaced terminal is rejected
@@ -300,9 +296,9 @@ Current commands are:
 | Layout | `sizer.begin`, `sizer.delta`, `sizer.end`, `panel.width`, `panel.switch` |
 | Editor | `editor.open`, `editor.open_as`, `editor.selection` |
 | Browser | `browser.open`, `browser.navigate`, `browser.read`, `browser.eval`, `browser.links`, `browser.console`, `browser.upload`, `browser.device`, `browser.list`, `browser.close` |
-| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` uses `execute_bash` approval semantics |
+| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` requires desktop approval |
 | Introspection/testing | `app.geometry`, `app.measure`, `app.screenshot`, `app.themeprobe`, `app.widgettree`, `app.commands` |
-| Chat | `chat.send`, `chat.cancel` |
+| Chat | `chat.engine`, `chat.state`, `chat.send`, `chat.cancel` |
 
 Argument details live beside each registration in `ui/MainWindow.cpp` and in
 `app.commands`. Commands return structured JSON, normally `{"ok": ...}` or

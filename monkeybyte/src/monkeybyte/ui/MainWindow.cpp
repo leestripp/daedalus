@@ -965,6 +965,10 @@ void MainWindow::register_ui_commands() {
     // """ + S + """14 test surface """ + DASH + """ drive a real chat turn headlessly: full
     // agent stack (provider HTTP, tools, the lot), blocking until the turn
     // ends. This is the way to smoke-test configured providers/models.
+    ctl.register_command("chat.engine", "Select an idle chat engine {engine: icarus|codex}",
+        [this](const nlohmann::json& args) {
+            return nlohmann::json{{"ok",chat_panel_->select_engine(args.value("engine",""))}};
+        });
     ctl.register_command("chat.send",
         "Send a chat prompt, wait for the turn {text, model?, timeout_s?}",
         [this](const nlohmann::json& args) {
@@ -1128,7 +1132,7 @@ bool MainWindow::approve_terminal_send(const nlohmann::json& args) {
         [this](const std::string& id) {
             return wait_for_agent_terminal_running(id);
         },
-        request_agent_command_approval);
+        [this](const std::string& input) { return chat_panel_ && chat_panel_->approve_terminal(input); });
 }
 
 nlohmann::json MainWindow::geometry_json() const {

@@ -34,33 +34,20 @@ tags version the whole monorepo (see Versioning below).
 
 ## The architecture in one picture
 
-```
-┌──────────────────────┐   ┌──────────────────────────────┐
-│ icarus (CLI)         │   │ monkeybyte (GTK4/gtkmm app)  │
-│ terminal REPL + A2A  │   │ IDE-style editor + chat      │
-└─────────┬────────────┘   └───────────────┬──────────────┘
-          │  both link statically against  │
-          ▼                                ▼
-┌──────────────────────────────────────────────────────────┐
-│ daedalus — libdaedalus.a (C++23 autonomous agent library)│
-│ Agent loop · AgentSink events · tools · MCP · providers  │
-└──────────────────────────────────────────────────────────┘
+```text
+MonkeyByte AgentPanel → ChatController → AppSession → icarus app-server → Daedalus Agent
+                                                   ↘ codex app-server  → Codex loop
+Icarus REPL → native Daedalus Agent or AppSession → codex app-server
+Icarus --a2a-agent → separate A2A HTTP handler
 ```
 
-- **daedalus** is the shared brain: a static C++23 library
-  (`libdaedalus.a`) exposing `daedalus::Agent` plus the `AgentSink`
-  callback interface. It owns the agent loop, LLM HTTP/SSE clients
-  (provider plugins), tool registry (bash, memory, skills, todos, scheduled
-  tasks, web, MCP, …), settings store, and crash resilience. **The library never
-  touches stdio** — all host-visible output flows through `AgentSink`.
-- **icarus** is the terminal host: an interactive REPL with streaming
-  rendering, slash commands, linenoise editing, and an A2A (Agent2Agent)
-  HTTP server mode. It embeds `daedalus::Agent` and implements
-  `ConsoleAgentSink`.
-- **monkeybyte** is the desktop host: a native GTK4/gtkmm-4.0 code
-  editor (GtkSourceView) with an agent chat panel, WebKit previews, and
-  an HTTP `ControlServer` for UI automation. It embeds the same
-  `daedalus::Agent` via `ChatController`.
+§Router (2026-12-14). Both binaries still link libdaedalus.a. Only Icarus
+constructs the native agent for desktop chat. MonkeyByte uses shared
+settings, history snapshots, provider metadata and the app-server client.
+Keep GTK tools in the desktop process. Use the private JSONL channel for
+requests, streaming events and decisions. Never invoke a second agent loop,
+scrape terminal output, or use the A2A daemon as an interactive approval path.
+See [the Icarus app-server contract](icarus/docs/app-server.md).
 
 Scheduled work uses the core `schedule_task` tool, persisted at
 `agent_dir/scheduled_tasks.json`. A per-agent `std::jthread` queues due prompts
@@ -98,8 +85,9 @@ in-tree library.
 | Host | CMake link path | Where to trace a turn |
 |------|-----------------|-----------------------|
 | Icarus REPL | `icarus → daedalus` | `icarus/src/main.cpp` drives the agent with `ConsoleAgentSink` |
+| Icarus app server | Same executable | `icarus/src/app_server.cpp` owns the persistent native agent and bidirectional JSONL session |
 | Icarus A2A | Same executable | `icarus/src/a2a_agent.cpp` uses `A2aAgentSink` and the library's A2A server |
-| MonkeyByte | `monkeybyte → monkeybyte_core → daedalus` | `monkeybyte/src/monkeybyte/ui/chat/ChatController.cpp` drives the worker and defines `PanelSink` |
+| MonkeyByte | `monkeybyte → monkeybyte_core → daedalus` | `monkeybyte/src/monkeybyte/ui/chat/ChatController.cpp` drives `AppSession` and defines `PanelSink` |
 
 Follow `submit_user_message()` and `run_one_turn()` through
 `daedalus/src/library/Agent.cpp` into `AgentImpl.cpp`. Keep shared turn
@@ -664,8 +652,8 @@ See `Readme.md` §Security for the full access-by-operation matrix.
 ### Project overview
 
 **icarus** is a C++23 command-line AI coding agent built on the
-[daedalus](https://gitlab.com/leestripp/daedalus.git) framework. It can
-run in two modes:
+[daedalus](https://gitlab.com/leestripp/daedalus.git) framework. It supports the native and Codex REPLs, `icarus app-server` and A2A.
+The original modes are:
 
 1. **Interactive CLI mode** — a terminal REPL that explores repositories,
    reads/writes files, runs shell commands, and calls tools.
@@ -1284,17 +1272,12 @@ the full behavioral specification lives in **`docs/design.md`** — treat it
 as the source of truth. Section references like `(design §4.2)` in code
 comments point into that document; keep them accurate when behavior changes.
 
-Core loop: the user picks a workspace folder, edits files in a
-GtkSourceView editor, and talks to an LLM agent in a side chat panel. The
-agent backend is the **daedalus** agent library (linked in-tree in the
-monorepo superbuild; standalone MonkeyByte builds fetch it from GitLab via
-CMake FetchContent). Both hosts inherit our OmniNet networking library through daedalus.
-LLM providers are configured through an OpenAI-compatible chat API
-(base URL + endpoint + model name + API key per provider).
-LLM API requests identify the client via `AgentConfig::user_agent`, set to
-`daedalus-monkeybyte/<version>` in `ChatController::ensure_agent()`. The
-version comes from the latest git tag at configure time (`MONKEYBYTE_VERSION`
-compile definition; `project()` version is only a fallback).
+The chat header selects Icarus (default) or Codex. Icarus resolves native
+provider settings including Strata and identifies itself as daedalus-icarus.
+Codex uses its own login and model discovery. Keep separate model preferences.
+MonkeyByte stores only a workspace-to-thread binding for Codex in its UI store.
+Use chat.engine while idle, verify chat.state and wait for history restoration
+before chat.send. Exercise both paths in an isolated test workspace.
 
 The UI is IDE-shaped: Activity Bar (left, 48 px) → Sidebar with 4 panels
 (Workspace / Search / Source Control / Settings) → tabbed Editor in the
@@ -1766,9 +1749,10 @@ re-configure (`CONFIGURE_DEPENDS`).
   `register_tool()` is replace-by-name (plus a new `unregister_tool()`),
   so re-registering a host tool on agent rebuild no longer duplicates the
   provider payload. monkeybyte still registers its host tools
-  (`AppUiTool`, `WebFetchTool`) on agent construction. Web search is the core
+  (`AppUiTool`, `WebFetchTool`) via the private Icarus host-tool bridge. Web search is the core
   unified failover `web_search` tool, not a separate MonkeyByte search tool.
-- `/clear` and the 🗑 button (`AgentPanel` clear →
+- In Codex mode, Clear detaches the workspace thread binding. The Codex
+  transcript remains owned by Codex. In Icarus mode, `/clear` and the 🗑 button (`AgentPanel` clear →
   `ChatController::clear(true)`) wipe the active workspace's **persisted**
   message chain via `wipe_agent_session()` (`messages.json` + `.tmp`/`.crash`
   mirrors + the SQLite mirror row under `<workspace>/.daedalus/daedalus/`).
@@ -1793,16 +1777,8 @@ re-configure (`CONFIGURE_DEPENDS`).
   tool-call batch. Never inject inside the per-tool loop or between a
   multi-call assistant and all of its results. The worker's final drain check
   includes `pending_steer_count()`; cancel/error clears uninjected steers.
-- `/compress` is host-triggered context compression: the host only calls
-  `Agent::compress_context()` (daedalus §AutoCompress) and updates the UI —
-  daedalus summarizes the oldest ~70 % internally (same path as the 90 %
-  auto loop; mid-turn it defers to the cycle checkpoint, idle it blocks
-  the caller — hence it runs on the turn thread). Never submit a summary
-  prompt as a user message. daedalus fires `on_compaction` **only on
-  success** — its skip (too few messages) and failure (summary call)
-  paths are silent, so `ChatController::compress_context()` pre-checks
-  the message count and reports a failed idle compress (no `on_compaction`
-  by return, tracked via `compaction_observed_`) through `error_message`.
+- MonkeyByte queues `icarus/compress` after busy work. Icarus calls
+  `Agent::compress_context()` on its worker without a synthetic user message.
 - **Multiple instances:** the app is a NON_UNIQUE GApplication with
   HANDLES_OPEN (`main.cpp`) — several instances run side by side, one per
   workspace; a folder argument opens that workspace (a file path opens its
@@ -1853,7 +1829,7 @@ re-configure (`CONFIGURE_DEPENDS`).
   written for runtime bookkeeping, but it is deliberately not restored:
   closing the app while Settings is open must not make Settings the next
   startup page.
-- **Validation defaults off.** `ChatController::ensure_agent()` seeds
+- **Validation defaults off.** Icarus app-server startup seeds
   `AgentConfig::verification_enabled` from the shared
   `verification_enabled` preference with a `false` fallback; the Settings →
   Agent validation switch writes that same key. Do not turn it on by

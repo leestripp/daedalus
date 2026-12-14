@@ -137,15 +137,20 @@ list(REMOVE_ITEM TEST_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/conversation_view_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_tests.cpp)
 if(TEST_SOURCES)
+  find_program(XVFB_EXECUTABLE Xvfb)
   add_executable(unit_tests ${TEST_SOURCES})
   target_link_libraries(unit_tests PRIVATE ${MONKEYBYTE_CORE_LIB})
-  add_test(NAME unit_tests COMMAND unit_tests)
+  if(XVFB_EXECUTABLE)
+    add_test(NAME unit_tests COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
+             $<TARGET_FILE:unit_tests>)
+  else()
+    add_test(NAME unit_tests COMMAND unit_tests)
+  endif()
   # §Monorepo (2026-09-24): "app" label for `ctest -L app` slices.
   set_tests_properties(unit_tests PROPERTIES LABELS app TIMEOUT 60)
 endif()
 
 # Real-display virtualization, scrolling and panel-region geometry tests.
-find_program(XVFB_EXECUTABLE Xvfb)
 if(XVFB_EXECUTABLE)
   add_executable(conversation_view_tests tests/conversation_view_tests.cpp)
   target_link_libraries(conversation_view_tests PRIVATE ${MONKEYBYTE_CORE_LIB})

@@ -4,6 +4,16 @@
 > For usage instructions see `Readme.md`. For developer reference see the
 > Icarus section of [`../../AGENTS.md`](../../AGENTS.md).
 
+## Execution modes
+
+The native REPL and HTTP A2A server drive Daedalus in this process.
+For MonkeyByte, `src/app_server.cpp` owns a native agent and exchanges
+events, approvals and host-tool calls over private pipes. In Codex mode
+`src/codex_repl.cpp` uses AppSession to drive a Codex child directly.
+MonkeyByte can launch the same Codex child independently. See the
+[app-server contract](app-server.md). The following REPL design describes
+the native engine.
+
 ---
 
 ## 1. Design Goals

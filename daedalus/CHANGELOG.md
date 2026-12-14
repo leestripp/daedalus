@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.12.0] — 2026-12-14
+
+- MonkeyByte now runs native agents through a persistent Icarus child.
+  Existing Daedalus providers, including Strata, retain their settings.
+- Added direct Codex CLI sessions in MonkeyByte and Icarus, with model
+  discovery, streaming, approvals, interruption and thread resume.
+- Added the shared AppSession client and version 1 of the private
+  [Icarus app-server protocol](../icarus/docs/app-server.md).
+- Install matching MonkeyByte and Icarus executables together. Codex is optional.
+
 ## [1.11.0] — 2026-12-12
 
 ### Removed

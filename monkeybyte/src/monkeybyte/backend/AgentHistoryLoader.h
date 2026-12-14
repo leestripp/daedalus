@@ -30,7 +30,8 @@ public:
     AgentHistoryLoader(const AgentHistoryLoader&) = delete;
     AgentHistoryLoader& operator=(const AgentHistoryLoader&) = delete;
 
-    void restore(const std::filesystem::path& workspace, Callback callback);
+    void restore(const std::filesystem::path& workspace, Callback callback,
+                 std::string codex_thread = {});
     void cancel();
 
 private:

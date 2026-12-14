@@ -5,18 +5,15 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <stop_token>
 #include <vector>
 
 namespace monkeybyte {
 
-// Host-tool command approval delegates to daedalus's execute_bash policy:
-// auto-approve, approval caches, and the normal host approval handler.
-bool request_agent_command_approval(const std::string& command);
-
 // Unified UI control surface (design: test hooks + agent tools + HTTP).
 // MainWindow registers commands; three front-ends invoke them:
 //   1. D-Bus GActions (win.* via org.gtk.Actions) — for scripted testing
-//   2. the embedded daedalus Agent (app_ui_control tool)
+//   2. the Icarus desktop tool bridge (app_ui_control tool)
 //   3. the OmniNet HTTP control server (POST /api/ui/control)
 //
 // Command handlers execute on the GTK main thread; callers from any other
@@ -50,7 +47,8 @@ public:
 
     // Run a command. Blocks the calling thread until the main loop answers.
     // Returns {"ok": ...} or {"error": ...}.
-    nlohmann::json execute(const std::string& name, const nlohmann::json& args);
+    nlohmann::json execute(const std::string& name, const nlohmann::json& args,
+                           std::stop_token stop = {});
 
 private:
     struct Command {

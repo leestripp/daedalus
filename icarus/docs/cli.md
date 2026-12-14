@@ -4,6 +4,21 @@
 > variables, exit codes, and terminal behaviour.
 > For usage examples see `Readme.md`. For design rationale see `docs/design.md`.
 
+## Engine selection
+
+```sh
+icarus [directory]
+icarus app-server
+icarus --engine codex --model-list
+icarus --engine codex [--model MODEL_ID] [--resume THREAD_ID] [directory]
+```
+
+`--engine icarus` is the default. The native REPL commands below apply to
+that engine. Codex accepts text, Ctrl+C during a turn, `/quit` and `/exit`.
+Use the thread ID printed at startup to resume in the same workspace.
+MonkeyByte launches `icarus app-server` automatically for native chat.
+See [protocol and approval rules](app-server.md).
+
 ---
 
 ## 1. Quick Reference

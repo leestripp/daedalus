@@ -5,7 +5,6 @@
 #include "monkeybyte/backend/Logger.h"
 #include "monkeybyte/backend/ModelBridge.h"
 #include "monkeybyte/ui/chat/AppUiTool.h"
-#include "monkeybyte/ui/chat/ChatDrainPolicy.h"
 #include "monkeybyte/ui/chat/WebFetchTool.h"
 #include "monkeybyte/ui/UiGuard.h"
 
@@ -28,6 +27,12 @@ namespace monkeybyte {
 using nlohmann::json;
 
 namespace {
+
+// §Router (2026-12-14): only the Icarus driver may inherit the selected
+// auto-approve setting for terminal input. The loopback HTTP worker must
+// never obtain that permission just because a chat turn is active.
+thread_local bool terminal_auto_approve = false;
+
 
 // Blocks the agent thread until the UI answers an approval prompt.
 struct ApprovalGate {
@@ -163,7 +168,7 @@ public:
         else {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "done (%.1fs)", ms / 1000.0);
-            t.status = buf;
+            t.status = std::string(buf);
         }
         if (name == "execute_bash" && result.value("status", "") == "background") {
             const std::string process_id = result.value("process_id", "");
@@ -188,21 +193,6 @@ public:
     }
 
     // §REQ-5 (daedalus 2b25f27) — typed overload; no int casting.
-    void on_state_change(daedalus::AgentState /*from*/,
-                         daedalus::AgentState to) noexcept override {
-        // daedalus state machine is internal; ChatState is driven by the
-        // turn thread lifecycle instead (§7.6). State transitions mark new
-        // iterations — a good moment to refresh the status-bar stats (§8).
-        // Compressing is surfaced though: the compression stretch goes
-        // quiet while daedalus summarizes, and the activity strip should
-        // say why (auto 90% loop or manual /compress).
-        if (to == daedalus::AgentState::Compressing)
-            controller_.compacting.emit();
-        controller_.verifier_active_changed.emit(
-            controller_.agent_ && controller_.agent_->verifier_active());
-        controller_.emit_stats();
-    }
-
     // §7.3/§7.8 — daedalus rebuilt the history during context compression
     // (90% auto loop or host-triggered Agent::compress_context();
     // before/after token counts). Surface it in the chat and refresh the
@@ -310,6 +300,7 @@ public:
         auto gate = std::make_shared<ApprovalGate>();
         {
             std::lock_guard lock(gates_mutex_);
+            if (controller_.state() == ChatState::Cancelling) return false;
             gates_.push_back(gate);
         }
         // Ask the UI (main loop) to approve; respond() unblocks us.
@@ -395,8 +386,15 @@ ChatController::ChatController(AppServices& services)
     : services_(services), sink_(std::make_shared<PanelSink>(*this)) {}
 
 ChatController::~ChatController() {
-    cancel();
+    {
+        std::lock_guard lock(state_mutex_);
+        state_ = ChatState::Cancelling;
+    }
+    if (auto session = remote_.load()) session->interrupt();
+    tool_stop_.request_stop();
+    sink_->cancel_all_approvals();
     if (turn_thread_.joinable()) turn_thread_.join();
+    remote_.store(nullptr);
 }
 
 ChatState ChatController::state() const {
@@ -422,165 +420,182 @@ void ChatController::set_context_provider(std::function<std::string()> provider)
 
 void ChatController::set_thinking_level(daedalus::ThinkingLevel level) {
     thinking_level_ = level;
-    // §ThinkingLevel (daedalus f90a738) — runtime switch on the live
-    // session: the provider plugin maps the level into each outgoing
-    // payload, so it applies from the next request with no rebuild
-    // (set_auto_approve pattern).
-    if (agent_ && level != active_thinking_level_) {
-        ui_guard("set_thinking_level",
-                 [&] { agent_->set_thinking_level(level); });
-        active_thinking_level_ = level;
-    }
 }
 
-void ChatController::ensure_agent(const std::string& model_display) {
-    const std::string workspace = services_.files.workspace().empty()
-        ? "."
-        : services_.files.workspace().string();
-    const bool auto_approve =
-        services_.store.get("agent.auto_approve").value_or("0") == "1";
-    if (agent_ && model_display == active_model_display_ &&
-        workspace == active_workspace_ &&
-        thinking_level_ == active_thinking_level_) {
-        if (auto_approve != active_auto_approve_) {
-            // Settings → Interface toggle flipped: apply at runtime instead
-            // of rebuilding (a rebuild would drop the live session).
-            agent_->set_auto_approve(auto_approve);
-            active_auto_approve_ = auto_approve;
-        }
-        return;
+bool ChatController::approve_terminal(const std::string& input) {
+    if (terminal_auto_approve) {
+        sink_->on_command_auto_approved(input, daedalus::ApprovalSource::AutoApprove);
+        return true;
     }
+    return sink_->request_command_approval("Terminal input\n" + input);
+}
 
-    // Find the selected model in the daedalus provider/model registry
-    // (display = "provider - model_id", §7.1).
-    auto& registry = daedalus::SettingsStore::instance();
-    const auto models = model_bridge::list_models(registry, services_.store);
-    const auto it = std::find_if(models.begin(), models.end(), [&](const UiModel& m) {
-        return model_bridge::display_name(m) == model_display;
-    });
-    if (it == models.end())
-        throw std::runtime_error("Model not configured: " + model_display);
-    const UiModel& selected = *it;
-    // Effective settings: model merged with its provider's host/key/endpoint.
-    const auto resolved = registry.resolve_model(selected.name);
-    if (!resolved)
-        throw std::runtime_error("Provider not configured for model: " + selected.name);
-
-    if (agent_) {
-        agent_->shutdown();
-        agent_.reset();
-    }
-    sink_->clear_errors();
-
-    daedalus::AgentConfig cfg;
-    cfg.project_root = workspace;
-    // Stable per-host session id — doubles as the Moonshot prompt_cache_key
-    // fallback, keeping server-side prompt-cache affinity across restarts
-    // (daedalus §ContextCache).
-    cfg.session_id = "gtk-chat";
-    cfg.model_name = selected.name; // resolved against the daedalus registry
-    cfg.api_host = resolved->host;
-    cfg.chat_endpoint = resolved->chat_endpoint;
-    cfg.api_key = model_bridge::resolve_env_key(resolved->api_key);
-    cfg.max_context_size = resolved->max_context_size;
-    cfg.temperature = resolved->temperature;
-    // std::optional — a set value is authoritative (daedalus §BUG-006): its
-    // own SettingsStore auto_approve row is ignored, so OFF here always
-    // means the approval dialog (Settings → Interface).
-    cfg.auto_approve = auto_approve;
-    // §ThinkingLevel — host-selected thinking level (chat header dropdown;
-    // Default = send nothing, unsupported models ignore it).
-    cfg.thinking_level = thinking_level_;
-    // Provider-facing client identity (HTTP User-Agent on LLM requests).
-    cfg.user_agent = "daedalus-monkeybyte/" MONKEYBYTE_VERSION;
-    cfg.stream = true;
-    // Optional worker → verifier double agent loop (Settings → Agent).
-    cfg.verification_enabled =
-        registry.get_bool("verification_enabled", false);
-    // §REQ-1 (daedalus 2b25f27): public kill switch for the messages flush
-    // worker. Pin ON explicitly — session persistence must not silently
-    // disappear if the upstream default ever flips.
-    cfg.session_auto_flush = true;
-
-    // Host-policy enable/disable (Settings → Agent, §4.5). daedalus does
-    // not persist these sets; monkeybyte seeds them on every agent build.
-    {
-        const auto off_skills = services_.store.load_disabled_skills();
-        cfg.skills_disabled.insert(off_skills.begin(), off_skills.end());
-        const auto off_tools = services_.store.load_disabled_tools();
-        cfg.tools_disabled.insert(off_tools.begin(), off_tools.end());
-        // MCP: the store's enabled flag is the UI state, but the manager
-        // only skips names in the runtime disabled set — pass both.
-        for (const auto& s : registry.list_mcp_servers())
-            if (!s.enabled) cfg.mcp_servers_disabled.insert(s.name);
-        cfg.mcp_enabled =
-            services_.store.get("agent.mcp_enabled").value_or("1") == "1";
-    }
-
-    // Agent tuning limits (Settings → Agent → Limits) — daedalus kv.
-    cfg.max_agent_iterations = registry.get_max_agent_iterations();
-    cfg.max_tool_result_size = registry.get_max_tool_result_size();
-    cfg.max_request_size = registry.get_max_request_size();
-    cfg.max_response_size = registry.get_max_response_size();
-
-    // Opt in to the user's global daedalus skills (daedalus loads none
-    // unless the host passes skills_dirs). Each immediate subdirectory
-    // is one skill; the agent discovers/activates them at runtime.
-    cfg.skills_dirs = { daedalus::Paths::global().global_skills_dir() };
-
-    // per-model system prompt binding (§4.5). An explicit binding always
-    // wins; the workspace's project type (Plan.md) only applies when the
-    // model has none — the type's prompt then becomes the host prompt.
-    const long prompt_id = services_.store.get_model_system_prompt(selected.name);
-    if (prompt_id > 0) {
-        const auto prompts = services_.store.list_system_prompts();
-        const auto p = std::find_if(prompts.begin(), prompts.end(), [&](const SystemPrompt& sp) {
-            return sp.id == prompt_id;
+void ChatController::ensure_remote(const std::string& display) {
+    const bool codex = engine_ == "codex";
+    if (services_.files.workspace().empty()) throw std::runtime_error("Open a workspace before starting chat");
+    auto workspace = std::filesystem::canonical(services_.files.workspace()).string();
+    json params = {{"cwd", workspace}};
+    if (codex) {
+        params["sandbox"] = services_.store.get("codex.sandbox") == "workspace-write" ?
+                            "workspace-write" : "read-only";
+        params["approvalPolicy"] = "on-request";
+        if (display != "Codex default") params["model"] = display;
+    } else {
+        auto& db = daedalus::SettingsStore::instance();
+        auto models = model_bridge::list_models(db, services_.store);
+        auto selected = std::find_if(models.begin(), models.end(), [&](const auto& m) {
+            return model_bridge::display_name(m) == display;
         });
-        if (p != prompts.end()) cfg.system_prompt = p->prompt;
-    } else if (const auto* type = services_.project_types.detect(workspace)) {
-        cfg.system_prompt = type->system_prompt;
+        if (selected == models.end()) throw std::runtime_error("Unknown Icarus model");
+        params["model"] = selected->name;
+        params["source"] = interactive_source();
+        params["hostTools"] = json::array({AppUiTool().get_definition(), WebFetchTool().get_definition()});
+        params["autoApprove"] = services_.store.get("agent.auto_approve").value_or("0") == "1";
+        params["thinking"] = daedalus::to_string(thinking_level_.load());
+        params["mcp"] = services_.store.get("agent.mcp_enabled").value_or("1") == "1";
+        params["disabledSkills"] = services_.store.load_disabled_skills();
+        params["disabledTools"] = services_.store.load_disabled_tools();
+        auto id = services_.store.get_model_system_prompt(selected->name);
+        if (id > 0) {
+            for (const auto& prompt : services_.store.list_system_prompts())
+                if (prompt.id == id) params["systemPrompt"] = prompt.prompt;
+        } else if (auto type = services_.project_types.detect(workspace)) {
+            params["systemPrompt"] = type->system_prompt;
+        }
     }
-
-    agent_ = std::make_unique<daedalus::Agent>(std::move(cfg), sink_);
-    agent_->initialize();
-    // daedalus's default remember_approvals=true silently records every
-    // host-approved command into its session cache, making plain "Approve"
-    // sticky for exact repeats. Disable it so the dialog's Approve means
-    // "this once" and only "Always" skips future prompts (tracked by
-    // AgentPanel). Process-wide switch (daedalus Agent.h note).
-    agent_->set_remember_approvals(false);
-    // Let the agent drive the app UI (sizers, panels, geometry, open files).
-    // daedalus's ToolFactory is PROCESS-GLOBAL; before daedalus 0.9.7
-    // register_tool() appended without dedup, so registering on every
-    // agent rebuild put two app_ui_control definitions in the payload and
-    // the provider rejected it with HTTP 400 "function name app_ui_control
-    // is duplicated". 0.9.7 made registration replace-by-name, but we
-    // still register once per process as cheap insurance; the factory
-    // entry outlives any single Agent (HostToolAdapter holds shared_ptrs
-    // to tool + context).
-    static bool host_tools_registered = false;
-    if (!host_tools_registered) {
-        agent_->register_tool(std::make_unique<AppUiTool>());
-        // Tab-less research tool (design §6): web_fetch runs on the
-        // agent's tool thread, no GTK involved.
-        // §WEB-SEARCH-CORE (2026-10-10): web_search is a CORE tool now
-        // (provider failover chain in the daedalus library) — the old
-        // host-side DuckDuckGo-only WebSearchTool was removed to avoid a
-        // name collision.
-        agent_->register_tool(std::make_unique<WebFetchTool>());
-        host_tools_registered = true;
+    if (remote_.load() && remote_config_ == params) return;
+    remote_.store(nullptr);
+    remote_config_ = params;
+    if (codex) {
+        codex_thread_ = services_.store.get("codex.thread." + workspace).value_or("");
+        if (!codex_thread_.empty()) params["threadId"] = codex_thread_;
     }
-    active_model_display_ = model_display;
+    auto session = std::make_shared<daedalus::AppSession>(daedalus::AppSession::Callbacks{
+        .event = [this](const std::string& name, const json& p) {
+            if (name == "item/agentMessage/delta") {
+                streamed_ = true;
+                sink_->on_assistant_delta(p.value("delta",""));
+            } else if (name == "item/started" || name == "item/completed") {
+                const auto& item = p.at("item");
+                auto type = item.value("type","");
+                bool start = name == "item/started";
+                if (type == "agentMessage") {
+                    if (start) streamed_ = false;
+                    else if (!streamed_) sink_->on_assistant_delta(item.value("text",""));
+                } else if (type != "userMessage" && type != "reasoning") {
+                    auto tool = item.value("name",type);
+                    auto id = item.value("id","");
+                    if (start) sink_->on_tool_call(tool,id,item.value("args",item));
+                    else sink_->on_tool_result(tool,id,item.value("result",item));
+                }
+            } else if (name == "icarus/state") {
+                verifier_active_changed.emit(p.value("verifier",false));
+                if (p.value("compressing",false)) compacting.emit();
+            } else if (name == "icarus/catalog") {
+                std::lock_guard lock(snapshot_mutex_);
+                plugin_ = p.value("plugin","");
+                servers_ = p.at("mcp").get<std::vector<std::string>>();
+                tools_.clear();
+                skills_.clear();
+                for (const auto& t : p.at("tools"))
+                    tools_.push_back({t.value("name",""),t.value("description",""),{}});
+                for (const auto& t : p.at("skills"))
+                    skills_.push_back({t.value("name",""),t.value("description",""),{},{}});
+            } else if (name == "icarus/stats") {
+                daedalus::AgentStats st;
+                st.iteration = p.at("iteration").get<decltype(st.iteration)>();
+                st.max_iterations = p.at("max_iterations").get<decltype(st.max_iterations)>();
+                st.prompt_tokens = p.at("prompt_tokens").get<decltype(st.prompt_tokens)>();
+                st.completion_tokens = p.at("completion_tokens").get<decltype(st.completion_tokens)>();
+                st.total_tokens = p.at("total_tokens").get<decltype(st.total_tokens)>();
+                st.cached_tokens = p.at("cached_tokens").get<decltype(st.cached_tokens)>();
+                st.max_context_size = p.at("max_context_size").get<decltype(st.max_context_size)>();
+                st.message_count = p.at("message_count").get<decltype(st.message_count)>();
+                st.completed_tool_calls = p.at("completed_tool_calls").get<decltype(st.completed_tool_calls)>();
+                st.failed_tool_calls = p.at("failed_tool_calls").get<decltype(st.failed_tool_calls)>();
+                st.active_skill_names = p.at("active_skill_names").get<decltype(st.active_skill_names)>();
+                st.loaded_mcp_servers = p.at("loaded_mcp_servers").get<decltype(st.loaded_mcp_servers)>();
+                st.cache_status = p.at("cache_status").get<decltype(st.cache_status)>();
+                std::lock_guard lock(snapshot_mutex_);
+                stats_ = std::move(st);
+            } else if (name == "icarus/background") {
+                sink_->on_background_process_completed(p.value("process",""),p.at("result"));
+            } else if (name == "icarus/approved") {
+                sink_->on_command_auto_approved(p.value("command",""),p.at("source").get<daedalus::ApprovalSource>());
+            } else if (name == "icarus/progress") {
+                sink_->on_tool_progress(p.value("name",""), p.value("itemId",""), p.at("progress"));
+            } else if (name == "icarus/compacted") {
+                sink_->on_compaction(p.value("before",0),p.value("after",0));
+            } else if (name == "error" || name == "control/error") {
+                if (p.contains("error") && p["error"].is_object())
+                    sink_->on_error(daedalus::ErrorKind::ApiError,p["error"].value("message","Agent error"),
+                                    p.value("willRetry",false));
+            }
+        },
+        .approve = [this](const std::string& action) {
+            return state() == ChatState::Processing && sink_->request_command_approval(action);
+        },
+        .pending = [this] {
+            remote_pending_ = true;
+            turn_request_received.emit();
+        },
+        .interrupted = [this] { return state() == ChatState::Cancelling; },
+        .host_tool = [this,codex](const std::string& name, const json& args) -> json {
+            if (!codex && state() == ChatState::Processing && args.is_object()) {
+                if (name == "web_fetch") return WebFetchTool::run(args);
+                if (name == "app_ui_control") {
+                    const auto cmd = args.value("command","");
+                    if (!cmd.starts_with("chat.") && !cmd.starts_with("workspace.")) {
+                        struct Reset {
+                            ~Reset() { terminal_auto_approve = false; }
+                        } reset;
+                        terminal_auto_approve = cmd == "terminal.send" &&
+                            remote_config_.value("autoApprove",false) &&
+                            services_.store.get("agent.auto_approve").value_or("0") == "1";
+                        return AppUiTool::run(args,tool_stop_.get_token());
+                    }
+                }
+            }
+            return {{"status","error"},{"error","Host operation unavailable"}};
+        }
+    });
+    remote_.store(session);
+    auto opened = session->open(codex,params);
+    if (!opened) throw std::runtime_error(opened.error());
+    if (codex) {
+        codex_thread_ = opened->at("thread").at("id").get<std::string>();
+        services_.store.set("codex.thread." + workspace,codex_thread_);
+    }
+    active_model_display_ = display;
     active_workspace_ = workspace;
-    active_auto_approve_ = auto_approve;
-    active_thinking_level_ = thinking_level_;
+}
+
+std::string ChatController::remote_turn(const std::string& text, bool compress) {
+    streamed_ = false;
+    const auto effort = engine_ == "codex" ?
+        services_.store.get("codex.effort." + active_model_display_).value_or("") : "";
+    auto result = remote_.load()->turn(text,compress,effort);
+    if (!result) throw std::runtime_error(result.error());
+    auto status = result->value("status","");
+    if (status == "completed") return "done";
+    if (status == "interrupted") return "cancelled";
+    if (sink_->terminal_error_text().empty()) {
+        auto& error = (*result)["error"];
+        sink_->on_error(daedalus::ErrorKind::ApiError,
+            error.is_object() ? error.value("message","Turn failed") : "Turn failed",false);
+    }
+    return "error";
 }
 
 void ChatController::run_pending_turn() {
-    if (agent_ && (agent_->pending_count() > 0
-                   || agent_->pending_steer_count() > 0)) {
-        send_message("", active_model_display_);
+    if (remote_pending_.exchange(false) && remote_.load()) {
+        {
+            std::lock_guard lock(state_mutex_);
+            if (state_ == ChatState::Processing) { turn_requested_ = true; return; }
+            if (state_ == ChatState::Cancelling || active_model_display_.empty()) return;
+        }
+        send_message("",active_model_display_);
+        return;
     }
 }
 
@@ -596,15 +611,12 @@ bool ChatController::steer_message(const std::string& text) {
         if (!ctx.empty()) full = ctx + "\n\n" + text;
     }
 
-    // Serialize submission with the worker's final queue check. Either the
-    // worker observes this steer before going Idle, or this returns false
-    // and the panel leaves the text in the composer for a normal Send.
+    // Only an active app-server turn can accept guidance.
     {
         std::lock_guard lock(state_mutex_);
-        if (!agent_ || state_ != ChatState::Processing
-            || agent_->verifier_active())
-            return false;
-        agent_->submit_steer_message(std::move(full), interactive_source());
+        if (auto session = remote_.load()) {
+            if (state_ != ChatState::Processing || !session->steer(full)) return false;
+        } else return false;
     }
     user_message_sent.emit(text);
     return true;
@@ -615,9 +627,7 @@ void ChatController::send_message(const std::string& text,
     // Empty text is reserved for run_pending_turn(): daedalus already owns
     // the queued completion, so this path schedules work without submitting
     // a second copy or displaying a user bubble.
-    const bool agent_turn = text.empty() && agent_
-                            && (agent_->pending_count() > 0
-                                || agent_->pending_steer_count() > 0);
+    const bool agent_turn = text.empty() && remote_.load();
     if (text.empty() && !agent_turn) return; // §12.3
     if (model_display.empty()) {
         error_message.emit("No model selected. Add one in Settings → Models.");
@@ -648,7 +658,7 @@ void ChatController::send_message(const std::string& text,
         std::lock_guard lock(state_mutex_);
         mid_turn = state_ == ChatState::Processing ||
                    state_ == ChatState::Cancelling;
-        if (text.empty()) turn_requested_ = true;
+        if (text.empty()) { if (!compress_pending_) turn_requested_ = true; }
         else queued_messages_.push_back(std::move(full));
         if (!mid_turn) state_ = ChatState::Processing;
     }
@@ -657,6 +667,7 @@ void ChatController::send_message(const std::string& text,
     state_changed.emit(ChatState::Processing);
 
     if (turn_thread_.joinable()) turn_thread_.join();
+    tool_stop_ = std::stop_source{};
     try {
     turn_thread_ = std::jthread(
         [this, model_display](std::stop_token) {
@@ -664,138 +675,48 @@ void ChatController::send_message(const std::string& text,
         bool transitioned = false; // loop sets the resting state atomically
         try {
             // Per-turn capture — errors from a previous turn must not
-            // leak into this turn's banner (ensure_agent only clears
-            // when it rebuilds the agent).
+            // leak into this turn's banner.
             sink_->clear_errors();
-            ensure_agent(model_display);
-            // Drain loop: §QUEUE-JOIN (2026-10-04) — pop the WHOLE host
-            // queue and join it into ONE message per daedalus submit +
-            // run_one_turn (daedalus drains its own queue the same way).
-            // Everything the user typed while a turn was busy — a
-            // follow-up, a correction to an earlier queued item — is the
-            // user's single intent for the next turn; one joined message,
-            // one turn. Stop only interrupts the CURRENT turn — queued
-            // tasks still run. An error ends the drain instead of
-            // hammering a failing backend; the remaining messages stay
-            // queued and go FIRST on the next send, preserving FIFO.
+            ensure_remote(model_display);
             for (;;) {
                 std::string next;
-                bool submit_next = false;
+                bool compress = false;
                 {
                     std::lock_guard lock(state_mutex_);
-                    const auto action = chat_drain::choose({
-                        .error = reason == "error",
-                        .turn_requested = turn_requested_,
-                        .queued_sends = queued_messages_.size(),
-                        .agent_sends = agent_ ? agent_->pending_count() : 0,
-                        .pending_steers = agent_ ? agent_->pending_steer_count() : 0,
-                    });
-                    if (action == chat_drain::Action::SubmitQueuedSend) {
-                        submit_next = true;
-                        next = std::move(queued_messages_.front());
-                        queued_messages_.pop_front();
+                    if (state_ == ChatState::Cancelling || reason != "done") {
+                        queued_messages_.clear();
+                        compress_pending_ = turn_requested_ = false;
+                        if (state_ == ChatState::Cancelling) reason = "cancelled";
+                    } else if (!queued_messages_.empty()) {
                         while (!queued_messages_.empty()) {
-                            next += "\n\n" +
-                                    std::move(queued_messages_.front());
+                            if (!next.empty()) next += "\n\n";
+                            next += std::move(queued_messages_.front());
                             queued_messages_.pop_front();
                         }
-                    } else if (action == chat_drain::Action::RunPending) {
-                        // The completion is already in daedalus's queue.
-                        // Clearing the flag and checking it in this same
-                        // critical section prevents a final-check/Idle race.
+                    } else if (compress_pending_) {
+                        compress = true;
+                        compress_pending_ = false;
+                    } else if (turn_requested_) {
                         turn_requested_ = false;
                     } else {
-                        // Error cleanup shares the final state lock so a
-                        // last-moment Steer either joins this cleanup or
-                        // sees the terminal state and is rejected.
-                        if (reason == "error" && agent_)
-                            agent_->clear_steer_messages();
-                        // Final queue check and the resting-state
-                        // transition are one atomic step: a main-thread
-                        // send either landed in the queue before this
-                        // (drained above) or sees Idle/Error after it
-                        // (and spawns a fresh thread). Nothing strands.
-                        state_ = reason == "error" ? ChatState::Error
-                                                   : ChatState::Idle;
+                        state_ = ChatState::Idle;
                         transitioned = true;
                     }
                 }
-                if (transitioned) break;
-                // §STOP-BTN-FIX: the drain loop can pick up a queued
-                // message while the state is still Cancelling (from a
-                // Stop press that ended the previous turn). The new turn
-                // IS processing — say so, or the UI would sit on
-                // "Cancelling…" and every Stop press would keep re-firing
-                // the cancel of a turn the user now wants to watch/interrupt
-                // on its own terms.
-                if (state() == ChatState::Cancelling)
-                    set_state(ChatState::Processing);
-                // §MSG-HEADERS — interactive origin, stamped into the
-                // message's `_meta` when the turn consumes the queue.
-                if (submit_next) {
-                    agent_->submit_user_message(std::move(next), {},
-                                                interactive_source());
-                }
-                agent_->run_one_turn();
-                const auto s = agent_->state();
-                if (s == daedalus::AgentState::Cancelled) {
-                    reason = "cancelled";
-                    // §STOP-BTN-FIX: drop messages queued behind the
-                    // cancelled turn. The pre-2026-10 behavior ran them
-                    // ("Stop only interrupts the CURRENT turn"), which is
-                    // exactly how a dead Stop button felt: pressing Stop
-                    // never actually stopped the pipeline.
-                    {
-                        std::lock_guard lock(state_mutex_);
-                        queued_messages_.clear();
-                    }
-                    // A cancel landing between submit_user_message() and
-                    // run_one_turn()'s consume strands the message in
-                    // daedalus's own queue — the next turn would then run
-                    // the STALE message (the off-by-one daedalus warns
-                    // about). Drop any leftovers with the queue-management
-                    // API; legal here because this thread IS the driving
-                    // thread (the only one that ever touches the agent).
-                    if (agent_->pending_count() > 0) {
-                        Logger::instance().error(
-                            "Cancelled turn left " +
-                            std::to_string(agent_->pending_count()) +
-                            " message(s) in daedalus's queue — clearing");
-                        agent_->clear_pending_messages();
-                    }
-                    // Steering belongs to the interrupted task only.
-                    agent_->clear_steer_messages();
-                }
-                else if (s == daedalus::AgentState::Error) {
-                    reason = "error";
-                    // §7.2 — show the real cause (captured from the agent's
-                    // Error-level logs) rather than a bare generic message.
-                    const auto details = sink_->recent_errors_text();
-                    error_message.emit(details.empty()
-                        ? "The agent reported an error."
-                        : details);
-                } else if (agent_->turn_had_terminal_error()) {
-                    // A failed task must not leak uninjected guidance into
-                    // an unrelated later prompt.
-                    agent_->clear_steer_messages();
-                    // §7.2 / §TURN-ERROR (daedalus 2b25f27, our BUG-4):
-                    // terminal LLM failure (e.g. a fatal HTTP 4xx like
-                    // "invalid temperature") still ends the turn as Done —
-                    // ask the agent instead of reconstructing the outcome
-                    // from sink callbacks. Driving-thread call: legal here.
-                    // The error was already shown live from on_error; just
-                    // flag the turn for state/finished.
-                    reason = "error";
-                } else reason = "done";
-                if (reason != "error")
-                    // Fresh per-turn error capture for the next queued
-                    // message (first turn's was cleared above ensure_agent).
-                    sink_->clear_errors();
+                if (transitioned || reason != "done") break;
+                if (compress) compacting.emit();
+                reason = remote_turn(next,compress);
             }
         } catch (const std::exception& e) {
-            reason = "error";
+            remote_.store(nullptr);
+            reason = state() == ChatState::Cancelling ? "cancelled" : "error";
+            {
+                std::lock_guard lock(state_mutex_);
+                queued_messages_.clear();
+                turn_requested_ = false;
+            }
             Logger::instance().error(std::string("Turn failed with exception: ") + e.what());
-            error_message.emit(e.what());
+            if (reason == "error") sink_->on_error(daedalus::ErrorKind::Internal,e.what(),false);
         }
         // §7.3 — the stop-tool summary closes the turn: emit it after every
         // tool/text event so its bubble appends below all tool cards.
@@ -807,8 +728,7 @@ void ChatController::send_message(const std::string& text,
         if (!transitioned) {
             // Exception path: the loop's atomic transition never ran.
             std::lock_guard lock(state_mutex_);
-            if (reason == "error" && agent_)
-                agent_->clear_steer_messages();
+            compress_pending_ = false;
             state_ = rest;
         }
         state_changed.emit(rest);
@@ -822,81 +742,24 @@ void ChatController::send_message(const std::string& text,
     }
 }
 
-// §7.8 /compress — ask daedalus to compress the live session's history
-// (Agent::compress_context, daedalus §AutoCompress): no user message, no
-// summary prompt, no reseed. daedalus runs the same configurable-ratio LLM-summary
-// path as the 90% auto trigger. When a turn is running the request is a
-// flag consumed at the end of the current cycle (honored even on
-// cancel); when idle daedalus compresses IMMEDIATELY and synchronously
-// on the caller's thread — so the idle case runs on our turn thread to
-// keep the UI responsive. Outcome feedback is the CompressResult return
-// (§COMPRESS-RESULT, daedalus 2b25f27, our REQ-3) — no more duplicated
-// message-count thresholds or observed-flag guessing. Success feedback
-// comes via compacting/compacted (on_compaction). Returns false only
-// when there is no session at all, so the caller skips its own
-// "requested" bubble.
 bool ChatController::compress_context() {
-    if (!agent_) {
-        error_message.emit("Nothing to compress yet — start a session first.");
+    if (!remote_.load() || engine_ != "icarus") {
+        error_message.emit("Manual compression requires an active Icarus session.");
         return false;
     }
-    if (state() == ChatState::Processing || state() == ChatState::Cancelling) {
-        // Turn in flight: daedalus defers the flag to the cycle checkpoint.
-        // On success the compacted bubble appears when the cycle ends; a
-        // checkpoint failure surfaces via on_error.
-        const auto result = agent_->compress_context();
-        if (result != daedalus::CompressResult::Deferred)
-            Logger::instance().error(
-                std::string("mid-turn compress_context returned ") +
-                daedalus::to_string(result) + " (expected Deferred)");
-        return true;
+    {
+        std::lock_guard lock(state_mutex_);
+        if (state_ == ChatState::Cancelling) return false;
+        compress_pending_ = true;
+        if (state_ == ChatState::Processing) return true;
     }
-    // Idle: daedalus compresses synchronously on the caller's thread —
-    // offload the blocking summary call.
-    set_state(ChatState::Processing);
-    compacting.emit(); // strip: "Compacting…" (§7.6)
-    if (turn_thread_.joinable()) turn_thread_.join();
-    try {
-    turn_thread_ = std::jthread([this](std::stop_token) {
-        // noexcept; on_compaction fires from here on Compressed.
-        switch (agent_->compress_context()) {
-        case daedalus::CompressResult::Compressed:
-            break; // before/after bubble already emitted via on_compaction
-        case daedalus::CompressResult::NothingToCompress:
-            // daedalus carries the request over to the next turn's first
-            // cycle — say so, or the user thinks the click was ignored.
-            error_message.emit(
-                "Nothing to compress yet — the conversation is too short. "
-                "daedalus will compress at the start of the next turn.");
-            break;
-        case daedalus::CompressResult::Failed:
-            error_message.emit("⚠️ Compression did not complete — the summary "
-                               "request failed. daedalus will retry at the "
-                               "start of the next turn.");
-            break;
-        case daedalus::CompressResult::NoModel:
-            error_message.emit("Nothing to compress yet — no model configured.");
-            break;
-        case daedalus::CompressResult::Deferred:
-            // No turn is running here, so this should be unreachable.
-            Logger::instance().error("idle compress_context returned Deferred");
-            break;
-        }
-        emit_stats(); // §8 — context figure dropped
-        set_state(ChatState::Idle);
-        finished.emit("done");
-    });
-    } catch (const std::system_error& e) { // jthread spawn failed
-        Logger::instance().error(std::string("compress_context: ") + e.what());
-        set_state(ChatState::Error);
-        finished.emit("error");
-    }
+    send_message("",active_model_display_);
     return true;
 }
 
 std::optional<daedalus::AgentStats> ChatController::stats() const {
-    if (!agent_) return std::nullopt;
-    return agent_->stats();
+    std::lock_guard lock(snapshot_mutex_);
+    return stats_;
 }
 
 // §MSG-HEADERS — GLib's get_user_name() (getpwuid), NOT the $USER env:
@@ -908,14 +771,12 @@ std::string ChatController::interactive_source() {
 // §8 — status-bar stats. Called from sink callbacks (agent thread) and the
 // turn epilogue; a missing agent means there is nothing to publish.
 void ChatController::emit_stats() {
-    if (agent_) stats_changed.emit(agent_->stats());
+    if (auto snapshot = stats()) stats_changed.emit(*snapshot);
 }
 
 std::string ChatController::active_plugin() const {
-    if (!agent_) return "";
-    std::string plugin;
-    ui_guard("active_plugin", [&] { plugin = agent_->active_provider_plugin(); });
-    return plugin;
+    std::lock_guard lock(snapshot_mutex_);
+    return engine_ == "codex" ? "codex" : plugin_;
 }
 
 std::string ChatController::last_terminal_error() const {
@@ -923,24 +784,18 @@ std::string ChatController::last_terminal_error() const {
 }
 
 std::vector<daedalus::ToolInfo> ChatController::tools() const {
-    if (!agent_) return {};
-    std::vector<daedalus::ToolInfo> result;
-    ui_guard("tools", [&] { result = agent_->list_tools(); });
-    return result;
+    std::lock_guard lock(snapshot_mutex_);
+    return tools_;
 }
 
 std::vector<daedalus::SkillInfo> ChatController::skills() const {
-    if (!agent_) return {};
-    std::vector<daedalus::SkillInfo> result;
-    ui_guard("skills", [&] { result = agent_->list_skills(); });
-    return result;
+    std::lock_guard lock(snapshot_mutex_);
+    return skills_;
 }
 
 std::vector<std::string> ChatController::mcp_servers() const {
-    if (!agent_) return {};
-    std::vector<std::string> result;
-    ui_guard("mcp_servers", [&] { result = agent_->mcp_configured_servers(); });
-    return result;
+    std::lock_guard lock(snapshot_mutex_);
+    return servers_;
 }
 
 void ChatController::cancel() {
@@ -953,20 +808,34 @@ void ChatController::cancel() {
     const auto s = state();
     if (s != ChatState::Processing && s != ChatState::Cancelling) return;
     set_state(ChatState::Cancelling);
+    if (auto session = remote_.load()) session->interrupt();
+    tool_stop_.request_stop();
     sink_->cancel_all_approvals();
-    if (agent_) agent_->cancel();
     // the turn thread emits finished("cancelled") and resets to Idle
 }
 
 void ChatController::restore_history(AgentHistoryLoader::Callback callback) {
-    history_loader_.restore(services_.files.workspace(), std::move(callback));
+    const auto& workspace = services_.files.workspace();
+    if (engine_ == "codex") {
+        auto key = "codex.thread." + std::filesystem::weakly_canonical(workspace).string();
+        auto id = services_.store.get(key).value_or("");
+        if (id.empty()) { callback({},{}); return; }
+        history_loader_.restore(workspace,std::move(callback),id);
+        return;
+    }
+    history_loader_.restore(workspace, std::move(callback));
 }
 
 void ChatController::clear(bool wipe_session) {
     history_loader_.cancel();
+    set_state(ChatState::Cancelling);
+    if (auto session = remote_.load()) session->interrupt();
+    tool_stop_.request_stop();
     sink_->cancel_all_approvals();
-    if (agent_) agent_->cancel();
     if (turn_thread_.joinable()) turn_thread_.join();
+    remote_.store(nullptr);
+    remote_pending_ = false;
+    codex_thread_.clear();
     // daedalus restores the persisted message chain on every agent build
     // (LLMClient init -> Messages::load, SQLite mirror first then
     // <workspace>/.daedalus/daedalus/messages.json), so a UI-side clear
@@ -980,12 +849,20 @@ void ChatController::clear(bool wipe_session) {
         !active_workspace_.empty() ? std::filesystem::path(active_workspace_)
         : services_.files.workspace().empty() ? std::filesystem::path(".")
                                               : services_.files.workspace();
-    if (agent_) {
-        ui_guard("clear", [&] { agent_->shutdown(); });
-        agent_.reset();
+    {
+        std::lock_guard lock(snapshot_mutex_);
+        stats_.reset();
+        tools_.clear();
+        skills_.clear();
+        servers_.clear();
+        plugin_.clear();
     }
+    compress_pending_ = turn_requested_ = false;
     // After teardown, so no daedalus flush worker can re-save the chain.
-    if (wipe_session) wipe_agent_session(wipe_root);
+    if (wipe_session && services_.files.workspace().empty() && active_workspace_.empty()) wipe_session = false;
+    if (wipe_session && engine_ == "codex")
+        services_.store.set("codex.thread." + std::filesystem::weakly_canonical(wipe_root).string(),"");
+    else if (wipe_session) wipe_agent_session(wipe_root);
     active_model_display_.clear();
     active_workspace_.clear();
     {

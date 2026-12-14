@@ -7,9 +7,13 @@ a GTK4 port of a previously browser-based UI. The full behavioral
 specification lives in [`docs/design.md`](docs/design.md).
 
 Pick a workspace folder, edit files in a GtkSourceView editor, and talk to
-an LLM agent in a side chat panel. The agent backend is the
-[daedalus](https://gitlab.com/leestripp/daedalus) agent library; LLM
-providers are configured through an OpenAI-compatible chat API.
+an agent in the chat panel. The engine selector starts the matching
+`icarus app-server` or `codex app-server` child automatically. Install the
+matching Icarus binary beside MonkeyByte or on PATH for native providers
+including Strata. Codex is optional and uses its own CLI login, model list,
+reasoning levels and sandbox. It starts read-only. Select Workspace write
+for edits. Switch engines while idle. Clearing a Codex chat starts a new
+conversation on the next send and leaves the old thread in Codex.
 
 ## Requirements
 

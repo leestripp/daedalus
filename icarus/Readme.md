@@ -2,7 +2,11 @@
 
 ![banner](resources/banner.png)
 
-**icarus** is a CLI AI coding agent built on the [daedalus](https://gitlab.com/leestripp/daedalus.git) framework. It is an autonomous coding agent that can explore repositories, read and write files, run shell commands, and call tools — either interactively from the terminal or as an A2A agent HTTP server.
+**icarus** is a CLI AI coding agent built on the [daedalus](https://gitlab.com/leestripp/daedalus.git) framework. It is an autonomous coding agent that can explore repositories, read and write files, run shell commands, and call tools — from the terminal, through an A2A HTTP server, or as a private app server.
+
+MonkeyByte starts a persistent `icarus app-server` child for native chat.
+Both hosts also support Codex directly (`icarus --engine codex`). See the
+[app-server protocol and setup](docs/app-server.md).
 
 ## Features
 

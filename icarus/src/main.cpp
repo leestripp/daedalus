@@ -343,7 +343,10 @@ static std::string todo_status(const nlohmann::json& result, std::string_view ve
 
 // ---------------------------------------------------------------------------
 
+int run_app_server();
+int run_codex_repl(const CliArgs&);
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string_view(argv[1]) == "app-server") return run_app_server();
     install_signal_handlers();
 
     // §Plan.md Phase 5: short-circuit `--migrate-data` / `--migrate-data-apply`
@@ -373,6 +376,11 @@ int main(int argc, char* argv[]) {
     }
 
     CliArgs args = parse_cli_args(argc, argv);
+    if (args.codex) return run_codex_repl(args);
+    if (!args.resume_thread.empty()) {
+        std::cerr << "--resume requires --engine codex\n";
+        return 2;
+    }
 
     // --a2a-agent mode: run as an A2A agent HTTP server (for IDE integration).
     // Handled before the normal REPL path so the daemon never touches the

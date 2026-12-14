@@ -33,6 +33,8 @@ public:
     // when the workspace switches and the new workspace's history should
     // replace the current view. Safe when nothing was restored yet.
     void reload_history();
+    bool approve_terminal(const std::string& input) { return controller_->approve_terminal(input); }
+    bool select_engine(const std::string& engine);
     // Tear down the cached agent so the next message rebuilds it with
     // current settings (e.g. after MCP servers change). Chat is kept.
     void reset_agent();
@@ -141,6 +143,12 @@ private:
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
     // header
+    Gtk::DropDown engine_dropdown_;
+    Gtk::DropDown access_dropdown_;
+    nlohmann::json efforts_ = nlohmann::json::object();
+    std::string engine_ = "icarus";
+    std::vector<std::string> codex_models_;
+    bool discovering_ = false;
     Gtk::DropDown model_dropdown_;
     Gtk::DropDown thinking_dropdown_; // §ThinkingLevel — per-model levels
     Gtk::Button stop_btn_, clear_btn_;

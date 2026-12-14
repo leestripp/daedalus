@@ -273,6 +273,9 @@ inline void print_help(const char* program_name) {
     std::cout << "  --system-prompt F   Override the project AGENTS.md/system prompt with F\n";
     std::cout << "  --a2a-url URL       A2A server URL (default: http://localhost:8000)\n";
     std::cout << "  --a2a-port N        A2A agent HTTP port (0 = ephemeral, default: 0)\n";
+    std::cout << "  app-server          Persistent Icarus JSONL session over stdio\n"
+                 "  --resume ID         Resume a Codex thread with --engine codex\n"
+                 "  --engine NAME       icarus (default) or codex (external app server)\n";
     std::cout << "  --a2a-agent         Run as an A2A agent HTTP server (for IDE integration)\n";
     std::cout << "  --acp-url URL       Deprecated alias for --a2a-url\n";
     std::cout << "  --acp-agent         Deprecated alias for --a2a-agent\n";
@@ -390,6 +393,8 @@ inline void print_usage(std::ostream& out, const daedalus::AgentStats& st) {
 // =============================================================================
 
 struct CliArgs {
+    bool codex = false;
+    std::string resume_thread;
     bool        auto_mode           = false;
     bool        no_memory           = false;
     bool        clear_memory_flag   = false;
@@ -451,6 +456,16 @@ inline CliArgs parse_cli_args(int argc, char* argv[]) {
         else if (arg == "--home") {
             if (i + 1 < argc) args.daedalus_home = argv[++i];
             else { std::cerr << "Error: --home requires a directory\n"; std::exit(1); }
+        }
+        else if (arg == "--resume") {
+            if (++i >= argc) { std::cerr << "Expected Codex thread ID\n"; std::exit(1); }
+            args.resume_thread = argv[i];
+        }
+        else if (arg == "--engine") {
+            if (++i >= argc || (std::string_view(argv[i]) != "codex" && std::string_view(argv[i]) != "icarus")) {
+                std::cerr << "Expected --engine icarus or codex\n"; std::exit(1);
+            }
+            args.codex = std::string_view(argv[i]) == "codex";
         }
         else if (arg == "--model") {
             if (i + 1 < argc) args.model_override = argv[++i];

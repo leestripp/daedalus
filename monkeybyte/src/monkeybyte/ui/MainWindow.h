@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -40,7 +41,7 @@ struct TerminalRunCheckGate {
 
     bool wait() {
         std::unique_lock<std::mutex> lock(mutex);
-        cv.wait(lock, [&] { return done; });
+        if (!cv.wait_for(lock, std::chrono::seconds(2), [&] { return done; })) return false;
         return running;
     }
 

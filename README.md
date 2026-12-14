@@ -6,7 +6,7 @@ monorepo.
 | Component | What it is |
 |-----------|------------|
 | [`daedalus/`](daedalus/) | The shared brain — `libdaedalus.a`: agent loop, LLM providers, tool registry (bash, memory, skills, todos, web, MCP…), settings store. Never touches stdio; hosts implement `AgentSink`. |
-| [`icarus/`](icarus/) | Terminal host — streaming REPL with slash commands and an A2A (Agent2Agent) HTTP server mode. |
+| [`icarus/`](icarus/) | Terminal host — native and Codex REPLs, a private app server for MonkeyByte, and an A2A HTTP server. |
 | [`monkeybyte/`](monkeybyte/) | Desktop host — GTK4/gtkmm code editor with a virtualized agent chat panel, WebKit previews, and an HTTP UI-automation server. |
 
 The library distinguishes **Send**-style normal messages, which queue for the
@@ -14,6 +14,10 @@ next task, from thread-safe **Steer** messages, which inject guidance into the
 active task after a complete tool-call batch. MonkeyByte exposes both from the
 composer; hosts embed the behavior with
 [`Agent::submit_steer_message()`](daedalus/docs/embedding.md#wiring-your-own-input-source-phase-5).
+
+MonkeyByte starts a persistent `icarus app-server` child for native chat.
+Both hosts also support Codex directly (`icarus --engine codex`). See the
+[app-server protocol and setup](icarus/docs/app-server.md).
 
 ## Build everything
 

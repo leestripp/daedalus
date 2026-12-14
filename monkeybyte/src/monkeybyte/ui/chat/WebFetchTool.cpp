@@ -7,8 +7,7 @@
 
 namespace monkeybyte {
 
-nlohmann::json WebFetchTool::execute(const nlohmann::json& args,
-                                     daedalus::HostToolContext&) {
+nlohmann::json WebFetchTool::run(const nlohmann::json& args) {
     const std::string url = args.value("url", "");
     if (url.empty()) return {{"status", "error"}, {"error", "missing url"}};
 

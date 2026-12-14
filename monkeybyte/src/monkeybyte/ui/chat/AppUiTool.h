@@ -1,4 +1,5 @@
 #pragma once
+#include <stop_token>
 
 #include <daedalus/types/BaseTool.h>
 
@@ -8,7 +9,7 @@ namespace monkeybyte {
 // The agent can move sizers, switch panels, open files, preview documents,
 // open URLs in browser tabs, navigate and read back the live page text,
 // and read geometry. It also manages persistent agent-owned terminal tabs;
-// terminal input follows the same approval policy as execute_bash.
+// terminal input follows the desktop Icarus approval policy.
 class AppUiTool : public daedalus::BaseTool {
 public:
     std::string get_name() const override { return "app_ui_control"; }
@@ -28,8 +29,8 @@ public:
                "current editor text selection, and read window geometry. "
                "Manage persistent agent-owned terminals with "
                "terminal.list/open/read/screenshot/close/send. terminal.send "
-               "uses the same auto-approve, approval cache, and host prompt "
-               "policy as execute_bash; user-opened terminals cannot be "
+               "uses the same auto-approve setting and desktop approval "
+               "prompt as execute_bash. User-opened terminals cannot be "
                "targeted. editor.open_as opens a custom read-only "
                "Markdown/HTML preview viewer, NOT a browser tab. browser.* "
                "commands operate only on browser tabs created by browser.open "
@@ -66,7 +67,7 @@ public:
              "{path:'/abs/file'} for browser.upload (queue file, then "
              "click the page's file input via browser.eval), "
              "{id:'terminal-1',input:'printf ...\n'} for terminal.send "
-             "(uses execute_bash approval), {id:'terminal-1',max_chars:12000} for "
+             "(uses Icarus desktop approval), {id:'terminal-1',max_chars:12000} for "
              "terminal.read, and {id:'terminal-1',path:'/tmp/terminal.png'} "
              "for terminal.screenshot"},
         };
@@ -83,7 +84,8 @@ public:
     }
 
     nlohmann::json execute(const nlohmann::json& args,
-                           daedalus::HostToolContext&) override;
+                           daedalus::HostToolContext&) override { return run(args); }
+    static nlohmann::json run(const nlohmann::json& args, std::stop_token stop = {});
 };
 
 } // namespace monkeybyte

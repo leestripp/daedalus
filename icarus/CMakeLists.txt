@@ -166,6 +166,8 @@ FetchContent_MakeAvailable(ftxui)
 # ============================================================================
 add_executable(icarus
     src/main.cpp
+    src/app_server.cpp
+    src/codex_repl.cpp
     src/ConsoleAgentSink.cpp
     src/ui/AnsiRenderer.cpp
     src/ui/StatusHud.cpp

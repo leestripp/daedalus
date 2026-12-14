@@ -1,6 +1,5 @@
 #include "monkeybyte/ui/UiControl.h"
 
-#include <daedalus/approval.h>
 
 #include <condition_variable>
 #include <glibmm.h>
@@ -21,10 +20,6 @@ void UiControl::mark_main_thread() { g_main_thread = std::this_thread::get_id();
 UiControl& UiControl::instance() {
     static UiControl inst;
     return inst;
-}
-
-bool request_agent_command_approval(const std::string& command) {
-    return daedalus::request_bash_command_approval(command);
 }
 
 void UiControl::register_command(std::string name, std::string description,
@@ -59,7 +54,7 @@ std::string UiControl::describe(const std::string& name) const {
 }
 
 nlohmann::json UiControl::execute(const std::string& name,
-                                  const nlohmann::json& args) {
+                                  const nlohmann::json& args, std::stop_token stop) {
     Handler handler;
     ApprovalHandler approval;
     bool requires_main_thread = true;
@@ -115,12 +110,13 @@ nlohmann::json UiControl::execute(const std::string& name,
     // Marshal onto the GTK main loop and wait for the result.
     struct Gate {
         std::mutex mutex;
-        std::condition_variable cv;
+        std::condition_variable_any cv;
         bool done = false;
         nlohmann::json result;
     };
     auto gate = std::make_shared<Gate>();
-    Glib::signal_idle().connect_once([gate, handler = std::move(handler), args] {
+    Glib::signal_idle().connect_once([gate, handler = std::move(handler), args, stop] {
+        if (stop.stop_requested()) return;
         nlohmann::json result;
         try {
             result = handler(args);
@@ -135,7 +131,10 @@ nlohmann::json UiControl::execute(const std::string& name,
         gate->cv.notify_all();
     });
     std::unique_lock lock(gate->mutex);
-    gate->cv.wait(lock, [&] { return gate->done; });
+    // §Router (2026-12-14): GTK may be joining the driver during
+    // workspace teardown. Never wait for that same GTK thread on Stop.
+    if (!gate->cv.wait(lock, stop, [&] { return gate->done; }))
+        return {{"error", "Desktop request cancelled"}};
     return gate->result;
 }
 

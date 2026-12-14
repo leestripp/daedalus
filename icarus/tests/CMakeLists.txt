@@ -73,6 +73,11 @@ target_link_libraries(icarus_test_migrate
 add_test(NAME cli_args      COMMAND icarus_test_util --test-case="cli_args*")
 add_test(NAME system_prompt COMMAND icarus_test_util --test-case="system_prompt*")
 add_test(NAME migrate       COMMAND icarus_test_migrate)
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME icarus_app_server COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_app_server.py $<TARGET_FILE:icarus>)
+endif()
 
 # §Monorepo (2026-09-24): label icarus tests "cli" for `ctest -L cli`
 # slices from the monorepo root build.
