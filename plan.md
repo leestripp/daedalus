@@ -14,6 +14,13 @@
 - [x] Vault metadata, existence and consent-bound credential use
 - [x] Build, test, publish and install both hosts
 
+## Agent panel approvals
+
+- [x] Keep approval choices independent across CLI tools. Icarus uses Ask for
+  approval or Auto-approve. Kimi uses KAP manual, YOLO or Auto on new and
+  resumed sessions. Codex retains its sandbox and approval selectors.
+- [x] Preserve separate MonkeyByte vault consent for all three CLI tools.
+
 ## Architecture to preserve
 
 - **MonkeyByte is a CLI frontend. Only Icarus links Daedalus.** Keep

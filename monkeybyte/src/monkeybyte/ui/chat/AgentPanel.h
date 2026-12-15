@@ -24,7 +24,7 @@ public:
     explicit AgentPanel(AppServices& services);
     ~AgentPanel() override;
 
-    bool steer(const std::string& text) { return !verifier_active_ && controller_->steer_message(text); }
+    bool steer(const std::string& text) { return controller_->steer_message(text); }
     void cancel_session(); // §12.1 — safe when idle
     void clear_history();
     // Leave the current workspace without deleting its persisted session.
@@ -101,7 +101,7 @@ private:
     void add_tool_card(const ToolInfo& info);
     void update_tool_card(const ToolInfo& info);
     void finalize_turn();
-    void set_processing(bool processing);
+    void set_processing(ChatState state);
     void show_error(const std::string& message);
     void on_send();
     void on_steer();
@@ -139,6 +139,7 @@ private:
     Gtk::DropDown engine_dropdown_;
     Gtk::DropDown access_dropdown_;
     Gtk::DropDown approval_dropdown_;
+    sigc::connection approval_changed_;
     nlohmann::json efforts_ = nlohmann::json::object();
     std::string engine_ = "icarus";
     std::uint64_t catalog_generation_ = 0;

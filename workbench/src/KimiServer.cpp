@@ -280,7 +280,8 @@ AppSession::Result KimiServer::open(const Json &params) {
     auto cwd = fs::canonical(params.at("cwd").get<std::string>(), ec);
     if (ec || !fs::is_directory(cwd, ec))
         return std::unexpected("Invalid Kimi workspace");
-    Json config = {{"permission_mode", "manual"}};
+    const auto mode = params.value("permissionMode", "manual");
+    Json config = {{"permission_mode", mode == "auto" || mode == "yolo" ? mode : "manual"}};
     for (auto key : {"model", "thinking"})
         if (!params.value(key, "").empty())
             config[key] = params.at(key);

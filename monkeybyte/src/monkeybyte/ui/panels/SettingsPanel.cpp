@@ -1545,18 +1545,8 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     };
     auto& registry = workbench::SettingsStore::instance();
 
-    // ── BEHAVIOR: bash auto-approve gate (ChatController reads
-    //    agent.auto_approve on every agent build) ──────────────────────
+    // Command approval is selected per CLI in the agent panel.
     box->append(*group_header("BEHAVIOR"));
-    const bool auto_approve =
-        services_.store.get("agent.auto_approve").value_or("0") == "1";
-    box->append(*make_toggle_row(
-        "Auto-approve Bash",
-        "When on, the agent runs bash commands without asking.",
-        auto_approve,
-        [this](bool on) {
-            services_.store.set("agent.auto_approve", on ? "1" : "0");
-        }));
     box->append(*make_toggle_row("Allow agents to modify my desktop layout",
                                  "Permit MCP panel switching, resizing and restoring saved layouts.",
                                  registry.get_bool("desktop.allow_layout", false), [](bool on) {

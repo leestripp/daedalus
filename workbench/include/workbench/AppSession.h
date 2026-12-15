@@ -24,7 +24,8 @@ class AppSession {
     ~AppSession();
     Result open(bool codex, Json params);
     Result open_cli(std::string_view id, Json params);
-    Result turn(std::string text, bool compress = false, const std::string &effort = {});
+    Result turn(std::string text, bool compress = false, const std::string &effort = {},
+                std::function<void()> on_active = {});
     void interrupt();
     bool steer(std::string text);
     static Result models(bool codex, Json* limits = nullptr);

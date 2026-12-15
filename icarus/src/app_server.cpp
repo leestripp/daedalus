@@ -220,7 +220,9 @@ struct Server {
         channel->publish_stats();
         busy = false;
         channel->event("turn/completed", {{"turn", turn}});
-        if (status == "completed" && (agent->pending_count() || agent->pending_steer_count()))
+        if (status == "completed" && (agent->verifier_active()
+                ? agent->pending_background_steer_count() != 0
+                : agent->pending_count() || agent->pending_steer_count()))
             channel->on_turn_requested("trigger:pending");
     }
     void dispatch(const json &msg) {
@@ -407,8 +409,7 @@ struct Server {
                 return fail("Empty input");
         }
         if (method == "turn/steer") {
-            if (agent->verifier_active())
-                return fail("Verifier active");
+            // Daedalus defers user guidance until the next worker cycle.
             agent->submit_steer_message(text, source);
             return reply({{"turnId", p["expectedTurnId"]}});
         }

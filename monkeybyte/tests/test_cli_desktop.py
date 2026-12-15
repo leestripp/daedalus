@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     with sqlite3.connect(root / 'data/monkeybyte/monkeybyte.db') as db:
         db.execute("create table settings(key text primary key,value text not null)")
         db.execute("insert into settings values('codex.sandbox','read-only')")
+        db.execute("insert into settings values('kimi.permission_mode','yolo')")
     ws = root / 'project'
     ws.mkdir()
     (root / 'outside.txt').write_text('Do not open')
@@ -107,7 +108,9 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         db.execute("insert into models values('fixture','strata','generic-local',128000,0)")
     child = subprocess.Popen([sys.argv[1], ws], env=env, cwd=home)
     try:
-        ready('icarus')
+        state = ready('icarus')
+        assert state['approval_visible'] and not state['access_visible']
+        assert (state['approval_choices'], state['approval_index']) == (2, 0)
         assert call('chat.send', text='test workspace', timeout_s=20)['reason'] == 'done'
         for _ in range(30):
             usage = call('app.usage')['text']
@@ -133,6 +136,12 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         for engine in ('codex', 'kimi'):
             assert call('chat.engine', engine=engine)['ok']
             state = ready(engine)
+            assert state['approval_visible'] and state['access_visible'] == (engine == 'codex')
+            assert (state['approval_choices'], state['approval_index']) == (
+                (3, 1) if engine == 'kimi' else (2, 0))
+            assert not state['steer_enabled'] and not state['steer_highlighted']
+            regions = state['regions']
+            assert regions['microphone']['height'] == regions['input']['height'] > 0
             assert state['thinking_levels'] == ['low'], state
             expected_usage = ('Weekly 80%' if engine == 'codex' else '5h 99% · Weekly 40% · Code/mo 5% · Monthly 75%')
             for _ in range(30):
@@ -145,11 +154,16 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     pending = pool.submit(call, 'chat.send', text='test', timeout_s=15)
                     for _ in range(60):
-                        time.sleep(.1)
-                        if call('chat.steer', text='correct')['ok']:
+                        time.sleep(.05)
+                        if call('chat.state')['processing']:
                             break
                     else:
                         raise AssertionError('No active KAP turn')
+                    for _ in range(4):
+                        state = call('chat.state')
+                        assert state['steer_enabled'] and state['steer_highlighted']
+                        time.sleep(.06)
+                    assert call('chat.steer', text='correct')['ok']
                     result = pending.result()
             else:
                 result = call('chat.send', text='test', timeout_s=15)
@@ -172,13 +186,16 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                         if call('chat.state').get('processing'):
                             break
                         time.sleep(.1)
-                    time.sleep(.3)
+                    for _ in range(10):
+                        time.sleep(.08)
+                        state = call('chat.state')
+                        assert state['steer_enabled'] and state['steer_highlighted']
                     assert call('chat.cancel')['cancelled']
                     assert pending.result()['reason'] == 'cancelled'
                 assert call('chat.engine', engine='codex')['ok']
                 ready('codex')
                 assert call('chat.engine', engine='kimi')['ok']
-                ready('kimi')
+                assert ready('kimi')['approval_index'] == 1
                 for _ in range(30):
                     if 'RESTORED' in str(call('chat.state')['visible_text']):
                         break

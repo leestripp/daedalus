@@ -236,9 +236,10 @@ retained. Never leave an idle submission without a driving turn.
 
 The composer has separate **Send** and **Steer** buttons. Send always uses the
 normal FIFO above, including during validation and background waits; it is
-never submitted to the verifier. Steer is enabled only while the worker is
-processing. Icarus rejects new steers during verification and routes accepted
-worker steers to `Agent::submit_steer_message()` via its synchronized queue. Daedalus
+never submitted to the verifier. Steer uses the Send highlight from submission until completion,
+failure or cancellation. The microphone fills the input height. The desktop
+buffers guidance while the CLI starts and forwards it once the session accepts
+controls. Icarus accepts guidance during verification and routes it to `Agent::submit_steer_message()` via its synchronized queue. Daedalus
 injects them before the next worker model cycle, only after the current complete
 assistant tool-call batch and every matching result are committed. It never
 injects inside per-tool execution/cleanup or between results in a multi-tool
@@ -267,7 +268,11 @@ Icarus’s `AgentSink` and forwarded to MonkeyByte as app-server events.
 
 Settings → CLI Agents and the chat header select the same engine. Only
 Icarus, Codex and Kimi Code are selectable. Local model servers belong to
-Icarus. Codex access and approval controls appear only for Codex.
+Icarus. Only Codex shows a separate sandbox selector. Every CLI has an
+approval dropdown, disabled during turns. Each CLI remembers its own choice
+across workspaces and applies it on the next message. Icarus uses Ask for
+approval or Auto-approve for commands and terminal input (`agent.auto_approve`).
+Vault operations retain their separate desktop approval checks.
 
 Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged.
 There is no local command parser or attachment picker. Send queues a follow-up
@@ -281,7 +286,11 @@ startup origins and KAP 1.x. Keep the ephemeral bearer token in process
 memory. Disable proxies and redirects. The CLI child owns the HTTP listener.
 Use `/models` and the configured default for model-specific thinking controls.
 Bind sessions to the canonical workspace. Restore history through paginated
-turns, and use manual permission mode with per-operation decisions.
+turns. Send `kimi.permission_mode` as `agent_config.permission_mode` on creation
+and profile updates. [Kimi permission modes](https://moonshotai.github.io/kimi-code/en/guides/interaction.html)
+are Always ask (`manual`, default), Ask when needed (`yolo`, routine actions
+approved) and Never ask (`auto`, unattended tool approvals). Forward any
+remaining decisions to the user.
 Poll `:wait` and read in-flight turn snapshots for text and tool progress.
 Deliver corrections through `/steer`, including continuation turns, and Stop
 through `:cancel`. Cancel or dismiss unsupported interactions. The desktop

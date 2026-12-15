@@ -462,6 +462,10 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
             return std::unexpected("Desktop bridge failed");
         params.erase("desktopMcpTools");
         impl_->relay = std::filesystem::read_symlink("/proc/self/exe").string();
+        // §Desktop 2026-12-15. After an in-place upgrade Linux appends
+        // " (deleted)" to the old path. Launch this window's matching relay.
+        if (impl_->relay.ends_with(" (deleted)"))
+            impl_->relay = "/proc/" + std::to_string(getpid()) + "/exe";
         if (driver->protocol == Protocol::Icarus)
             params["desktopMcpSocket"] = impl_->desktop.path;
     }
@@ -504,7 +508,8 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
     return result;
 }
 
-AppSession::Result AppSession::turn(std::string text, bool compress, const std::string &effort) {
+AppSession::Result AppSession::turn(std::string text, bool compress, const std::string &effort,
+                                    std::function<void()> on_active) {
     {
         std::lock_guard lock(impl_->mutex);
         if (impl_->thread.empty())
@@ -515,6 +520,7 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
             return std::unexpected("External CLI requires a text prompt");
         impl_->active = true;
     }
+    if (on_active) on_active();
     Json params = {{"threadId", impl_->thread}};
     bool drain = text.empty();
     if (!drain)

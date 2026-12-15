@@ -37,6 +37,7 @@ the returned thread.id as threadId and turn.id for controls.
   after compaction. max_context_size is the model's configured capacity.
   Startup also emits icarus/catalog. The reader remains active during work.
 - turn/steer takes threadId, expectedTurnId and the same input array.
+  During verification, guidance waits for the worker’s next safe point.
   turn/interrupt takes threadId and turnId. A second concurrent turn is rejected.
 - icarus/pending is a wake signal. Send icarus/drain with threadId only.
   Never re-submit the original prompt. A delayed drain can be empty.

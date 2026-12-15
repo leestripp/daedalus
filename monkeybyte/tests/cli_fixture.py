@@ -197,12 +197,14 @@ class Kap(http.server.BaseHTTPRequestHandler):
         assert self.headers['Authorization'] == 'Bearer fixture'
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path == '/api/v1/sessions':
-            assert body['agent_config']['permission_mode'] == 'manual'
+            time.sleep(.6)  # Allow steering before the session is ready.
+            assert body['agent_config']['permission_mode'] == 'yolo'
             cfg = json.loads((Path(os.environ['KIMI_CODE_HOME'])/'mcp.json').read_text())
             connect(cfg['mcpServers']['monkeybyte'], True)
             Kap.text = ''
             self.reply(self.session())
         elif self.path.endswith('/prompts'):
+            assert 'test' in body['content'][0]['text']
             Kap.active = True
             Kap.steering = False
             self.reply(dict(status='running'))

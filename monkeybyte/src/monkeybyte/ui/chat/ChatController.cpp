@@ -456,6 +456,7 @@ void ChatController::ensure_remote(const std::string& display) {
         catalog.push_back(action.definition());
     }
     if (engine_ == "kimi") {
+        params["permissionMode"] = services_.store.get("kimi.permission_mode").value_or("manual");
         if (display != "Kimi Code default") params["model"] = display;
         params["thinking"] = services_.store.get("kimi.effort."+display).value_or("");
     } else if (codex) {
@@ -858,7 +859,16 @@ std::string ChatController::remote_turn(const std::string& text, bool compress) 
     streamed_ = false;
     const auto effort = engine_ == "codex" ?
         services_.store.get("codex.effort." + active_model_display_).value_or("") : "";
-    auto result = remote_.load()->turn(text,compress,effort);
+    auto session = remote_.load();
+    auto result = session->turn(text, compress, effort, [this, &session] {
+        // AppSession is accepting controls now, even before the CLI supplies
+        // a turn id. Serialize the handoff with clicks arriving during startup.
+        std::lock_guard lock(state_mutex_);
+        if (state_ == ChatState::Processing) {
+            for (auto& guidance : startup_steers_) session->steer(std::move(guidance));
+        }
+        startup_steers_.clear();
+    });
     if (!result) throw std::runtime_error(result.error());
     auto status = result->value("status","");
     if (status == "completed") return "done";
@@ -895,12 +905,12 @@ bool ChatController::steer_message(const std::string& text) {
         if (!ctx.empty()) full = ctx + "\n\n" + text;
     }
 
-    // Only an active app-server turn can accept guidance.
     {
         std::lock_guard lock(state_mutex_);
-        if (auto session = remote_.load()) {
-            if (state_ != ChatState::Processing || !session->steer(full)) return false;
-        } else return false;
+        if (state_ != ChatState::Processing) return false;
+        auto session = remote_.load();
+        if (!startup_steers_.empty() || !session || !session->steer(full))
+            startup_steers_.push_back(std::move(full));
     }
     user_message_sent.emit(text);
     return true;
@@ -969,6 +979,7 @@ void ChatController::send_message(const std::string& text,
                     std::lock_guard lock(state_mutex_);
                     if (state_ == ChatState::Cancelling || reason != "done") {
                         queued_messages_.clear();
+                        startup_steers_.clear();
                         compress_pending_ = turn_requested_ = false;
                         if (state_ == ChatState::Cancelling) reason = "cancelled";
                     } else if (!queued_messages_.empty()) {
@@ -982,6 +993,10 @@ void ChatController::send_message(const std::string& text,
                         compress_pending_ = false;
                     } else if (turn_requested_) {
                         turn_requested_ = false;
+                    } else if (!startup_steers_.empty()) {
+                        // Click between the CLI finishing and the drain check.
+                        next = std::move(startup_steers_.front());
+                        startup_steers_.pop_front();
                     } else {
                         state_ = ChatState::Idle;
                         transitioned = true;
@@ -997,6 +1012,7 @@ void ChatController::send_message(const std::string& text,
             {
                 std::lock_guard lock(state_mutex_);
                 queued_messages_.clear();
+                startup_steers_.clear();
                 turn_requested_ = false;
             }
             Logger::instance().error(std::string("Turn failed with exception: ") + e.what());
@@ -1237,6 +1253,7 @@ void ChatController::clear(bool wipe_session) {
         // already joined above, so no concurrent pop).
         std::lock_guard lock(state_mutex_);
         queued_messages_.clear();
+        startup_steers_.clear();
     }
     set_state(ChatState::Idle);
     stats_changed.emit(stats().value_or(workbench::AgentStats{}));

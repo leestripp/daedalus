@@ -164,7 +164,8 @@ their own history, permissions and tools.
 - **Keep typing while it works** — the input is never disabled. Messages
   sent mid-turn with **Send** are queued (FIFO) and run when the current
   turn finishes. To steer an active task, type the guidance and click
-  **Steer** (above Send) while the turn is still running; it is injected
+  **Steer** (above Send). It lights up immediately on Send and stays active
+  through startup, thinking, tool calls and validation. Guidance is injected
   after the current complete tool-call batch, before the next model request.
   If the turn ends first, the text stays in the composer so it can be sent
   normally. Stop interrupts the current turn and clears queued work;
@@ -179,9 +180,10 @@ their own history, permissions and tools.
   command output, context/token stats in the status bar, and error
   banners with actionable hints (bad API key, rate limit, …) while
   transient failures retry in the background.
-- **Approvals** — bash commands ask before running (Deny / Approve /
-  Always for that command), with a global auto-approve toggle in
-  Settings → Interface.
+- **Approvals** — choose in the agent panel before sending a message.
+  Icarus offers Ask for approval and Auto-approve. Kimi Code offers Always ask,
+  Ask when needed and Never ask. Codex has separate access
+  and approval controls. Each CLI remembers its own selection.
 - **Skills and tools** — Settings → Agent controls Icarus skills, core tools
   and additional MCP servers. Each CLI discovers its own skills.
 

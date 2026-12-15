@@ -132,7 +132,31 @@ AgentPanel::~AgentPanel() {
 void AgentPanel::populate_models() {
     ui_guard("populate_models", [this] {
     access_dropdown_.set_visible(engine_ == "codex");
-    approval_dropdown_.set_visible(engine_ == "codex");
+    // Changing a GTK list can select its first item synchronously.
+    approval_changed_.block();
+    if (engine_ == "icarus") {
+        approval_dropdown_.set_model(Gtk::StringList::create({"Ask for approval", "Auto-approve"}));
+        approval_dropdown_.set_selected(services_.store.get("agent.auto_approve") == "1" ? 1 : 0);
+        approval_dropdown_.set_tooltip_text(
+            "Icarus · Auto-approve runs commands and terminal input without asking. "
+            "Applies to all workspaces from the next message.");
+    } else if (engine_ == "kimi") {
+        approval_dropdown_.set_model(Gtk::StringList::create(
+            {"Always ask", "Ask when needed", "Never ask"}));
+        const auto mode = services_.store.get("kimi.permission_mode");
+        approval_dropdown_.set_selected(mode == "auto" ? 2 : mode == "yolo" ? 1 : 0);
+        approval_dropdown_.set_tooltip_text(
+            "Kimi Code · Ask when needed approves routine actions and asks about sensitive ones. "
+            "Never ask handles even sensitive tool approvals without prompting. "
+            "Applies to all workspaces from the next message. Vault requests still require approval.");
+    } else {
+        approval_dropdown_.set_model(Gtk::StringList::create({"Ask when needed", "Never ask"}));
+        approval_dropdown_.set_tooltip_text(
+            "Codex command approvals · Never ask blocks actions that require extra permissions. "
+            "Applies to all workspaces from the next message.");
+        approval_dropdown_.set_selected(services_.store.get("codex.approval_policy") == "never" ? 1 : 0);
+    }
+    approval_changed_.unblock();
     steer_btn_.set_tooltip_text("Guide the active turn at its next safe point");
     if (discovering_ || processing_) return;
     discovering_ = true;
@@ -294,13 +318,13 @@ void AgentPanel::build_header() {
         });
         const bool access = picker == &access_dropdown_;
         const bool approval = picker == &approval_dropdown_;
-        factory->signal_bind().connect([access, approval](const Glib::RefPtr<Gtk::ListItem>& item) {
+        factory->signal_bind().connect([this, access, approval](const Glib::RefPtr<Gtk::ListItem>& item) {
             auto value = std::dynamic_pointer_cast<Gtk::StringObject>(item->get_item());
             auto* label = dynamic_cast<Gtk::Label*>(item->get_child());
             if (label && value) {
                 auto text = value->get_string();
                 if (access && text == "Workspace write") text = "Workspace";
-                if (approval && text == "Ask when needed") text = "On request";
+                if (approval && engine_ == "codex" && text == "Ask when needed") text = "On request";
                 label->set_text(text);
                 label->set_tooltip_text(value->get_string());
             }
@@ -324,15 +348,16 @@ void AgentPanel::build_header() {
                                 selected == 1 ? "workspace-write" : "read-only");
         });
     });
-    approval_dropdown_.set_model(Gtk::StringList::create({"Ask when needed", "Never ask"}));
-    approval_dropdown_.set_tooltip_text(
-        "Codex command approvals · Never ask blocks actions that require extra permissions. "
-        "Applies to all workspaces from the next message.");
-    approval_dropdown_.set_selected(services_.store.get("codex.approval_policy") == "never" ? 1 : 0);
-    approval_dropdown_.property_selected().signal_changed().connect([this] {
-        ui_guard("Codex approvals", [this] {
-            services_.store.set("codex.approval_policy", approval_dropdown_.get_selected() == 1 ?
-                                "never" : "on-request");
+    approval_changed_ = approval_dropdown_.property_selected().signal_changed().connect([this] {
+        ui_guard("CLI approvals", [this] {
+            const auto index = approval_dropdown_.get_selected();
+            if (index == GTK_INVALID_LIST_POSITION) return;
+            if (engine_ == "icarus")
+                services_.store.set("agent.auto_approve", index == 1 ? "1" : "0");
+            else if (engine_ == "kimi")
+                services_.store.set("kimi.permission_mode", index == 2 ? "auto" : index == 1 ? "yolo" : "manual");
+            else if (engine_ == "codex")
+                services_.store.set("codex.approval_policy", index == 1 ? "never" : "on-request");
         });
     });
     auto drivers = Gtk::StringList::create({});
@@ -556,7 +581,7 @@ void AgentPanel::build_input() {
 
     // §CHIMPFLOW — click-to-record, click-again-to-transcribe. The
     // transcript is inserted for review, never sent automatically.
-    mic_btn_.set_valign(Gtk::Align::END);
+    mic_btn_.set_valign(Gtk::Align::FILL);
     mic_btn_.set_icon_name("mb-microphone-symbolic");
     mic_btn_.set_tooltip_text("Start dictation");
     mic_btn_.signal_clicked().connect([this] { on_microphone(); });
@@ -574,10 +599,11 @@ void AgentPanel::build_input() {
 // ── controller wiring ───────────────────────────────────────────────
 void AgentPanel::wire_controller() {
     marshal<ChatState>(controller_->state_changed, [this](ChatState s) {
-        set_processing(s == ChatState::Processing || s == ChatState::Cancelling);
+        // A previous turn's idle callback can arrive after another Send.
+        if (s != controller_->state()) return;
+        set_processing(s);
         if (s == ChatState::Idle || s == ChatState::Error)
             verifier_active_ = false;
-        steer_btn_.set_sensitive(s == ChatState::Processing && !verifier_active_);
         // §7.6 — the strip mirrors the agent state at all times.
         if (s == ChatState::Processing)
             show_activity(verifier_active_ ? "Validating…" : "Thinking…");
@@ -587,8 +613,8 @@ void AgentPanel::wire_controller() {
     });
 
     marshal<bool>(controller_->verifier_active_changed, [this](bool active) {
+        if (controller_->state() != ChatState::Processing) return;
         verifier_active_ = active;
-        steer_btn_.set_sensitive(processing_ && !active);
         if (active)
             show_activity("Validating…");
         else if (controller_->state() == ChatState::Processing)
@@ -672,7 +698,10 @@ void AgentPanel::wire_controller() {
     });
 
     marshal<std::string>(controller_->finished, [this](const std::string& reason) {
-        // §7.6 — resting state (emitted after state_changed, so it wins).
+        if (controller_->state() == ChatState::Processing) {
+            finalize_active_bubble();
+            return;
+        }
         stop_activity(reason == "cancelled" ? "Cancelled"
                       : reason == "error"   ? "Error"
                                             : "Done");
@@ -816,10 +845,15 @@ void AgentPanel::update_tool_card(const ToolInfo& info) {
 }
 void AgentPanel::finalize_turn() {
     finalize_active_bubble();
-    set_processing(false);
+    set_processing(controller_->state());
 }
 
-void AgentPanel::set_processing(bool processing) {
+void AgentPanel::set_processing(ChatState state) {
+    const bool steering = state == ChatState::Processing;
+    const bool processing = steering || state == ChatState::Cancelling;
+    steer_btn_.set_sensitive(steering);
+    if (steering) steer_btn_.add_css_class("suggested-action");
+    else steer_btn_.remove_css_class("suggested-action");
     processing_ = processing;
     engine_dropdown_.set_sensitive(!processing);
     access_dropdown_.set_sensitive(!processing);
@@ -854,6 +888,8 @@ void AgentPanel::on_send() {
     error_banner_.set_visible(false);
     input_.get_buffer()->set_text("");
     controller_->send_message(text, current_model_display());
+    // Activate in the Send handler, before GTK dispatches the next click.
+    set_processing(controller_->state());
 }
 
 void AgentPanel::on_steer() {
@@ -920,6 +956,7 @@ nlohmann::json AgentPanel::send_message_sync(const std::string& text,
     });
 
     controller_->send_message(text, display);
+    set_processing(controller_->state());
 
     // Nested main-context wait. A bare blocking iteration can sleep
     // forever when no source is ready (a turn that never finishes), so a
@@ -992,12 +1029,19 @@ nlohmann::json AgentPanel::conversation_state() const {
         {"transcript", rect(conversation_view_->scroller())},
         {"activity", rect(activity_row_)},
         {"composer", rect(*composer_bar_)},
+        {"microphone", rect(mic_btn_)},
+        {"steer", rect(steer_btn_)},
+        {"send", rect(send_btn_)},
         {"input", rect(*input_scroller_)}};
     const auto regions_done = g_get_monotonic_time();
     const auto adjustment = conversation_view_->scroller().get_vadjustment();
     return {
         {"engine",engine_},
         {"model",current_model_display()},
+        {"access_visible", access_dropdown_.get_visible()},
+        {"approval_visible", approval_dropdown_.get_visible()},
+        {"approval_index", approval_dropdown_.get_selected()},
+        {"approval_choices", approval_dropdown_.get_model()->get_n_items()},
         {"thinking_levels",efforts_.value(current_model_display(),json::array())},
         {"thinking",thinking_dropdown_.get_selected_item() ?
             std::dynamic_pointer_cast<const Gtk::StringObject>(thinking_dropdown_.get_selected_item())->get_string().raw() : ""},
@@ -1008,6 +1052,8 @@ nlohmann::json AgentPanel::conversation_state() const {
         {"message_count", conversation_model_.message_count()},
         {"history_loading", history_loading_},
         {"processing", processing_},
+        {"steer_enabled", steer_btn_.is_sensitive()},
+        {"steer_highlighted", steer_btn_.has_css_class("suggested-action")},
         {"following", conversation_view_->following()},
         {"unseen_count", conversation_view_->unseen_count()},
         {"bound_rows", bound_rows},

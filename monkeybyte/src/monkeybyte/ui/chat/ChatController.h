@@ -193,6 +193,7 @@ private:
     ChatState state_ = ChatState::Idle;
     // Busy sends are joined in FIFO order by the driver under state_mutex_.
     std::deque<std::string> queued_messages_;
+    std::deque<std::string> startup_steers_;
     // Set by a background-completion wake while the worker is busy. If the
     // turn thread has returned, the wake starts a fresh drain via send_message("").
     // Icarus owns pending messages. The host only forwards a drain request.
