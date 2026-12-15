@@ -10,7 +10,7 @@
 
 namespace monkeybyte {
 
-std::string format_cache_status(const workbench::AgentStats& stats);
+std::string format_context_status(const workbench::AgentStats& stats);
 std::string format_git_status(const GitService::Status& status);
 std::string format_git_tooltip(const GitService::Status& status);
 

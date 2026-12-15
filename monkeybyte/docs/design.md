@@ -577,7 +577,7 @@ Images use MCP PNG content. Treat browser and network output as untrusted.
   alone cannot establish authentication. Credential use stays bound to
   the approved stored HTTPS endpoint.
 
-### Status bar usage for Codex and Kimi Code
+### Status bar usage
 
 The existing right-hand model label is followed by Tokens (input and output
 from the latest reported response), Cached (input read from cache, already
@@ -585,7 +585,13 @@ included in Tokens) and each reported account window's **remaining** percent.
 Green indicates above 50%, amber 20–50%, red below 20%. Hover for exact
 counts or the local reset time and countdown. Expired windows disappear
 until refreshed. Clearing a chat retains quotas and clears token counts.
-Changing engines drops the previous sample. Icarus keeps its existing stats.
+Changing engines drops the previous sample.
+
+Icarus displays Tokens, Context and Cached without subscription windows.
+Context measures occupancy against the selected model's configured capacity.
+Hover to see the exact counts. A tilde indicates estimated occupancy, such
+as after compaction. Icarus publishes a snapshot before tools and at turn
+completion. Only reported cache counts appear, including explicit zeroes.
 
 Model discovery also requests optional account limits with a two-second
 timeout. Codex reads account/rateLimits/read at most once per minute on

@@ -62,7 +62,28 @@ struct Channel final : AgentSink {
     void on_assistant_delta(std::string_view text) noexcept override {
         event("item/agentMessage/delta", {{"itemId", "assistant"}, {"delta", text}});
     }
+    void publish_stats() {
+        const auto* agent = current.load();
+        if (!agent) return;
+        const auto st = agent->stats();
+        event("icarus/stats", {{"iteration", st.iteration},
+                               {"max_iterations", st.max_iterations},
+                               {"response_tokens", st.response_tokens ? json(*st.response_tokens) : json(nullptr)},
+                               {"cache_read", st.cache_read ? json(*st.cache_read) : json(nullptr)},
+                               {"prompt_tokens", st.prompt_tokens},
+                               {"completion_tokens", st.completion_tokens},
+                               {"total_tokens", st.total_tokens},
+                               {"cached_tokens", st.cached_tokens},
+                               {"max_context_size", st.max_context_size},
+                               {"message_count", st.message_count},
+                               {"completed_tool_calls", st.completed_tool_calls},
+                               {"failed_tool_calls", st.failed_tool_calls},
+                               {"active_skill_names", st.active_skill_names},
+                               {"loaded_mcp_servers", st.loaded_mcp_servers},
+                               {"cache_status", st.cache_status}});
+    }
     void on_tool_call(std::string_view name, std::string_view id, const json &args) noexcept override {
+        publish_stats();
         event("item/started", {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"args", args}}}});
     }
     void on_tool_progress(std::string_view name, std::string_view id, const json &data) noexcept override {
@@ -196,20 +217,7 @@ struct Server {
         json turn = {{"id", std::to_string(channel->turn.load())}, {"status", status}};
         if (!error.empty())
             turn["error"] = {{"message", error}};
-        const auto st = agent->stats();
-        channel->event("icarus/stats", {{"iteration", st.iteration},
-                                        {"max_iterations", st.max_iterations},
-                                        {"prompt_tokens", st.prompt_tokens},
-                                        {"completion_tokens", st.completion_tokens},
-                                        {"total_tokens", st.total_tokens},
-                                        {"cached_tokens", st.cached_tokens},
-                                        {"max_context_size", st.max_context_size},
-                                        {"message_count", st.message_count},
-                                        {"completed_tool_calls", st.completed_tool_calls},
-                                        {"failed_tool_calls", st.failed_tool_calls},
-                                        {"active_skill_names", st.active_skill_names},
-                                        {"loaded_mcp_servers", st.loaded_mcp_servers},
-                                        {"cache_status", st.cache_status}});
+        channel->publish_stats();
         busy = false;
         channel->event("turn/completed", {{"turn", turn}});
         if (status == "completed" && (agent->pending_count() || agent->pending_steer_count()))

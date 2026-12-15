@@ -2553,19 +2553,19 @@ void test_version() {
           "title preserves the workspace name");
 }
 
-static void test_cache_status() {
-    using Status = workbench::AgentStats::CacheStatus;
+static void test_context_status() {
     workbench::AgentStats stats;
-    stats.prompt_tokens = 50000;
-    check(monkeybyte::format_cache_status(stats).empty(), "Strata hides zero hits");
-    stats.cached_tokens = 42000;
-    check(monkeybyte::format_cache_status(stats) == "cached 42k/50k", "Strata unchanged");
-    stats.cache_status = Status::Reported;
-    check(monkeybyte::format_cache_status(stats) == "cached 42k/50k (84%)", "Responses hit");
-    stats.cached_tokens = 0;
-    check(monkeybyte::format_cache_status(stats) == "cached 0/50k (0%)", "Responses miss");
-    stats.cache_status = Status::Unavailable;
-    check(monkeybyte::format_cache_status(stats) == "cached —", "Responses unavailable");
+    stats.cli = "icarus";
+    stats.response_tokens = stats.total_tokens = 48000;
+    check(monkeybyte::format_context_status(stats).empty(), "Unknown context capacity hidden");
+    stats.max_context_size = 128000;
+    check(monkeybyte::format_context_status(stats) == "Context 38%", "Local context usage");
+    stats.total_tokens = 16000;
+    check(monkeybyte::format_context_status(stats) == "Context ~13%", "Compacted context is estimated");
+    stats.total_tokens = 300;
+    check(monkeybyte::format_context_status(stats) == "Context <1%", "Small context is not zero");
+    stats.cli = "codex";
+    check(monkeybyte::format_context_status(stats).empty(), "External CLI keeps its own display");
 }
 
 int main() {
@@ -2575,7 +2575,7 @@ int main() {
     Gio::init(); // giomm wrap table (GFileInfo, GAppInfo, …)
 
     test_version();
-    test_cache_status();
+    test_context_status();
     test_file_service();
     test_git_service();
     test_file_kind();

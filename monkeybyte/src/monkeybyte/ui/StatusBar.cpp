@@ -33,16 +33,12 @@ std::string commit_count(unsigned int count) {
 
 } // namespace
 
-std::string format_cache_status(const workbench::AgentStats& stats) {
-    using Status = workbench::AgentStats::CacheStatus;
-    if (stats.cache_status == Status::Unavailable) return "cached —";
-    if (stats.cache_status == Status::HitOnly && stats.cached_tokens <= 0) return {};
-    std::string text = "cached " + kformat(stats.cached_tokens) + "/" + kformat(stats.prompt_tokens);
-    if (stats.cache_status == Status::Reported && stats.prompt_tokens > 0) {
-        const int pct = static_cast<int>(100.0 * stats.cached_tokens / stats.prompt_tokens + 0.5);
-        text += " (" + std::to_string(pct) + "%)";
-    }
-    return text;
+std::string format_context_status(const workbench::AgentStats& stats) {
+    if (stats.cli != "icarus" || stats.max_context_size <= 0 || stats.total_tokens <= 0) return {};
+    const double percent = 100.0 * stats.total_tokens / stats.max_context_size;
+    const bool estimate = stats.response_tokens != stats.total_tokens;
+    if (percent < 1) return "Context <1%";
+    return std::string("Context ") + (estimate ? "~" : "") + std::to_string(std::lround(percent)) + "%";
 }
 
 std::string format_git_status(const GitService::Status& status) {
@@ -125,6 +121,7 @@ void StatusBar::refresh_allowances() {
     const auto now = std::time(nullptr);
     std::size_t index = 0;
     for (const auto& quota : stats_.allowances) {
+        if (stats_.cli == "icarus") break;
         if (index >= quotas_.size()) break;
         if (quota.reset_epoch && quota.reset_epoch <= now) continue;
         auto& label = quotas_[index++];
@@ -183,6 +180,12 @@ void StatusBar::refresh_model_label() {
         usage += " · Tokens " + kformat(*stats_.response_tokens);
         detail = "Latest response including input and output · " + std::to_string(*stats_.response_tokens);
     }
+    if (const auto context = format_context_status(stats_); !context.empty()) {
+        usage += " · " + context;
+        if (!detail.empty()) detail += "\n";
+        detail += stats_.response_tokens == stats_.total_tokens ? "Context" : "Estimated context";
+        detail += std::format(" · {} of {} tokens", stats_.total_tokens, stats_.max_context_size);
+    }
     if (stats_.cache_read) {
         usage += " · Cached " + kformat(*stats_.cache_read);
         if (!detail.empty()) detail += "\n";
@@ -192,25 +195,6 @@ void StatusBar::refresh_model_label() {
     tokens_.set_tooltip_text(detail);
     tokens_.set_visible(!usage.empty());
     refresh_allowances();
-    if (stats_.iteration > 0 || stats_.total_tokens > 0) {
-        text += " · " + kformat(stats_.total_tokens);
-        if (stats_.max_context_size > 0) {
-            text += "/" + kformat(stats_.max_context_size) + " ctx";
-            const int pct = static_cast<int>(
-                100.0 * stats_.total_tokens / stats_.max_context_size + 0.5);
-            text += " (" + std::to_string(pct) + "%)";
-        } else {
-            text += " tok";
-        }
-        if (const auto cache = format_cache_status(stats_); !cache.empty())
-            text += " · " + cache;
-        text += " · iter " + std::to_string(stats_.iteration);
-        if (stats_.completed_tool_calls > 0 || stats_.failed_tool_calls > 0) {
-            text += " · tools " + std::to_string(stats_.completed_tool_calls);
-            if (stats_.failed_tool_calls > 0)
-                text += " +" + std::to_string(stats_.failed_tool_calls) + " failed";
-        }
-    }
     model_label_.set_text(text);
 }
 

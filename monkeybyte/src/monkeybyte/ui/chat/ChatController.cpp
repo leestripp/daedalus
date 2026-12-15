@@ -549,8 +549,28 @@ void ChatController::ensure_remote(const std::string& display) {
                 st.active_skill_names = p.at("active_skill_names").get<decltype(st.active_skill_names)>();
                 st.loaded_mcp_servers = p.at("loaded_mcp_servers").get<decltype(st.loaded_mcp_servers)>();
                 st.cache_status = p.at("cache_status").get<decltype(st.cache_status)>();
-                std::lock_guard lock(snapshot_mutex_);
-                stats_ = std::move(st);
+                st.cli = "icarus";
+                // Older app servers only report prompt/completion and cache hits.
+                if (p.contains("response_tokens")) {
+                    if (p["response_tokens"].is_number_integer())
+                        st.response_tokens = p["response_tokens"].get<int>();
+                } else if (st.prompt_tokens > 0 && st.completion_tokens >= 0 &&
+                           st.completion_tokens <= INT_MAX - st.prompt_tokens) {
+                    st.response_tokens = st.prompt_tokens + st.completion_tokens;
+                }
+                if (st.total_tokens == 0 && st.response_tokens)
+                    st.total_tokens = *st.response_tokens;
+                if (p.contains("cache_read")) {
+                    if (p["cache_read"].is_number_integer())
+                        st.cache_read = p["cache_read"].get<int>();
+                } else if (st.cached_tokens > 0 || st.cache_status == workbench::AgentStats::CacheStatus::Reported) {
+                    st.cache_read = st.cached_tokens;
+                }
+                {
+                    std::lock_guard lock(snapshot_mutex_);
+                    stats_ = std::move(st);
+                }
+                emit_stats();
             } else if (name == "icarus/background") {
                 sink_->on_background_process_completed(p.value("process",""),p.at("result"));
             } else if (name == "icarus/approved") {
@@ -1193,7 +1213,7 @@ void ChatController::clear(bool wipe_session) {
         std::lock_guard lock(snapshot_mutex_);
         // Clearing a conversation does not reset the subscription. Switching
         // engines or workspaces uses clear(false) and drops the entire sample.
-        if (wipe_session && stats_ && !stats_->cli.empty()) {
+        if (wipe_session && stats_ && !stats_->allowances.empty()) {
             stats_->response_tokens.reset();
             stats_->cache_read.reset();
         } else {

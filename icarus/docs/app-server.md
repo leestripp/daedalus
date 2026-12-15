@@ -30,6 +30,11 @@ the returned thread.id as threadId and turn.id for controls.
 - turn/start acknowledges an in-progress turn. Consume item/agentMessage/delta,
   item/started, icarus/progress, item/completed, error, icarus/state and
   icarus/stats until turn/completed reports completed, failed or interrupted.
+  The server sends icarus/stats before tool calls and at turn end.
+  The nullable response_tokens and cache_read fields describe the latest
+  model response. A reported zero cache read is distinct from null.
+  total_tokens tracks current context occupancy, which may be estimated
+  after compaction. max_context_size is the model's configured capacity.
   Startup also emits icarus/catalog. The reader remains active during work.
 - turn/steer takes threadId, expectedTurnId and the same input array.
   turn/interrupt takes threadId and turnId. A second concurrent turn is rejected.

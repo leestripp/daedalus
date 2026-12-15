@@ -18,6 +18,7 @@ import urllib.request
 class LocalModel(http.server.BaseHTTPRequestHandler):
     """Use the actual Icarus agent and MCP client with deterministic SSE."""
     requests = []
+    intermediate_usage = None
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -30,11 +31,25 @@ class LocalModel(http.server.BaseHTTPRequestHandler):
             tool = dict(id='call_workspace', index=0, type='function', function=fn)
             parts = [(dict(role='assistant', tool_calls=[tool]), 'tool_calls')]
         else:
+            # The tool round should be visible before the final reply.
+            for _ in range(30):
+                LocalModel.intermediate_usage = call('app.usage')['text']
+                if LocalModel.intermediate_usage:
+                    break
+                time.sleep(.05)
             parts = [(dict(role='assistant', content='WORKS'), None), ({}, 'stop')]
         for delta, reason in parts:
             choice = dict(index=0, delta=delta, finish_reason=reason)
             chunk = json.dumps(dict(id='reply', model='generic-local', choices=[choice]))
             self.wfile.write(f'data: {chunk}\n\n'.encode())
+        usage = dict(prompt_tokens=47000, completion_tokens=1000, total_tokens=48000,
+                     prompt_tokens_details=dict(cached_tokens=42000))
+        if len(self.requests) == 1:
+            usage = dict(prompt_tokens=30000, completion_tokens=2000, total_tokens=32000, cached_tokens=0)
+        elif len(self.requests) == 3:
+            usage = dict(prompt_tokens=63000, completion_tokens=1000, total_tokens=64000)
+        frame = json.dumps(dict(id='reply', model='generic-local', choices=[], usage=usage))
+        self.wfile.write(f'data: {frame}\n\n'.encode())
         self.wfile.write(b'data: [DONE]\n\n')
 
 
@@ -94,6 +109,13 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     try:
         ready('icarus')
         assert call('chat.send', text='test workspace', timeout_s=20)['reason'] == 'done'
+        for _ in range(30):
+            usage = call('app.usage')['text']
+            if 'Cached 42k' in usage:
+                break
+            time.sleep(.05)
+        assert usage == ' · Tokens 48k · Context 38% · Cached 42k', usage
+        assert LocalModel.intermediate_usage == ' · Tokens 32k · Context 25% · Cached 0', LocalModel.intermediate_usage
         first, second = LocalModel.requests
         names = {entry['function']['name'] for entry in first['tools']}
         expected = {'app_ui_control', 'brain', 'vault', 'web_fetch', 'web_search', 'editor_open',
@@ -101,6 +123,13 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         assert {'mcp__monkeybyte__' + name for name in expected} <= names, names
         assert not expected.intersection(names), names
         assert any(m.get('role') == 'tool' and str(ws) in str(m) for m in second['messages'])
+        assert call('chat.send', text='test without cache metrics', timeout_s=20)['reason'] == 'done'
+        for _ in range(30):
+            usage = call('app.usage')['text']
+            if 'Tokens 64k' in usage:
+                break
+            time.sleep(.05)
+        assert usage == ' · Tokens 64k · Context 50%', usage
         for engine in ('codex', 'kimi'):
             assert call('chat.engine', engine=engine)['ok']
             state = ready(engine)
@@ -167,6 +196,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
             assert (ws / 'hello.txt').read_text() == 'Héllo'
         assert call('chat.engine', engine='icarus')['ok']
         ready('icarus')
+        assert call('app.usage')['text'] == ''
     finally:
         server.shutdown()
         server.server_close()

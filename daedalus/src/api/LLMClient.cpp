@@ -23,6 +23,7 @@
 #include "daedalus/types/AgentState.h"  // §State Machine — agent_state_from()
 #include "mcp/McpServerManager.h"  // §Phase 11 — injected via ctor
 
+#include <limits>
 #include <openssl/evp.h>
 
 #include <OmniNet.h>
@@ -1010,10 +1011,9 @@ LLMClient::ApiResponse LLMClient::make_http_request_with_retry(
 // Without this, the user sees "0/1000000 (0.0%)" even though the LLM
 // is responding - because we never capture the usage field from responses.
 void LLMClient::update_token_usage(const json& response_json) {
-    if (plugin_ && plugin_->uses_responses_api()) {
-        last_cached_tokens_ = 0;
-        cache_reported_ = false;
-    }
+    last_response_tokens_.reset();
+    last_cached_tokens_ = 0;
+    cache_reported_ = false;
     // §Phase 9.10: MiniMax SSE API returns "usage": null on every chunk
     // (confirmed by /tmp/test_sse_raw.py). The non-streaming path gets real
     // counts. Log a warning so operators know why token counts are 0 during
@@ -1040,15 +1040,20 @@ void LLMClient::update_token_usage(const json& response_json) {
         last_prompt_tokens_ = usage.value("prompt_tokens", 0);
         last_completion_tokens_ = usage.value("completion_tokens", 0);
         last_total_tokens_ = usage.value("total_tokens", 0);
+        if (last_total_tokens_ > 0) {
+            last_response_tokens_ = last_total_tokens_;
+        } else if (last_prompt_tokens_ > 0 && last_completion_tokens_ >= 0 &&
+                   last_completion_tokens_ <= std::numeric_limits<int>::max() - last_prompt_tokens_) {
+            last_response_tokens_ = last_prompt_tokens_ + last_completion_tokens_;
+        }
 
         // §ContextCache: provider prompt-cache hit count (both wire
         // shapes folded in daedalus::context_status::extract_cached_tokens).
         last_cached_tokens_ = daedalus::context_status::extract_cached_tokens(usage);
-        if (plugin_ && plugin_->uses_responses_api()) {
-            const auto details = usage.find("prompt_tokens_details");
-            cache_reported_ = details != usage.end() && details->contains("cached_tokens") &&
-                              details->at("cached_tokens").is_number_integer();
-        }
+        const auto details = usage.find("prompt_tokens_details");
+        cache_reported_ = (usage.contains("cached_tokens") && usage.at("cached_tokens").is_number_integer()) ||
+                          (details != usage.end() && details->contains("cached_tokens") &&
+                           details->at("cached_tokens").is_number_integer());
         if (last_cached_tokens_ > 0) {
             LOG_INFO("[LLM] prompt cache hit: " +
                      std::to_string(last_cached_tokens_) + "/" +
@@ -3785,6 +3790,7 @@ AgentState LLMClient::run_one_turn(const std::string& user_message,
 
     // Reset per-turn state
     iteration_count_ = 0;
+    last_response_tokens_.reset();
     // §CTX-ZERO-RESET (2026-10-22): do NOT zero the token counters at
     // turn start — the context-status block for iteration 1 is built
     // BEFORE this turn's first API response, and 0 reads as "context

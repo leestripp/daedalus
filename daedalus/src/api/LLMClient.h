@@ -152,6 +152,9 @@ private:
     size_t max_tool_result_size_ = 10000;  // 10KB - truncate middle for tool results
     size_t max_request_size_ = 4000000;   // 4MB default
     size_t max_response_size_ = 5000000;  // 5MB default
+    // §Usage 2026-12-15. Context can be re-estimated during compaction.
+    // Preserve the actual provider response count separately for host displays.
+    std::optional<int> last_response_tokens_;
     int last_total_tokens_ = 0;
     int last_prompt_tokens_ = 0;
     int last_completion_tokens_ = 0;
@@ -631,6 +634,7 @@ public:
     void cancel() noexcept;
     
     // Stats getters for user display
+    std::optional<int> get_response_tokens() const { return last_response_tokens_; }
     int get_total_tokens() const { return last_total_tokens_; }
     int get_prompt_tokens() const { return last_prompt_tokens_; }
     int get_completion_tokens() const { return last_completion_tokens_; }
