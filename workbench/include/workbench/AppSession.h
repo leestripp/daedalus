@@ -30,7 +30,6 @@ class AppSession {
     static Result models(bool codex);
     static Result icarus_request(std::string method, Json params);
     static Result catalog(std::string_view id, const std::string &workspace);
-    static Result kimi_options(const std::string &workspace);
     static Result read_codex_thread(const std::string &id, const std::string &workspace);
 
   private:

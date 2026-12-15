@@ -1,5 +1,6 @@
 # Agent-independent storage, desktop services and CLI transport.
 set(WORKBENCH_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/src/KimiServer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/AppSession.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/BrainService.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/ErrorKind.cpp

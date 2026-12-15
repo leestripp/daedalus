@@ -1026,6 +1026,10 @@ void MainWindow::register_ui_commands() {
             return nlohmann::json{{"ok", true},
                                   {"path", services_.files.workspace()}};
         });
+    ctl.register_command("chat.steer", "Guide the active CLI turn {text}",
+        [this](const nlohmann::json& args) {
+            return nlohmann::json{{"ok", chat_panel_->steer(args.value("text", ""))}};
+        });
     ctl.register_command("chat.cancel",
         "Cancel the in-flight turn (same path as the Stop button) {}",
         [this](const nlohmann::json&) {

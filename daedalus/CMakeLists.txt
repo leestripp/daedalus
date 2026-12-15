@@ -361,7 +361,9 @@ target_include_directories(daedalus
 		${POPPLER_INCLUDE_DIRS}
 )
 
+find_package(CURL REQUIRED)
 target_link_libraries(daedalus
+    PRIVATE CURL::libcurl
 	PUBLIC
 		# nlohmann_json IS exposed via the public API (json types in AgentConfig/LogLevel).
 		nlohmann_json::nlohmann_json

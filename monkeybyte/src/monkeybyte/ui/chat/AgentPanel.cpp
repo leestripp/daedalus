@@ -133,9 +133,7 @@ void AgentPanel::populate_models() {
     ui_guard("populate_models", [this] {
     access_dropdown_.set_visible(engine_ == "codex");
     approval_dropdown_.set_visible(engine_ == "codex");
-    steer_btn_.set_tooltip_text(engine_ == "kimi"
-        ? "Kimi’s ACP connection has no steering command. Send queues a follow-up."
-        : "Guide the active turn without starting another message");
+    steer_btn_.set_tooltip_text("Guide the active turn at its next safe point");
     if (discovering_ || processing_) return;
     discovering_ = true;
     const auto generation = ++catalog_generation_;
@@ -577,7 +575,7 @@ void AgentPanel::wire_controller() {
         set_processing(s == ChatState::Processing || s == ChatState::Cancelling);
         if (s == ChatState::Idle || s == ChatState::Error)
             verifier_active_ = false;
-        steer_btn_.set_sensitive(engine_ != "kimi" && s == ChatState::Processing && !verifier_active_);
+        steer_btn_.set_sensitive(s == ChatState::Processing && !verifier_active_);
         // §7.6 — the strip mirrors the agent state at all times.
         if (s == ChatState::Processing)
             show_activity(verifier_active_ ? "Validating…" : "Thinking…");
@@ -588,7 +586,7 @@ void AgentPanel::wire_controller() {
 
     marshal<bool>(controller_->verifier_active_changed, [this](bool active) {
         verifier_active_ = active;
-        steer_btn_.set_sensitive(engine_ != "kimi" && processing_ && !active);
+        steer_btn_.set_sensitive(processing_ && !active);
         if (active)
             show_activity("Validating…");
         else if (controller_->state() == ChatState::Processing)
@@ -862,7 +860,7 @@ void AgentPanel::on_steer() {
         || text.find_first_not_of(" \t\n\r") == Glib::ustring::npos)
         return;
 
-    if (controller_->steer_message(text)) {
+    if (steer(text)) {
         error_banner_.set_visible(false);
         input_.get_buffer()->set_text("");
     } else {

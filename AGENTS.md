@@ -38,7 +38,7 @@ tags version the whole monorepo (see Versioning below).
 ```text
 MonkeyByte AgentPanel → ChatController → AppSession → icarus app-server → Daedalus Agent
                                                    ↘ codex app-server  → Codex loop
-                                                   ↘ kimi acp → Kimi Code
+                                                   ↘ kimi web --json → Kimi Code
 Icarus REPL → native Daedalus Agent or AppSession → codex app-server
 Icarus --a2a-agent → separate A2A HTTP handler
 ```
@@ -1756,8 +1756,9 @@ re-configure (`CONFIGURE_DEPENDS`).
   multi-call assistant and all of its results. The worker's final drain check
   includes `pending_steer_count()`; cancel/error clears uninjected steers.
 - Keep the desktop composer CLI-neutral. Forward slash-prefixed text unchanged.
-  Retain dictation, input, Steer and Send. Kimi terminal steering is distinct
-  from its ACP 2.8.1 transport, which accepts only one prompt at a time.
+  Retain dictation, input, Steer and Send. Kimi uses authenticated
+  loopback KAP. Keep session tokens out of logs and MCP settings private to
+  the child. Use `/steer` for corrections and `:cancel` for Stop.
 - **Multiple instances:** the app is a NON_UNIQUE GApplication with
   HANDLES_OPEN (`main.cpp`) — several instances run side by side, one per
   workspace; a folder argument opens that workspace (a file path opens its

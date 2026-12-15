@@ -24,6 +24,7 @@ public:
     explicit AgentPanel(AppServices& services);
     ~AgentPanel() override;
 
+    bool steer(const std::string& text) { return !verifier_active_ && controller_->steer_message(text); }
     void cancel_session(); // §12.1 — safe when idle
     void clear_history();
     // Leave the current workspace without deleting its persisted session.

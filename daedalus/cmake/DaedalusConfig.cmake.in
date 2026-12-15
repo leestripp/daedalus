@@ -18,6 +18,7 @@ include(CMakeFindDependencyMacro)
 # be find_package-able before the exported targets file is loaded.
 find_dependency(nlohmann_json 3.10 REQUIRED)
 find_dependency(OpenSSL)
+find_dependency(CURL)
 find_dependency(Threads)
 
 # NOTE: OmniNet is linked into daedalus as a build-interface-only dependency

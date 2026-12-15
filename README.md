@@ -15,7 +15,7 @@ composer; hosts embed the behavior with
 [`Agent::submit_steer_message()`](daedalus/docs/embedding.md#wiring-your-own-input-source-phase-5).
 
 Only Icarus links Daedalus. MonkeyByte starts `icarus app-server`,
-`codex app-server` or `kimi acp` and offers all three a session-scoped
+`codex app-server` or `kimi web --json` and offers all three a session-scoped
 `monkeybyte` MCP server. Independent services and transports live in
 `workbench/`. Icarus targets Strata, LM Studio and Ollama. See the
 [app-server protocol and setup](icarus/docs/app-server.md).

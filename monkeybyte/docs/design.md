@@ -2,7 +2,7 @@
 
 MonkeyByte is a native C++23 GTK4/gtkmm desktop AI code editor. The current
 application owns the editor and presentation. Chat runs in an external
-Icarus or Codex app server, or Kimi Code over ACP stdio.
+Icarus or Codex app server, or Kimi Code over authenticated loopback KAP.
 
 For user-facing features and build instructions see [`../README.md`](../README.md).
 For detailed contributor invariants and regression history see the MonkeyByte
@@ -45,7 +45,7 @@ its chat unavailable. Keep the editor usable. See the [migration plan](../../pla
 |---|---|---|
 | Icarus | `icarus app-server`, private JSONL | Session MCP relay |
 | Codex | `codex app-server`, private JSONL | Session MCP relay |
-| Kimi Code | `kimi acp`, ACP over stdio | Session MCP relay |
+| Kimi Code | `kimi web --json`, KAP 1.x over loopback HTTP | Session MCP relay |
 
 **Driver contract.** Register one driver per CLI. Its descriptor supplies a
 stable ID, executable discovery, version probe and settings schema. Launch
@@ -66,7 +66,9 @@ the headless `monkeybyte --desktop-mcp` stdio relay. The relay forwards
 [MCP discovery and calls](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 to one private Unix socket per session. [Codex](https://developers.openai.com/codex/mcp/)
 gets a process-local configuration override. [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html)
-gets `mcpServers` on [ACP session setup](https://agentclientprotocol.com/protocol/session-setup).
+gets a private `KIMI_CODE_HOME/mcp.json` with the relay. Link the user’s
+login, configuration, skills and session storage into that private directory.
+The user-level MCP file is neither modified nor imported.
 Icarus registers a transient stdio server through its MCP manager.
 All three use `tools/list` and `tools/call`.
 Pass a private session channel to the helper. Avoid global MCP configuration
@@ -269,11 +271,21 @@ Icarus. Codex access and approval controls appear only for Codex.
 
 Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged.
 There is no local command parser or attachment picker. Send queues a follow-up
-during a turn. Steer targets an active Icarus or Codex turn.
-[Kimi’s terminal](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/interaction.html)
-supports Ctrl+S, but its [ACP interface](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp.html)
-in 2.8.1 rejected concurrent prompts with `turn.agent_busy` and did not expose
-a steering method. Leave Steer disabled on ACP until supported.
+during a turn. Steer targets the active CLI turn.
+
+### Kimi Agent Protocol
+
+Use [Kimi’s local server](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-command.html)
+with `kimi web --json --host 127.0.0.1 --port 0`. Accept only loopback
+startup origins and KAP 1.x. Keep the ephemeral bearer token in process
+memory. Disable proxies and redirects. The CLI child owns the HTTP listener.
+Use `/models` and the configured default for model-specific thinking controls.
+Bind sessions to the canonical workspace. Restore history through paginated
+turns, and use manual permission mode with per-operation decisions.
+Poll `:wait` and read in-flight turn snapshots for text and tool progress.
+Deliver corrections through `/steer`, including continuation turns, and Stop
+through `:cancel`. Cancel or dismiss unsupported interactions. The desktop
+MCP relay remains private and active only during an authorized turn.
 
 ### Icarus tool policy and safety
 
@@ -368,7 +380,7 @@ Current commands are:
 | Browser | `browser.open`, `browser.navigate`, `browser.read`, `browser.eval`, `browser.links`, `browser.console`, `browser.upload`, `browser.device`, `browser.list`, `browser.close` |
 | Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` uses Bash approval policy |
 | Introspection/testing | `app.geometry`, `app.measure`, `app.screenshot`, `app.themeprobe`, `app.widgettree`, `app.commands` |
-| Chat | `chat.engine`, `chat.state`, `chat.send`, `chat.cancel` |
+| Chat | `chat.engine`, `chat.state`, `chat.send`, `chat.steer`, `chat.cancel` |
 
 Argument details live beside each registration in `ui/MainWindow.cpp` and in
 `app.commands`. Commands return structured JSON, normally `{"ok": ...}` or

@@ -8,7 +8,7 @@ specification lives in [`docs/design.md`](docs/design.md).
 
 Pick a workspace folder, edit files in a GtkSourceView editor, and talk to
 an agent in the chat panel. The engine selector starts the matching
-`icarus app-server`, `codex app-server` or `kimi acp` child automatically. Install the
+`icarus app-server`, `codex app-server` or `kimi web --json` child automatically. Install the
 matching Icarus binary beside MonkeyByte or on PATH for native providers
 including Strata. Codex is optional and uses its own CLI login, model list,
 reasoning levels and sandbox. New profiles default to Workspace write. Saved access settings take precedence. **Full access** disables the Codex sandbox across workspaces.
@@ -30,7 +30,7 @@ Select an idle agent in the chat header or Settings → CLI Agents.
 |---|---|
 | Icarus | Configure Strata, LM Studio or Ollama, fetch models and choose one in Icarus Models. |
 | Codex | Install `codex` and run `codex login`. |
-| Kimi Code | Install `kimi` and run `kimi acp --login`. Kimi supplies model and thinking options. |
+| Kimi Code | Install `kimi` and run `kimi login`. Kimi supplies model and thinking options. |
 
 The desktop supplies the workspace, browser and document actions, live
 selection, undoable selection replacement, Second Brain, web search and
@@ -153,8 +153,10 @@ is not supported (they would share its `.daedalus/` agent state).
 
 Dictate or type a message. Enter sends and Shift+Enter inserts a newline.
 MonkeyByte forwards slash-prefixed text to the selected CLI as ordinary input.
-Steer is available during active Icarus and Codex turns. With Kimi Code over
-ACP, use Send to queue a follow-up. Kimi’s terminal has its own Ctrl+S shortcut.
+Steer guides an active Icarus, Codex or Kimi Code turn. Send queues a follow-up.
+Kimi applies corrections at the next safe point and may start a continuation.
+Its local server starts without opening a browser. Use Kimi Code 2.10.1
+or a compatible version with KAP 1.x.
 
 The following features describe Icarus sessions. Codex and Kimi Code each control
 their own history, permissions and tools.

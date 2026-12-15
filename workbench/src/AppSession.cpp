@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSL-1.0
-#include "DesktopMcp.h"
+#include "KimiServer.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -28,7 +28,7 @@ Json input(std::string text) { return Json::array({{{"type", "text"}, {"text", s
 struct AppSession::Impl {
     Callbacks cb;
     DesktopMcp desktop;
-    bool acp = false, can_close = false;
+    std::unique_ptr<KimiServer> kimi;
     std::string relay;
 
     explicit Impl(Callbacks c) : cb(std::move(c)) {}
@@ -101,8 +101,6 @@ struct AppSession::Impl {
         }
     }
     bool send_frame(Json msg) {
-        if (acp)
-            msg["jsonrpc"] = "2.0";
         auto line = msg.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n";
         for (size_t off = 0; off < line.size();) {
             auto n = send(fd, line.data() + off, line.size() - off, MSG_NOSIGNAL | MSG_DONTWAIT);
@@ -128,7 +126,7 @@ struct AppSession::Impl {
         int id = ++sequence;
         if (!send_frame({{"id", id}, {"method", method}, {"params", params}}))
             return std::unexpected("Cannot write to agent");
-        std::string turn = acp && running ? std::to_string(id) : "";
+        std::string turn;
         bool interrupted = false;
         auto deadline = std::chrono::steady_clock::now() + 40s;
         for (;;) {
@@ -145,12 +143,9 @@ struct AppSession::Impl {
                 interrupted = true;
                 deadline = std::chrono::steady_clock::now() + 4s;
                 lock.unlock();
-                if (acp)
-                    send_frame({{"method", "session/cancel"}, {"params", {{"sessionId", thread}}}});
-                else
-                    send_frame({{"id", ++sequence},
-                                {"method", "turn/interrupt"},
-                                {"params", {{"threadId", thread}, {"turnId", turn}}}});
+                send_frame({{"id", ++sequence},
+                            {"method", "turn/interrupt"},
+                            {"params", {{"threadId", thread}, {"turnId", turn}}}});
                 continue;
             }
             if ((turn.empty() || interrupted) && std::chrono::steady_clock::now() > deadline)
@@ -193,14 +188,6 @@ struct AppSession::Impl {
                     return std::unexpected("Malformed agent reply");
                 if (!running)
                     return f["result"];
-                if (acp) {
-                    auto reason = field(f["result"], "stopReason");
-                    if (reason.empty())
-                        return std::unexpected("Missing ACP stop reason");
-                    if (reason != "end_turn" && reason != "cancelled")
-                        return std::unexpected("Kimi stopped: " + reason);
-                    return Json{{"status", reason == "cancelled" ? "interrupted" : "completed"}};
-                }
                 turn = field(f["result"]["turn"], "id");
                 if (turn.empty())
                     return std::unexpected("Missing turn ID");
@@ -209,52 +196,6 @@ struct AppSession::Impl {
             auto &p = f["params"];
             if (!p.is_object())
                 continue;
-            if (acp) {
-                bool matches = !thread.empty() && field(p, "sessionId") == thread;
-                if (f.contains("id")) {
-                    Json reply = {{"id", f["id"]}};
-                    if (name == "session/request_permission") {
-                        Json outcome = {{"outcome", "cancelled"}};
-                        for (auto &option : p["options"]) {
-                            auto choice = field(option, "optionId");
-                            if (field(option, "kind") != "allow_once" || choice.empty())
-                                continue;
-                            if (matches && running && !interrupted && p["toolCall"].is_object() &&
-                                cb.approve && cb.approve("Kimi Code request\n" + p["toolCall"].dump(2)))
-                                outcome = {{"outcome", "selected"}, {"optionId", choice}};
-                            break;
-                        }
-                        reply["result"] = {{"outcome", outcome}};
-                    } else
-                        reply["error"] = {{"code", -32601}, {"message", "Unsupported request"}};
-                    if (!send_frame(reply))
-                        return std::unexpected("ACP reply failed");
-                } else if (matches && name == "session/update" && cb.event) {
-                    auto &u = p["update"];
-                    auto kind = field(u, "sessionUpdate");
-                    if (!running) {
-                        if ((kind == "agent_message_chunk" || kind == "user_message_chunk") &&
-                            field(u["content"], "type") == "text")
-                            cb.event("history/message", {{"role", kind == "user_message_chunk" ? "user" : "assistant"},
-                                                         {"text", field(u["content"], "text")}});
-                        continue;
-                    }
-                    if (kind == "agent_message_chunk" && field(u["content"], "type") == "text")
-                        cb.event("item/agentMessage/delta", {{"delta", field(u["content"], "text")}});
-                    if (kind == "tool_call" || kind == "tool_call_update") {
-                        auto status = field(u, "status");
-                        if (kind == "tool_call" || status == "completed" || status == "failed")
-                            cb.event(kind == "tool_call" ? "item/started" : "item/completed",
-                                     {{"item",
-                                       {{"type", "tool"},
-                                        {"id", field(u, "toolCallId")},
-                                        {"name", field(u, "title")},
-                                        {"args", u["rawInput"]},
-                                        {"result", u["content"]}}}});
-                    }
-                }
-                continue;
-            }
             auto tid = field(p, "threadId");
             auto current = field(p, "turnId");
             if (current.empty() && p.contains("turn"))
@@ -267,15 +208,15 @@ struct AppSession::Impl {
                 if (!native && name == "mcpServer/elicitation/request") {
                     // §CLI 2026-12-15. Only handle simple yes/no forms from this
                     // session's own MCP service. Never synthesize form fields.
-                    const auto schema = p.value("requestedSchema",Json::object());
-                    bool confirmation = field(p,"mode")=="form" && schema.is_object() &&
-                        schema.value("properties",Json::object()).empty() &&
-                        schema.value("required",Json::array()).empty();
+                    const auto schema = p.value("requestedSchema", Json::object());
+                    bool confirmation = field(p, "mode") == "form" && schema.is_object() &&
+                                        schema.value("properties", Json::object()).empty() &&
+                                        schema.value("required", Json::array()).empty();
                     bool ok = matches && !interrupted && !relay.empty() && confirmation &&
-                              field(p,"serverName")=="monkeybyte" && cb.approve &&
-                              cb.approve("Codex • MonkeyByte MCP\n"+field(p,"message"));
-                    reply["result"] = {{"action",ok ? "accept" : "decline"},
-                                       {"content",ok ? Json::object() : Json(nullptr)}};
+                              field(p, "serverName") == "monkeybyte" && cb.approve &&
+                              cb.approve("Codex • MonkeyByte MCP\n" + field(p, "message"));
+                    reply["result"] = {{"action", ok ? "accept" : "decline"},
+                                       {"content", ok ? Json::object() : Json(nullptr)}};
                 } else if (name == "item/commandExecution/requestApproval" ||
                            name == "item/fileChange/requestApproval") {
                     auto detail = field(p, "command");
@@ -327,7 +268,10 @@ struct AppSession::Impl {
         if (fd >= 0)
             return std::unexpected("Session already open");
         native = driver.protocol == Protocol::Icarus;
-        acp = driver.protocol == Protocol::Acp;
+        if (driver.protocol == Protocol::Kap) {
+            kimi = std::make_unique<KimiServer>(cb, desktop);
+            return kimi->start(driver.command, relay);
+        }
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair))
             return std::unexpected(std::strerror(errno));
@@ -354,7 +298,7 @@ struct AppSession::Impl {
             }
         }
         std::string config, flag = "-c";
-        if (!native && !acp && !relay.empty()) {
+        if (!native && !relay.empty()) {
             config = "mcp_servers.monkeybyte={command=" + Json(relay).dump() + ",args=[\"--desktop-mcp\"," +
                      Json(desktop.path).dump() + "]}";
         }
@@ -385,16 +329,6 @@ struct AppSession::Impl {
             failure = std::move(why);
             ready.notify_one();
         });
-        if (acp) {
-            auto hello =
-                exchange("initialize", {{"protocolVersion", 1}, {"clientCapabilities", Json::object()}});
-            if (!hello)
-                return hello;
-            if ((*hello)["protocolVersion"] != 1)
-                return std::unexpected("Incompatible ACP version");
-            can_close = (*hello)["agentCapabilities"]["sessionCapabilities"].contains("close");
-            return hello;
-        }
         auto result =
             exchange("initialize", {{"clientInfo", {{"name", "daedalus_host"}, {"version", "1"}}}});
         if (!result)
@@ -418,18 +352,6 @@ AppSession::Result AppSession::icarus_request(std::string method, Json params) {
     return session.impl_->exchange(std::move(method), std::move(params));
 }
 
-AppSession::Result AppSession::kimi_options(const std::string &workspace) {
-    AppSession session({});
-    auto result = session.open_cli("kimi", {{"cwd", workspace}});
-    if (!result)
-        return result;
-    auto options = result->value("configOptions", Json::array());
-    // Discovery sessions never receive a prompt.
-    if (session.impl_->can_close)
-        session.impl_->exchange("session/close", {{"sessionId", session.impl_->thread}});
-    return options;
-}
-
 // Normalize discovery for the desktop. "id" is the CLI selection key,
 // "label" is presentation only. Never infer capabilities from a model name.
 AppSession::Result AppSession::catalog(std::string_view id, const std::string &workspace) {
@@ -437,29 +359,14 @@ AppSession::Result AppSession::catalog(std::string_view id, const std::string &w
     if (!driver)
         return std::unexpected("Unknown CLI agent");
     Json rows = Json::array();
-    if (driver->protocol == Protocol::Acp) {
+    if (driver->protocol == Protocol::Kap) {
         if (workspace.empty())
             return rows;
-        auto options = kimi_options(workspace);
-        if (!options)
-            return options;
-        Json levels = Json::array();
-        for (const auto &option : *options) {
-            for (const auto &entry : option.value("options", Json::array())) {
-                auto value = field(entry, "value");
-                if (value.empty())
-                    continue;
-                if (field(option, "id") == "model")
-                    rows.push_back({{"id", value},
-                                    {"label", value},
-                                    {"default", value == field(option, "currentValue")}});
-                if (field(option, "id") == "thinking")
-                    levels.push_back(value);
-            }
-        }
-        for (auto &row : rows)
-            row["levels"] = levels;
-        return rows;
+        AppSession session({});
+        auto started = session.impl_->launch(*driver);
+        if (!started)
+            return started;
+        return session.impl_->kimi->catalog();
     }
     auto list = models(driver->protocol == Protocol::Codex);
     if (!list)
@@ -536,34 +443,10 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
     if (!r)
         return r;
     auto resume = params.contains("threadId");
-    if (impl_->acp) {
-        Json servers = Json::array();
-        if (!impl_->relay.empty())
-            servers.push_back({{"name", "monkeybyte"},
-                               {"command", impl_->relay},
-                               {"args", Json::array({"--desktop-mcp", impl_->desktop.path})},
-                               {"env", Json::array()}});
-        Json start = {{"cwd", params.at("cwd")}, {"mcpServers", servers}};
-        if (resume)
-            start["sessionId"] = impl_->thread = field(params, "threadId");
-        auto result = impl_->exchange(resume ? "session/load" : "session/new", start);
-        if (!result)
-            return std::unexpected(result.error() + " (check kimi acp --login or clear the session)");
-        if (!resume)
-            impl_->thread = field(*result, "sessionId");
-        if (impl_->thread.empty())
-            return std::unexpected("Missing Kimi session ID");
-        for (auto key : {"model", "thinking"}) {
-            auto value = field(params, key);
-            if (value.empty())
-                continue;
-            auto changed =
-                impl_->exchange("session/set_config_option",
-                                {{"sessionId", impl_->thread}, {"configId", key}, {"value", value}});
-            if (!changed)
-                return changed;
-        }
-        (*result)["thread"] = {{"id", impl_->thread}};
+    if (impl_->kimi) {
+        auto result = impl_->kimi->open(params);
+        if (result)
+            impl_->thread = result->at("thread").at("id");
         return result;
     }
     if (resume) {
@@ -612,9 +495,8 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
         params["input"] = input(std::move(text));
     if (!effort.empty())
         params["effort"] = effort;
-    auto result = impl_->acp
-                      ? impl_->exchange("session/prompt",
-                                        {{"sessionId", impl_->thread}, {"prompt", params["input"]}}, true)
+    auto result = impl_->kimi
+                      ? impl_->kimi->turn(params["input"], impl_->mutex, impl_->cancel, impl_->steers)
                       : impl_->exchange(compress ? "icarus/compress"
                                         : drain  ? "icarus/drain"
                                                  : "turn/start",
@@ -631,7 +513,7 @@ void AppSession::interrupt() {
 }
 bool AppSession::steer(std::string text) {
     std::lock_guard lock(impl_->mutex);
-    if (impl_->acp || !impl_->active || impl_->cancel)
+    if (!impl_->active || impl_->cancel)
         return false;
     impl_->steers.push_back(std::move(text));
     impl_->ready.notify_one();

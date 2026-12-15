@@ -43,7 +43,7 @@ void AgentHistoryLoader::restore(const std::filesystem::path& workspace,
                         };
                         workbench::AppSession session(std::move(callbacks));
                         auto history = session.open_cli(engine, {{"cwd", std::filesystem::canonical(workspace).string()},
-                                                                 {"threadId", thread_id}});
+                                                                 {"threadId", thread_id}, {"historyOnly", true}});
                         if (!history) error = history.error();
                     } else {
                         auto history = workbench::AppSession::read_codex_thread(thread_id,workspace.string());

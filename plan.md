@@ -12,7 +12,7 @@
   Older plans for embedding a desktop agent are retired. Git history
   retains the previous plans and their implementation notes.
 - Register CLI drivers in `workbench/include/workbench/CliAgents.h`.
-  AppSession speaks private JSONL to Icarus and Codex and ACP to Kimi Code.
+  AppSession speaks private JSONL to Icarus and Codex and KAP to Kimi Code.
   The CLI owns login, model discovery, thinking choices and session state.
   Keep cancellation, approvals and history scoped to the originating workspace.
 - Icarus serves Strata, LM Studio and Ollama. Keep legacy hosted provider
@@ -55,7 +55,7 @@ LM Studio and Ollama model discovery passed against a local test endpoint.
 ## Release checks for future changes
 
 Run `cli_desktop_tests` with the real Icarus binary and deterministic
-local SSE, Codex and ACP fixtures. Check model-facing schemas, disabled
+local SSE, Codex and KAP fixtures. Check model-facing schemas, disabled
 tools, workspace containment, stale selections, Kimi replay and vault
 denial. Repeat the live inventory and edit checks after CLI upgrades.
 Live LM Studio and Ollama inference require their respective servers.
@@ -64,7 +64,25 @@ Live LM Studio and Ollama inference require their respective servers.
 
 Settings and the chat header share the three CLI choices. Keep the composer
 to microphone, input, Steer and Send. Forward slash-prefixed text unchanged.
-Kimi 2.8.1 accepts Ctrl+S in the terminal. The tested ACP server reported
-`turn.agent_busy` on concurrent prompts and method-not-found for
-`session/steer` and `turn/steer`. Retest ACP on upgrades before enabling
-Steer there. Send remains available to queue a follow-up.
+
+## Kimi app-server migration
+
+Launch a private `kimi web --json --host 127.0.0.1 --port 0`
+child. KAP 1.0 provides model discovery, sessions, history, manual decisions,
+prompt delivery, progress, steering and cancellation. Keep the ephemeral
+bearer in memory and scope MCP to the current window. Never change the
+user's global MCP configuration. Only the desktop relay is added to
+the private user-level MCP file. Other global Kimi servers are not imported.
+
+- [x] Remove the Kimi ACP adapter, login instructions and fixture.
+- [x] Verify live steering, cancellation and model-specific thinking choices
+  through MonkeyByte with Kimi Code 2.10.1.
+- [x] Verify all 11 MCP names, manual approvals, an unsaved selection edit
+  and unchanged disk contents.
+- [x] Switch engines, restore the Kimi conversation and confirm the resumed
+  model recalls a unique code from the previous turn.
+- [x] Run the full build, CTest and static analysis, then verify the installed binary.
+
+The installed pair passed the live steering and resume test at High effort.
+The build and repository static analysis passed. CTest reported 121 passes,
+three opt-in skips and no failures.

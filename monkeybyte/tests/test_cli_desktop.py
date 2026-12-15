@@ -1,4 +1,5 @@
 """Isolated GTK frontend with deterministic CLI fixtures. No live accounts."""
+import concurrent.futures
 import http.server
 import threading
 import sqlite3
@@ -58,6 +59,9 @@ def ready(engine):
 
 with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     root = Path(home)
+    (root / '.kimi-code').mkdir()
+    profile = root / '.kimi-code/mcp.json'
+    profile.write_text('{"mcpServers":{}}')
     (root / 'data/monkeybyte').mkdir(parents=True)
     with sqlite3.connect(root / 'data/monkeybyte/monkeybyte.db') as db:
         db.execute("create table settings(key text primary key,value text not null)")
@@ -101,7 +105,18 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
             assert call('chat.engine', engine=engine)['ok']
             state = ready(engine)
             assert state['thinking_levels'] == ['low'], state
-            result = call('chat.send', text='test', timeout_s=15)
+            if engine == 'kimi':
+                with concurrent.futures.ThreadPoolExecutor() as pool:
+                    pending = pool.submit(call, 'chat.send', text='test', timeout_s=15)
+                    for _ in range(60):
+                        time.sleep(.1)
+                        if call('chat.steer', text='correct')['ok']:
+                            break
+                    else:
+                        raise AssertionError('No active KAP turn')
+                    result = pending.result()
+            else:
+                result = call('chat.send', text='test', timeout_s=15)
             assert result['reason'] == 'done', result
             for _ in range(30):
                 if 'WORKS' in str(call('chat.state')['visible_text']):
@@ -110,6 +125,15 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
             else:
                 raise AssertionError("No streamed response")
             if engine == 'kimi':
+                with concurrent.futures.ThreadPoolExecutor() as pool:
+                    pending = pool.submit(call, 'chat.send', text='interrupt test', timeout_s=15)
+                    for _ in range(50):
+                        if call('chat.state').get('processing'):
+                            break
+                        time.sleep(.1)
+                    time.sleep(.3)
+                    assert call('chat.cancel')['cancelled']
+                    assert pending.result()['reason'] == 'cancelled'
                 assert call('chat.engine', engine='codex')['ok']
                 ready('codex')
                 assert call('chat.engine', engine='kimi')['ok']
@@ -120,6 +144,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                     time.sleep(.1)
                 else:
                     raise AssertionError("No Kimi session replay")
+            assert profile.read_text() == '{"mcpServers":{}}'
             assert call('chat.clear')['ok']
             assert (ws / 'hello.txt').read_text() == 'Héllo'
         assert call('chat.engine', engine='icarus')['ok']
