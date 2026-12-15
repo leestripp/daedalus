@@ -2,6 +2,18 @@
 
 2026-12-15 · [Desktop contract](monkeybyte/docs/design.md#cli-agent-plugins) · [Icarus protocol](icarus/docs/app-server.md)
 
+## Desktop MCP improvements
+
+- [x] Selectable workspace, Git, editor, permissions and running version context
+- [x] Live buffer metadata, reads, diagnostics and disk/Git diffs
+- [x] Layout snapshots, restore, list and independent default lock
+- [x] Brain search filters, pagination, project associations, stats, tags, recent, related, links, duplicates, batch reads, revision checks and section patches
+- [x] Effective command discovery, structured errors, compact results and truncation metadata
+- [x] Stable browser IDs, typed controls, screenshots, waits and interactive snapshots
+- [x] Search filters and paging, structured fetch and batch retrieval
+- [x] Vault metadata, existence and consent-bound credential use
+- [x] Build, test, publish and install both hosts
+
 ## Architecture to preserve
 
 - **MonkeyByte is a CLI frontend. Only Icarus links Daedalus.** Keep

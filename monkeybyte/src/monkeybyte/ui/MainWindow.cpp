@@ -180,6 +180,8 @@ nlohmann::json eval_page_text(WebKitWebView* view, const std::string& selector,
     if (page.contains("error")) return page;
     std::string text = page.value("text", "");
     if (static_cast<int>(text.size()) > max_chars) {
+        while (max_chars && (text[max_chars] & 0xc0) == 0x80)
+            --max_chars;
         text.resize(static_cast<size_t>(max_chars));
         page["truncated"] = true;
     }
@@ -533,6 +535,42 @@ void MainWindow::register_ui_commands() {
     UiControl::mark_main_thread();
     auto& ctl = UiControl::instance();
 
+    ctl.register_command("editor.documents", "Inspect workspace text buffers",
+                         [this](const nlohmann::json& a) {
+                             std::error_code ec;
+                             auto root = std::filesystem::canonical(services_.files.workspace(), ec);
+                             if (ec || a.value("root", "") != root.string())
+                                 return nlohmann::json{{"error", "Workspace changed"}};
+                             return editor_area_->documents(a);
+                         });
+    ctl.register_command("layout.list", "List window snapshots", [this](const nlohmann::json&) {
+        return nlohmann::json{{"layouts", saved_layouts_}};
+    });
+    ctl.register_command(
+        "layout.snapshot", "Save window split positions and panel {name}", [this](const nlohmann::json& a) {
+            auto name = a.value("name", "default");
+            if (name.empty() || name.size() > 100 || saved_layouts_.size() >= 64 ||
+                saved_layouts_.contains(name))
+                return nlohmann::json{{"error", "Choose a unique name (64 snapshots maximum)"}};
+            // §MCP 2026-12-15. GTK preserves the end child's width when the outer
+            // split reallocates. Saving the inner divider coordinate would apply
+            // the sidebar delta twice when restoring both splits in one frame.
+            saved_layouts_[name] = {outer_paned_->get_position(),
+                                    inner_paned_->get_width() - inner_paned_->get_position(),
+                                    services_.sidebar->get_int("active-panel")};
+            return nlohmann::json{{"name", name}};
+        });
+    ctl.register_command("layout.restore", "Restore a named window snapshot",
+                         [this](const nlohmann::json& a) {
+                             auto it = saved_layouts_.find(a.value("name", "default"));
+                             if (it == saved_layouts_.end())
+                                 return nlohmann::json{{"error", "Unknown snapshot"}};
+                             auto [outer, chat_width, panel] = it->second;
+                             on_panel_selected(static_cast<ActivityBar::Panel>(panel));
+                             outer_paned_->set_position(outer);
+                             inner_paned_->set_position(std::max(0, inner_paned_->get_width() - chat_width));
+                             return nlohmann::json{{"ok", true}};
+                         });
     ctl.register_command("sizer.begin", "Begin a sizer drag {target: sidebar|chat}",
         [this](const nlohmann::json& a) {
             sizer_begin(a.value("target", "sidebar"));
@@ -587,6 +625,9 @@ void MainWindow::register_ui_commands() {
             if (url.empty())
                 return nlohmann::json{{"error", "missing url"}};
             editor_area_->open_url(url);
+            for (const auto& t : editor_area_->browser_tabs())
+                if (t.active)
+                    return nlohmann::json{{"ok", true}, {"url", url}, {"id", t.id}};
             return nlohmann::json{{"ok", true}, {"url", url}};
         });
     // §6 browser tools — the agent can drive and read back the tab it
@@ -605,6 +646,66 @@ void MainWindow::register_ui_commands() {
                 return nlohmann::json{{"error", "missing url"}};
             webkit_web_view_load_uri(view, url.c_str());
             return nlohmann::json{{"ok", true}, {"url", url}};
+        });
+    ctl.register_command(
+        "browser.snapshot", "Interactive elements or readiness probe", [this](const nlohmann::json& a) {
+            auto* view = editor_area_->browser_view_for(a.value("tab", ""));
+            if (!view)
+                return nlohmann::json{{"error", kNoMatchingBrowserTab}};
+            if (a.value("probe", false) && webkit_web_view_is_loading(view))
+                return nlohmann::json{{"ready", false}};
+            return eval_page_json(view, R"js(((s,t,probe)=>{
+            if(probe) return JSON.stringify({ready:document.readyState==='complete' &&
+                (!s || !!document.querySelector(s)) && (!t || document.body.innerText.includes(t))});
+            const nodes=document.querySelectorAll('a[href],button,input,select,textarea,[role],[contenteditable],[tabindex]');
+            return JSON.stringify({url:location.href,truncated:nodes.length>200,
+                elements:Array.from(nodes).slice(0,200).map(e=>({tag:e.localName,role:e.getAttribute('role'),
+                id:e.id,type:e.type,label:(e.getAttribute('aria-label')||e.innerText||e.placeholder||'').slice(0,200),
+                disabled:!!e.disabled,visible:!!e.getClientRects().length}))});
+        })()js" + nlohmann::json(a.value("selector", "")).dump() +
+                                            "," + nlohmann::json(a.value("text", "")).dump() + "," +
+                                            (a.value("probe", false) ? "true" : "false") + ")");
+        });
+    ctl.register_command(
+        "browser.screenshot", "Capture visible web viewport", [this](const nlohmann::json& a) {
+            auto* view = editor_area_->browser_view_for(a.value("tab", ""));
+            if (!view)
+                return nlohmann::json{{"error", kNoMatchingBrowserTab}};
+            using Texture = std::shared_ptr<GdkTexture>;
+            struct Capture {
+                Texture texture;
+                bool done = false;
+            };
+            auto capture = std::make_shared<Capture>();
+            webkit_web_view_get_snapshot(
+                view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, nullptr,
+                [](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<std::shared_ptr<Capture>> holder(
+                        static_cast<std::shared_ptr<Capture>*>(data));
+                    auto& state = **holder;
+                    state.texture = Texture(
+                        webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(object), result, nullptr),
+                        g_object_unref);
+                    state.done = true;
+                },
+                new std::shared_ptr<Capture>(capture));
+            auto deadline = g_get_monotonic_time() + 5000000;
+            while (!capture->done && g_get_monotonic_time() < deadline) {
+                if (!g_main_context_iteration(nullptr, false))
+                    g_usleep(1000);
+            }
+            if (!capture->texture)
+                return nlohmann::json{{"error", "Snapshot unavailable"}};
+            auto* bytes = gdk_texture_save_to_png_bytes(capture->texture.get());
+            gsize length = 0;
+            auto* data = static_cast<const guchar*>(g_bytes_get_data(bytes, &length));
+            auto* encoded = length < 2800000 ? g_base64_encode(data, length) : nullptr;
+            g_bytes_unref(bytes);
+            if (!encoded)
+                return nlohmann::json{{"error", "Reduce viewport size"}};
+            nlohmann::json result = {{"png_base64", encoded}};
+            g_free(encoded);
+            return result;
         });
     ctl.register_command("browser.read",
         "Read the live page of a browser tab {selector?, max_chars?, tab?} "
@@ -778,9 +879,7 @@ void MainWindow::register_ui_commands() {
         [this](const nlohmann::json&) {
             nlohmann::json tabs = nlohmann::json::array();
             for (const auto& t : editor_area_->browser_tabs())
-                tabs.push_back({{"url", t.url},
-                                {"title", t.title},
-                                {"active", t.active}});
+                tabs.push_back({{"id", t.id}, {"url", t.url}, {"title", t.title}, {"active", t.active}});
             return nlohmann::json{{"ok", true}, {"tabs", tabs}};
         });
     ctl.register_command("browser.close",
@@ -789,7 +888,8 @@ void MainWindow::register_ui_commands() {
             const std::string url = a.value("url", "");
             bool found = false;
             for (const auto& t : editor_area_->browser_tabs())
-                if (url.empty() || t.url == url) found = true;
+                if (url.empty() || t.url == url || t.id == url)
+                    found = true;
             if (!found)
                 return nlohmann::json{{"error", url.empty()
                                                     ? "no browser tab open"

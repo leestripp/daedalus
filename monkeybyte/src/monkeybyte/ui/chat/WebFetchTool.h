@@ -29,14 +29,13 @@ public:
               {"parameters",
                {{"type", "object"},
                 {"properties",
-                 {{"url",
-                   {{"type", "string"},
-                    {"description", "http:// or https:// URL to GET"}}},
+                 {{"url", {{"type", "string"}, {"description", "http:// or https:// URL to GET"}}},
+                  {"selector", {{"type", "string"}, {"description", "Simple tag, #id or .class selector"}}},
+                  {"format", {{"type", "string"}, {"enum", {"text", "markdown"}}}},
                   {"max_chars",
                    {{"type", "integer"},
-                    {"description",
-                     "truncate the returned text (default 8000, max "
-                     "20000)"}}}}},
+                    {"description", "truncate the returned text (default 8000, max "
+                                    "20000)"}}}}},
                 {"required", nlohmann::json::array({"url"})}}}}},
         };
     }

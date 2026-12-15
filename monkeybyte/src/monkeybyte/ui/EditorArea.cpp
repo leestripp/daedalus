@@ -454,6 +454,7 @@ void EditorArea::open_url(const std::string& url) {
     tab.path = url;
     tab.name = url.empty() ? "New Tab" : url;
     tab.kind = FileOpenMode::Browser;
+    tab.browser_id = "tab-" + std::to_string(next_browser_id_++);
     tab.viewer_page = HtmlView::create_browser(url);
     body_stack_.add(*tab.viewer_page);
     tabs_.push_back(std::move(tab));
@@ -542,6 +543,7 @@ void EditorArea::open_browser_view(WebKitWebView* view) {
     tab.path.clear();
     tab.name = "New Tab";
     tab.kind = FileOpenMode::Browser;
+    tab.browser_id = "tab-" + std::to_string(next_browser_id_++);
     tab.viewer_page = HtmlView::create_browser_adopt(view);
     body_stack_.add(*tab.viewer_page);
     tabs_.push_back(std::move(tab));
@@ -557,12 +559,64 @@ size_t EditorArea::browser_tab_index() const {
     return kNoActive;
 }
 
+nlohmann::json EditorArea::documents(const nlohmann::json& args) const {
+    using Json = nlohmann::json;
+    auto files = Json::array();
+    const auto root = std::filesystem::path(args.at("root").get<std::string>());
+    for (size_t i = 0; i < tabs_.size(); ++i) {
+        const auto& t = tabs_[i];
+        if (t.kind != FileOpenMode::Text)
+            continue;
+        std::error_code ec;
+        auto relative = std::filesystem::canonical(t.path, ec).lexically_relative(root);
+        if (ec || relative.empty() || *relative.begin() == "..")
+            continue;
+        bool active = i == active_;
+        Json info = {
+            {"path", t.path}, {"active", active}, {"dirty", t.is_dirty}, {"bytes", t.content.size()}};
+        if (active) {
+            auto* buffer = GTK_TEXT_BUFFER(source_buffer_);
+            GtkTextIter cursor;
+            gtk_text_buffer_get_iter_at_mark(buffer, &cursor, gtk_text_buffer_get_insert(buffer));
+            info["cursor_line"] = gtk_text_iter_get_line(&cursor) + 1;
+            info["cursor_column"] = gtk_text_iter_get_line_offset(&cursor) + 1;
+            info["revision"] = revision_;
+            auto* language = gtk_source_buffer_get_language(source_buffer_);
+            info["language"] = language ? gtk_source_language_get_id(language) : "text";
+        }
+        if (args.value("list", false)) {
+            files.push_back(info);
+            continue;
+        }
+        auto target = args.value("path", "");
+        if (target.empty() ? !active : target != t.path && target != relative.string())
+            continue;
+        if (args.value("read", false)) {
+            auto start = std::min(t.content.size(), size_t(std::max(0, args.value("offset", 0))));
+            auto end =
+                std::min(t.content.size(), start + std::clamp(args.value("max_bytes", 64000), 4, 1000000));
+            while (end < t.content.size() && (t.content[end] & 0xc0) == 0x80)
+                --end;
+            if (start < t.content.size() && (t.content[start] & 0xc0) == 0x80)
+                return Json{{"error", "Invalid UTF-8 offset"}};
+            info["text"] = t.content.substr(start, end - start);
+            info["next_offset"] = end;
+            info["truncated"] = end < t.content.size();
+        }
+        return info;
+    }
+    if (args.value("list", false))
+        return Json{{"files", files}};
+    return Json{{"error", "No matching workspace text buffer"}};
+}
+
 std::vector<EditorArea::BrowserTabInfo> EditorArea::browser_tabs() const {
     std::vector<BrowserTabInfo> out;
     for (size_t i = 0; i < tabs_.size(); ++i) {
         const Tab& t = tabs_[i];
         if (t.kind != FileOpenMode::Browser) continue;
         BrowserTabInfo info;
+        info.id = t.browser_id;
         info.url = t.path;
         info.active = (i == active_);
         if (auto* view = HtmlView::browser_view_of(t.viewer_page)) {
@@ -587,7 +641,8 @@ WebKitWebView* EditorArea::browser_view_for(const std::string& url) {
         auto* view = HtmlView::browser_view_of(t.viewer_page);
         if (!view) continue;
         const char* live = webkit_web_view_get_uri(view);
-        if (t.path == url || (live && url == live)) return view;
+        if (t.browser_id == url || t.path == url || (live && url == live))
+            return view;
     }
     return nullptr;
 }
@@ -597,11 +652,9 @@ void EditorArea::close_browser_tab(const std::string& url) {
     if (url.empty()) {
         i = browser_tab_index();
     } else {
-        const auto it = std::find_if(tabs_.begin(), tabs_.end(),
-                                     [&](const Tab& t) {
-                                         return t.kind == FileOpenMode::Browser &&
-                                                t.path == url;
-                                     });
+        const auto it = std::find_if(tabs_.begin(), tabs_.end(), [&](const Tab& t) {
+            return t.kind == FileOpenMode::Browser && (t.browser_id == url || t.path == url);
+        });
         if (it != tabs_.end())
             i = static_cast<size_t>(std::distance(tabs_.begin(), it));
     }

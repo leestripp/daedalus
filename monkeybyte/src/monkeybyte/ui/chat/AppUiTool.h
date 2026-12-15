@@ -41,15 +41,16 @@ public:
         nlohmann::json properties;
         properties["command"] = {
             {"type", "string"},
-            {"description",
-             "sizer.begin | sizer.delta | sizer.end | panel.width | "
-             "panel.switch | editor.open | editor.open_as | browser.open | "
-             "browser.navigate | browser.read | browser.eval | "
-             "browser.links | browser.console | browser.upload | "
-             "browser.device | browser.list | browser.close | "
-             "editor.selection | editor.replace_selection | terminal.list | terminal.open | "
-             "terminal.read | terminal.screenshot | terminal.close | "
-             "terminal.send | app.geometry | app.commands"},
+            {"description", "sizer.begin | sizer.delta | sizer.end | panel.width | "
+                            "panel.switch | editor.open | editor.open_as | browser.open | "
+                            "browser.navigate | browser.read | browser.eval | "
+                            "browser.links | browser.console | browser.upload | "
+                            "browser.device | browser.list | browser.close | "
+                            "editor.selection | editor.replace_selection | terminal.list | terminal.open | "
+                            "terminal.read | terminal.screenshot | terminal.close | "
+                            "terminal.send | app.geometry | app.commands | app.capabilities | "
+                            "layout.snapshot | layout.list | layout.restore | layout.lock (only the user "
+                            "can unlock) | browser.snapshot | browser.screenshot | browser.wait"},
         };
         properties["args"] = {
             {"type", "object"},

@@ -1,3 +1,4 @@
+#include <openssl/sha.h>
 // SPDX-License-Identifier: BSL-1.0
 // src/core/SecondBrain.cpp — see SecondBrain.h for the design overview.
 //
@@ -433,13 +434,31 @@ std::optional<BrainNote> SecondBrain::read_unlocked(std::string_view id) const
     return parse_file(path, path.parent_path().filename().string());
 }
 
-bool SecondBrain::update(std::string_view id,
-                         const std::optional<std::string>& title,
+// §MCP 2026-12-15. Timestamps only resolve seconds. Compare the complete
+// logical note under the same exclusive lock as the subsequent mutation.
+std::string SecondBrain::revision(const BrainNote& note) {
+    auto data = note.folder + "/" + render_file(note);
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), digest);
+    std::string result;
+    for (auto byte : digest) {
+        result += "0123456789abcdef"[byte >> 4];
+        result += "0123456789abcdef"[byte & 15];
+    }
+    return result;
+}
+static void check_revision(const std::optional<BrainNote>& note, std::string_view expected) {
+    if (!note || SecondBrain::revision(*note) != expected)
+        throw std::invalid_argument("stale_revision");
+}
+
+bool SecondBrain::update(std::string_view id, const std::optional<std::string>& title,
                          const std::optional<std::vector<std::string>>& tags,
-                         const std::optional<std::string>& body)
-{
+                         const std::optional<std::string>& body, std::string_view expected) {
     std::lock_guard lk(mu_);
     auto process_lock = lock_brain(root_, InterprocessLockMode::exclusive);
+    if (!expected.empty())
+        check_revision(read_unlocked(id), expected);
     auto note = read_unlocked(id);
     if (!note.has_value()) return false;
 
@@ -453,10 +472,11 @@ bool SecondBrain::update(std::string_view id,
     return true;
 }
 
-bool SecondBrain::append(std::string_view id, std::string_view markdown)
-{
+bool SecondBrain::append(std::string_view id, std::string_view markdown, std::string_view expected) {
     std::lock_guard lk(mu_);
     auto process_lock = lock_brain(root_, InterprocessLockMode::exclusive);
+    if (!expected.empty())
+        check_revision(read_unlocked(id), expected);
     auto note = read_unlocked(id);
     if (!note.has_value()) return false;
 
@@ -469,10 +489,11 @@ bool SecondBrain::append(std::string_view id, std::string_view markdown)
     return true;
 }
 
-bool SecondBrain::remove(std::string_view id)
-{
+bool SecondBrain::remove(std::string_view id, std::string_view expected) {
     std::lock_guard lk(mu_);
     auto process_lock = lock_brain(root_, InterprocessLockMode::exclusive);
+    if (!expected.empty())
+        check_revision(read_unlocked(id), expected);
     const auto path = find_note_file(id);
     if (path.empty()) return false;
 
@@ -490,8 +511,7 @@ bool SecondBrain::remove(std::string_view id)
 // Organise
 // ---------------------------------------------------------------------------
 
-bool SecondBrain::move(std::string_view id, std::string_view new_folder)
-{
+bool SecondBrain::move(std::string_view id, std::string_view new_folder, std::string_view expected) {
     std::lock_guard lk(mu_);
     if (!is_valid_folder(new_folder))
         throw std::invalid_argument(
@@ -499,6 +519,8 @@ bool SecondBrain::move(std::string_view id, std::string_view new_folder)
             "'");
 
     auto process_lock = lock_brain(root_, InterprocessLockMode::exclusive);
+    if (!expected.empty())
+        check_revision(read_unlocked(id), expected);
     auto note = read_unlocked(id);
     if (!note.has_value()) return false;
     if (note->folder == new_folder) return true;  // already there — no-op

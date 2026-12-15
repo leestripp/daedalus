@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sqlite3
+import threading
 import time
 import tomllib
 
@@ -35,21 +37,122 @@ def connect(cfg, writable):
     assert ('editor_replace_selection' in names) == writable
 
 
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/jump':
+            self.send_response(302)
+            self.send_header('Location', '/fixture')
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(b'<main><h1>Local</h1><button id="ready">Ready</button></main>')
+
+
+def exercise_page():
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Page) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f'http://127.0.0.1:{server.server_port}/fixture'
+        try:
+            pages = call('web_fetch_many', urls=[url, url.replace('fixture', 'jump')],
+                         selector='main', format='markdown')['pages']
+            assert len(pages) == 2
+            for page in pages:
+                assert page['http_status'] == 200 and page['final_url'] == url, page
+                assert '# Local' in page['text']
+            tab = call('browser_open', url=url)['id']
+            assert any(t['id'] == tab for t in call('browser_list')['tabs'])
+            result = call('browser_wait', tab=tab, selector='#ready', text='Ready')
+            assert result.get('ready'), result
+            assert call('browser_snapshot', tab=tab)['elements'][0]['id'] == 'ready'
+            image = rpc('tools/call', 4, dict(name='browser_screenshot', arguments=dict(tab=tab)))
+            assert image['content'][0]['data'].startswith('iVBOR')
+            assert call('app_ui_control', command='browser.close', args={'url': tab})['ok']
+        finally:
+            server.shutdown()
+
+
 def exercise(workspace, writable):
     assert 'error' in call('vault', action='get', name='anything')
     assert 'error' in call('app_ui_control', command='chat.clear')
     assert 'error' in call('web_search', query='').get('status', '')
     assert 'error' not in call('brain', action='list')
     assert call('workspace_info')['cwd'] == workspace
+    if writable:
+        subprocess.run(['git','init','-q',workspace],check=True)
+        subprocess.run(['git','-C',workspace,'add','hello.txt'],check=True)
+        subprocess.run(['git','-C',workspace,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                        'commit','-qm','baseline'],check=True)
+    context = call('workspace_info', include=['all'])
+    assert context['name'] == 'project' and not context['permissions']['allow_layout'], context
+    caps = call('monkeybyte_info')
+    assert 'editor_read' in caps['tools'], caps
+    assert caps['catalog_version'] == 2 and 'panel.width' not in caps['commands'], caps
+    assert ('browser.eval' in caps['commands']) == writable
+    assert 'terminal.send' not in caps['commands']
+    assert 'error' in call('app_ui_control', command='panel.width', args={'width': 420})
+    assert 'error' in call('app_ui_control', command='layout.restore')
+    assert 'error' in call('web_fetch_many', urls=[])
+    if writable:
+        # Exercise opt-in layout changes against the isolated Xvfb test profile.
+        with sqlite3.connect(Path.home() / 'data/daedalus/daedalus.db') as db:
+            db.execute("insert or replace into kv_settings(key,value) values('desktop.allow_layout','1')")
+        assert call('app_ui_control', command='layout.snapshot', args={'name': 'before'})['name'] == 'before'
+        assert call('app_ui_control', command='panel.width', args={'width': 320})['ok']
+        time.sleep(.1)
+        assert call('app_ui_control', command='panel.width', args={'target': 'chat', 'width': 280})['ok']
+        time.sleep(.1)
+        assert call('app_ui_control', command='layout.restore', args={'name': 'before'})['ok']
+        time.sleep(.1)
+        assert call('app_ui_control', command='layout.snapshot', args={'name': 'after'})['name'] == 'after'
+        layouts = call('app_ui_control', command='layout.list')['layouts']
+        assert layouts['before'] == layouts['after'], layouts
+        assert call('app_ui_control', command='layout.lock')['locked']
+        assert 'error' in call('app_ui_control', command='layout.restore', args={'name': 'before'})
+        exercise_page()
+        assert call('app_ui_control', command='layout.snapshot', args={'name': 'test'})['name'] == 'test'
+        assert 'test' in call('app_ui_control', command='layout.list')['layouts']
+        note = call('brain', action='capture', title='Fixture', body='unique needle', tags=['fixture'], project='current')
+        nid = note['id']
+        read = call('brain', action='read', id=nid)
+        hits = call('brain', action='search', query='needle', project='current', tags=['fixture'])
+        assert any(row['id'] == nid for row in hits['results']), hits
+        assert call('brain', action='stats', project='current')['tags']['fixture'] >= 1
+        assert call('brain', action='read_many', ids=[nid])['notes'][0]['revision'] == read['revision']
+        assert call('brain', action='patch', id=nid, revision=read['revision'], old_text='needle', text='replacement')['status']=='ok'
+        assert call('brain', action='update', id=nid, revision=read['revision'], body='lost')['code']=='stale_revision'
+        assert 'replacement' in call('brain', action='read', id=nid)['body']
+        linked = call('brain', action='capture', title='Other', body=f'[[{nid}]]', project='current')['id']
+        assert nid in call('brain', action='links', id=linked)['links']
+        assert call('brain', action='related', id=nid)['notes'][0]['id'] == linked
+        assert call('brain', action='duplicates', title='Fixture')['count'] >= 1
+        assert call('brain', action='tags')['tags']['fixture'] == 1
+        assert call('brain', action='recent', limit=1)['truncated']
+        assert call('brain', action='list', offset=1, compact=True)['count'] >= 1
+        assert call('brain', action='delete', id=linked)['status']=='ok'
+        assert call('brain', action='delete', id=nid)['status']=='ok'
+    else:
+        assert 'error' in call('brain', action='patch')
+        assert 'count' in call('brain', action='stats')
     assert 'error' in call('editor_open', path='../outside.txt')
     assert call('editor_open', path='hello.txt', line=1)['ok']
     selection = call('editor_selection')
     assert selection['text'] == 'Héllo'
+    assert call('editor_info')['revision'] == selection['revision']
+    assert call('editor_list')['files'][0]['active']
+    assert call('editor_read', path='hello.txt')['text'] == 'Héllo'
+    assert 'error' in call('editor_read', path='../outside.txt')
+    assert call('editor_diagnostics')['diagnostics'] == []
+    assert call('editor_diff')['diff'] == ''
     if writable:
         edit = {key: selection[key] for key in
                 ['path', 'revision', 'start_line', 'start_col', 'end_line', 'end_col']}
         assert call('editor_replace_selection', **edit, text='Edited')['ok']
         assert 'error' in call('editor_replace_selection', **edit, text='Stale')
+        assert call('editor_info')['dirty']
+        assert '+Edited' in call('editor_diff')['diff']
+        assert '+Edited' in call('editor_diff', base='git')['diff']
 
 
 class Kap(http.server.BaseHTTPRequestHandler):

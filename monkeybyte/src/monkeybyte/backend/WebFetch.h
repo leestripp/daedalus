@@ -11,6 +11,7 @@ namespace monkeybyte {
 class WebFetch {
 public:
     struct Result {
+        std::string final_url;
         long status = 0;
         std::string body;
         std::string content_type; // lowercase, parameters stripped
@@ -20,7 +21,7 @@ public:
 
     // Follows redirects, 10 s total timeout, body capped at kMaxBody.
     // Sends User-Agent "daedalus-monkeybyte/<version>". Only http:// and
-    // https:// URLs are accepted; non-2xx statuses are errors.
+    // https:// URLs are accepted; non-2xx statuses are returned for diagnostics.
     static std::expected<Result, std::string> get(const std::string& url);
 };
 

@@ -2,6 +2,7 @@
 
 #include "monkeybyte/FileOpenMode.h"
 
+#include <nlohmann/json.hpp>
 #include <gtkmm.h>
 #include <gtksourceview/gtksource.h>
 #include <sigc++/sigc++.h>
@@ -50,7 +51,9 @@ public:
     void open_browser_view(WebKitWebView* view);
 
     // Browser-tab access for the browser.* UiControl commands (§6).
+    nlohmann::json documents(const nlohmann::json& args) const;
     struct BrowserTabInfo {
+        std::string id;
         std::string url;    // URL the tab was opened with (Tab::path)
         std::string title;  // live page title ("" while still loading)
         bool active = false;
@@ -110,6 +113,7 @@ private:
         bool is_dirty = false;        // viewer tabs are read-only: never dirty
         bool is_saving = false;
         FileOpenMode kind = FileOpenMode::Text;
+        std::string browser_id;
         Gtk::Widget* viewer_page = nullptr; // owned by body_stack_, viewer tabs
     };
     static constexpr size_t kNoActive = static_cast<size_t>(-1);
@@ -147,6 +151,7 @@ private:
 
     AppServices& services_;
 
+    unsigned long next_browser_id_ = 1;
     std::vector<Tab> tabs_;
     size_t active_ = kNoActive;
     size_t next_terminal_id_ = 1;

@@ -1557,6 +1557,14 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
         [this](bool on) {
             services_.store.set("agent.auto_approve", on ? "1" : "0");
         }));
+    box->append(*make_toggle_row("Allow agents to modify my desktop layout",
+                                 "Permit MCP panel switching, resizing and restoring saved layouts.",
+                                 registry.get_bool("desktop.allow_layout", false), [](bool on) {
+                                     ui_guard("layout permission", [&] {
+                                         workbench::SettingsStore::instance().set_bool(
+                                             "desktop.allow_layout", on);
+                                     });
+                                 }));
     box->append(*make_toggle_row(
         "Validation step",
         "Run a separate verifier after the worker. Verifier output stays "

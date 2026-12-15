@@ -195,7 +195,7 @@ ctest --test-dir build -L lib       # or cli / app slices
 cmake --build build --target static_analysis  # cppcheck umbrella
 ```
 
-When MonkeyByte is enabled, its own configure step also requires libcurl,
+When MonkeyByte is enabled, its own configure step also requires libcurl, libxml2,
 SQLite and PipeWire development packages, plus md4c-html at link time.
 
 Per-component test notes: daedalus is a doctest suite (100+ test binaries;

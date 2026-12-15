@@ -45,7 +45,7 @@ still access local data independently. Choose permissions accordingly.
 
 - CMake ≥ 3.28, Ninja, a C++23 compiler
 - gtkmm-4.0, gtksourceview-5, webkitgtk-6.0, vte-2.91-gtk4, md4c,
-  libcurl, sqlite3, nlohmann_json ≥ 3.11, libpipewire-0.3
+  libcurl, libxml2, sqlite3, nlohmann_json ≥ 3.11, libpipewire-0.3
 - Network access on first configure (fetches OmniNet)
 
 ## Build & run (development)

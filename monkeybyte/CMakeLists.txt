@@ -35,6 +35,7 @@ pkg_check_modules(SOURCEVIEW REQUIRED IMPORTED_TARGET gtksourceview-5)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
+pkg_check_modules(XML2 REQUIRED IMPORTED_TARGET libxml-2.0)
 pkg_check_modules(WEBKIT REQUIRED IMPORTED_TARGET webkitgtk-6.0)
 pkg_check_modules(VTE REQUIRED IMPORTED_TARGET vte-2.91-gtk4)
 pkg_check_modules(MD4C REQUIRED IMPORTED_TARGET md4c)
@@ -66,7 +67,7 @@ if(MONKEYBYTE_CORE_SOURCES)
   target_link_libraries(monkeybyte_core PUBLIC
     PkgConfig::GTKMM PkgConfig::SOURCEVIEW PkgConfig::CURL PkgConfig::SQLITE3
     PkgConfig::PIPEWIRE
-    PkgConfig::WEBKIT PkgConfig::VTE PkgConfig::MD4C md4c-html
+    PkgConfig::XML2 PkgConfig::WEBKIT PkgConfig::VTE PkgConfig::MD4C md4c-html
     nlohmann_json::nlohmann_json
     OmniNet OpenSSL::Crypto OpenSSL::SSL)
   set(MONKEYBYTE_CORE_LIB monkeybyte_core)

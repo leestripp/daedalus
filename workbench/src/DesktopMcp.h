@@ -33,7 +33,7 @@ class DesktopMcp {
         if (method == "initialize")
             return {{"protocolVersion", "2025-06-18"},
                     {"capabilities", {{"tools", Json::object()}}},
-                    {"serverInfo", {{"name", "monkeybyte"}, {"version", "1"}}}};
+                    {"serverInfo", {{"name", "monkeybyte"}, {"version", "2"}}}};
         if (method == "resources/list")
             return {{"resources", Json::array()}};
         if (method == "resources/templates/list")
@@ -51,14 +51,34 @@ class DesktopMcp {
         for (const auto &tool : catalog) {
             if (tool.at("name") != name || !active || !args.is_object() || !cb.host_tool)
                 continue;
-            result = cb.host_tool(name, args);
+            try {
+                result = cb.host_tool(name, args);
+            } catch (const std::exception&) {
+                result = {{"error", "Invalid arguments or failed operation"}, {"code", "invalid_request"}};
+            }
             break;
         }
+        if (result.contains("png_base64") && !result.contains("error"))
+            return {{"content", Json::array({{{"type", "image"},
+                                              {"mimeType", "image/png"},
+                                              {"data", result.at("png_base64")}}})},
+                    {"isError", false}};
+        bool failed = result.contains("error") || result.value("status", "") == "error";
+        if (failed) {
+            result["status"] = "error";
+            if (!result.contains("error"))
+                result["error"] = result.value("message", "Operation failed");
+            if (!result.contains("code"))
+                result["code"] = "operation_failed";
+        } else if (!result.contains("status") && name != "workspace_info")
+            result["status"] = "ok";
         auto text = result.dump(-1, ' ', false, Json::error_handler_t::replace);
-        if (text.size() > 4000000)
-            return nullptr;
-        return {{"content", Json::array({{{"type", "text"}, {"text", text}}})},
-                {"isError", result.contains("error") || result.value("status", "") == "error"}};
+        if (text.size() > 4000000) {
+            failed = true;
+            result = {{"error", "Request fewer results"}, {"code", "result_too_large"}};
+            text = result.dump();
+        }
+        return {{"content", Json::array({{{"type", "text"}, {"text", text}}})}, {"isError", failed}};
     }
 
   public:

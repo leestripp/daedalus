@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <map>
 
 #include "monkeybyte/ui/ActivityBar.h"
 #include "monkeybyte/http/ControlServer.h"
@@ -121,6 +123,7 @@ private:
         std::make_shared<std::atomic<bool>>(false);
 
     // drag-start snapshots for the UiControl sizer commands
+    std::map<std::string, std::array<int, 3>> saved_layouts_;
     int sidebar_drag_start_w_ = 0;
     int chat_drag_start_w_ = 0;
     bool chat_width_restored_ = false; // first-allocation chat restore done

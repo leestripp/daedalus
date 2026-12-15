@@ -95,23 +95,23 @@ public:
     /// Replace title/tags/body of an existing note (empty optional = keep
     /// current value). `updated` is refreshed, `created` preserved.
     /// Returns false if the id does not exist.
-    bool update(std::string_view id,
-                const std::optional<std::string>& title,
-                const std::optional<std::vector<std::string>>& tags,
-                const std::optional<std::string>& body);
+    static std::string revision(const BrainNote& note);
+    bool update(std::string_view id, const std::optional<std::string>& title,
+                const std::optional<std::vector<std::string>>& tags, const std::optional<std::string>& body,
+                std::string_view expected = {});
 
     /// Append markdown to the end of the note body (CODE "capture more
     /// into an existing note" workflow). Returns false if id missing.
-    bool append(std::string_view id, std::string_view markdown);
+    bool append(std::string_view id, std::string_view markdown, std::string_view expected = {});
 
     /// Delete the file + index row. Returns false if id missing.
-    bool remove(std::string_view id);
+    bool remove(std::string_view id, std::string_view expected = {});
 
     // --- Organise -----------------------------------------------------------
 
     /// Move a note to another folder (PARA re-filing). Updates the index.
     /// Returns false if id missing or folder invalid.
-    bool move(std::string_view id, std::string_view new_folder);
+    bool move(std::string_view id, std::string_view new_folder, std::string_view expected = {});
 
     /// Notes linking TO `id` (backlinks) — scans every note's links.
     std::vector<std::string> backlinks(std::string_view id) const;

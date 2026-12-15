@@ -1,3 +1,4 @@
+#include "DesktopContext.h"
 #include <workbench/DesktopActions.h>
 #include "monkeybyte/backend/VaultBroker.h"
 #include <workbench/SharedTools.h>
@@ -445,11 +446,14 @@ void ChatController::ensure_remote(const std::string& display) {
         auto name = def.at("function").at("name").get<std::string>();
         if (std::ranges::find(disabled,name)==disabled.end()) catalog.push_back(def);
     }
-    if (std::ranges::find(disabled,"app_ui_control")==disabled.end())
-        for (auto &action : workbench::desktop_actions()) {
-            if (std::ranges::find(disabled,action.name)!=disabled.end()) continue;
-            catalog.push_back(action.definition());
-        }
+    for (auto& action : workbench::desktop_actions()) {
+        if (std::ranges::find(disabled, action.name == "web_fetch_many" ? "web_fetch" : "app_ui_control") !=
+            disabled.end())
+            continue;
+        if (std::ranges::find(disabled, action.name) != disabled.end())
+            continue;
+        catalog.push_back(action.definition());
+    }
     if (engine_ == "kimi") {
         if (display != "Kimi Code default") params["model"] = display;
         params["thinking"] = services_.store.get("kimi.effort."+display).value_or("");
@@ -483,8 +487,9 @@ void ChatController::ensure_remote(const std::string& display) {
         }
     }
     if (codex && params["sandbox"]=="read-only")
-        std::erase_if(catalog.get_ref<json::array_t&>(),[](const json &def){
-            return def.at("function").at("name")=="editor_replace_selection";
+        std::erase_if(catalog.get_ref<json::array_t&>(), [](const json& def) {
+            return def.at("function").at("name") == "editor_replace_selection" ||
+                   def.at("function").at("name") == "browser_eval";
         });
     params["desktopMcpTools"] = catalog;
     if (remote_.load() && remote_config_ == params) return;
@@ -576,22 +581,201 @@ void ChatController::ensure_remote(const std::string& display) {
                 if (name=="web_search") return workbench::run_search(args);
                 if (name=="brain") {
                     auto action = args.value("action","");
-                    if (read_only && action!="list" && action!="read" && action!="search" && action!="backlinks")
+                    if (read_only && action != "list" && action != "read" && action != "search" &&
+                        action != "backlinks" && action != "stats" && action != "tags" &&
+                        action != "related" && action != "recent" && action != "duplicates" &&
+                        action != "read_many" && action != "links")
                         return {{"error","Read-only access"}};
-                    return workbench::run_brain(args);
+                    auto request = args;
+                    if (args.value("project", "") == "current") {
+                        auto* digest =
+                            g_compute_checksum_for_string(G_CHECKSUM_SHA256, workspace.c_str(), -1);
+                        request["project"] = std::string(digest, 24);
+                        g_free(digest);
+                    }
+                    return workbench::run_brain(request);
+                }
+                if (name == "web_fetch_many") {
+                    if (std::ranges::find(blocked, "web_fetch") != blocked.end())
+                        return {{"error", "Fetch disabled"}};
+                    auto urls = args.value("urls", json::array());
+                    if (!urls.is_array() || urls.empty() || urls.size() > 6)
+                        return {{"error", "Supply 1 to 6 URLs"}};
+                    json pages = json::array();
+                    for (const auto& url : urls) {
+                        if (tool_stop_.stop_requested())
+                            return {{"error", "Cancelled"}};
+                        auto request = args;
+                        request["url"] = url;
+                        auto page = WebFetchTool::run(request);
+                        page["url"] = url;
+                        pages.push_back(std::move(page));
+                    }
+                    return {{"pages", pages}};
                 }
                 if (name == "web_fetch") return WebFetchTool::run(args);
                 auto action = workbench::desktop_action(name);
                 if (name == "app_ui_control" || action) {
                     if (std::ranges::find(blocked,"app_ui_control")!=blocked.end())
                         return {{"error","Desktop control disabled"}};
-                    if (name=="workspace_info") return {{"cwd",workspace}};
                     const auto cmd = action ? std::string(action->command) : args.value("command","");
                     json values = action ? args : args.value("args",json::object());
                     if (!values.is_object()) return {{"error","Expected an argument object"}};
                     for (const auto &alias : workbench::desktop_actions())
                         if (cmd==alias.command && std::ranges::find(blocked,alias.name)!=blocked.end())
                             return {{"error","Tool disabled"}};
+                    auto& settings = workbench::SettingsStore::instance();
+                    bool layout = settings.get_bool("desktop.allow_layout", false) && !read_only;
+                    auto permitted = [&](std::string_view key) {
+                        if ((key == "editor.diff" || key == "editor.diagnostics") &&
+                            std::ranges::find(blocked, "editor_read") != blocked.end())
+                            return false;
+                        if (key == "browser.wait" &&
+                            std::ranges::find(blocked, "browser_snapshot") != blocked.end())
+                            return false;
+                        if (key.starts_with("terminal.") && engine_ != "icarus")
+                            return false;
+                        if ((key.starts_with("panel.") || key.starts_with("sizer.") ||
+                             key == "layout.restore") &&
+                            !layout)
+                            return false;
+                        if (read_only && (key == "editor.replace_selection" || key == "browser.eval" ||
+                                          key == "browser.upload" || key == "layout.lock"))
+                            return false;
+                        for (auto& alias : workbench::desktop_actions())
+                            if (alias.command == key &&
+                                std::ranges::find(blocked, alias.name) != blocked.end())
+                                return false;
+                        return key.starts_with("terminal.") || key.starts_with("browser.") ||
+                               key.starts_with("layout.") || key.starts_with("panel.") ||
+                               key.starts_with("sizer.") ||
+                               (key.starts_with("editor.") && key != "editor.documents") ||
+                               key == "app.geometry" || key == "app.commands" ||
+                               key == "app.capabilities" || key == "workspace.info";
+                    };
+                    if (!permitted(cmd))
+                        return {{"error", "Command unavailable or locked"}, {"code", "permission_denied"}};
+                    auto invoke = [&](std::string_view command, const json& options) {
+                        return AppUiTool::run({{"command", command}, {"args", options}},
+                                              tool_stop_.get_token());
+                    };
+                    json permissions = {
+                        {"read_only", read_only},
+                        {"allow_layout", layout},
+                        {"sandbox", remote_config_.value("sandbox", "")},
+                        {"approval_policy", remote_config_.value("approvalPolicy", "")},
+                        {"auto_approve", engine_ == "icarus" ? remote_config_.value("autoApprove", false)
+                                         : engine_ == "kimi"
+                                             ? remote_config_.value("permissionMode", "") == "yolo"
+                                             : remote_config_.value("approvalPolicy", "") == "never"}};
+                    if (cmd == "app.commands" || cmd == "app.capabilities") {
+                        auto commands = invoke("app.commands", json::object());
+                        if (commands.contains("error"))
+                            return commands;
+                        for (auto it = commands.begin(); it != commands.end();)
+                            if (!permitted(it.key()))
+                                it = commands.erase(it);
+                            else
+                                ++it;
+                        for (auto& alias : workbench::desktop_actions())
+                            if (permitted(alias.command))
+                                commands[alias.command] = alias.description;
+                        if (!permitted("app.capabilities"))
+                            commands.erase("app.capabilities");
+                        if (permitted("layout.lock"))
+                            commands["layout.lock"] =
+                                "Disable agent layout changes. Only the user can re-enable.";
+                        if (cmd == "app.commands")
+                            return commands;
+                        auto tools = json::array();
+                        for (const auto& def : remote_config_.at("desktopMcpTools")) {
+                            auto tool = def.at("function").value("name", "");
+                            if (std::ranges::find(blocked, tool) == blocked.end())
+                                tools.push_back(tool);
+                        }
+                        return {{"tools", tools},       {"version", MONKEYBYTE_VERSION},
+                                {"engine", engine_},    {"protocol", "2025-06-18"},
+                                {"catalog_version", 2}, {"permissions", permissions},
+                                {"commands", commands}};
+                    }
+                    if (cmd == "layout.lock") {
+                        settings.set_bool("desktop.allow_layout", false);
+                        return {{"locked", true}};
+                    }
+                    if (cmd == "workspace.info") {
+                        json out = {{"cwd", workspace}};
+                        auto include = values.value("include", std::vector<std::string>{});
+                        auto wants = [&](std::string_view field) {
+                            return std::ranges::find(include, "all") != include.end() ||
+                                   std::ranges::find(include, field) != include.end();
+                        };
+                        if (wants("project")) {
+                            auto root = std::filesystem::path(workspace);
+                            out["name"] = root.filename().string();
+                            if (auto type = services_.project_types.detect(workspace))
+                                out["project_type"] = type->id;
+                            out["has_agents_md"] = std::filesystem::exists(root / "AGENTS.md");
+                            out["has_plan_md"] = std::filesystem::exists(root / "plan.md");
+                            for (auto [file, system] : {std::pair{"CMakeLists.txt", "cmake"},
+                                                        {"Makefile", "make"},
+                                                        {"Cargo.toml", "cargo"},
+                                                        {"package.json", "npm"}})
+                                if (std::filesystem::exists(root / file)) {
+                                    out["build_system"] = system;
+                                    break;
+                                }
+                            out["monkeybyte_version"] = MONKEYBYTE_VERSION;
+                            out["engine"] = engine_;
+                        }
+                        if (wants("git"))
+                            out["git"] = desktop::git_status(workspace);
+                        if (wants("permissions"))
+                            out["permissions"] = permissions;
+                        if (wants("editor") && permitted("editor.list") && permitted("editor.info"))
+                            out["editor"] =
+                                invoke("editor.documents", {{"root", workspace}, {"list", true}});
+                        return out;
+                    }
+                    if (cmd == "editor.info" || cmd == "editor.list" || cmd == "editor.read" ||
+                        cmd == "editor.diff" || cmd == "editor.diagnostics") {
+                        bool full = cmd == "editor.diff" || cmd == "editor.diagnostics";
+                        if (full && !permitted("editor.read"))
+                            return {{"error", "Buffer access disabled"}};
+                        auto doc =
+                            invoke("editor.documents",
+                                   {{"root", workspace},
+                                    {"list", cmd == "editor.list"},
+                                    {"read", full || cmd == "editor.read"},
+                                    {"path", values.value("path", "")},
+                                    {"offset", full ? 0 : values.value("offset", 0)},
+                                    {"max_bytes", full ? 1000000 : values.value("max_bytes", 64000)}});
+                        if (!full || doc.contains("error"))
+                            return doc;
+                        if (doc.value("truncated", false))
+                            return {{"error", "Buffer exceeds 1 MB"}};
+                        if (cmd == "editor.diagnostics")
+                            return desktop::diagnostics(doc);
+                        return desktop::compare(workspace, doc, values.value("base", "disk") == "git");
+                    }
+                    if (cmd == "browser.close" && values.contains("tab"))
+                        values["url"] = values.at("tab");
+                    if (cmd == "browser.wait") {
+                        if (!permitted("browser.snapshot"))
+                            return {{"error", "Snapshot disabled"}};
+                        values["probe"] = true;
+                        auto until = std::chrono::steady_clock::now() +
+                                     std::chrono::milliseconds(
+                                         std::clamp(values.value("timeout_ms", 5000), 1, 30000));
+                        do {
+                            auto result = invoke("browser.snapshot", values);
+                            if (result.contains("error") || result.value("ready", false))
+                                return result;
+                            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        } while (std::chrono::steady_clock::now() < until && !tool_stop_.stop_requested());
+                        return {{"error", "Wait expired"}, {"code", "timeout"}};
+                    }
+                    if (cmd.starts_with("layout."))
+                        return invoke(cmd, values);
                     if (cmd=="editor.open" || cmd=="editor.open_as" || cmd=="browser.upload") {
                         namespace fs=std::filesystem;
                         std::error_code ec;
