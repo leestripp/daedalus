@@ -1,35 +1,5 @@
 #pragma once
-#include <expected>
-#include <functional>
-#include <memory>
-#include <nlohmann/json.hpp>
-#include <string>
-
+#include <workbench/AppSession.h>
 namespace daedalus {
-// One owner drives open/turn. Controls may be posted from the UI thread.
-// All callbacks run on the driver except pending (reader thread).
-class AppSession {
-  public:
-    using Json = nlohmann::json;
-    using Result = std::expected<Json, std::string>;
-    struct Callbacks {
-        std::function<void(const std::string &, const Json &)> event;
-        std::function<bool(const std::string &)> approve;
-        std::function<void()> pending;
-        std::function<bool()> interrupted;
-        std::function<Json(const std::string &, const Json &)> host_tool;
-    };
-    explicit AppSession(Callbacks callbacks);
-    ~AppSession();
-    Result open(bool codex, Json params);
-    Result turn(std::string text, bool compress = false, const std::string &effort = {});
-    void interrupt();
-    bool steer(std::string text);
-    static Result models(bool codex);
-    static Result read_codex_thread(const std::string &id, const std::string &workspace);
-
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
-} // namespace daedalus
+using workbench::AppSession;
+}

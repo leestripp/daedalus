@@ -44,7 +44,7 @@
  * this class — keeps the library free of stderr writes (see Agent.md
  * §Phase 5.1, no-stdio-in-library rule).
  */
-#include "daedalus/paths.h"
+#include "workbench/paths.h"
 
 #include <cstdlib>
 #include <mutex>
@@ -52,7 +52,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace daedalus {
+namespace workbench {
 
 namespace {
 
@@ -317,4 +317,4 @@ void Paths::set_override( std::shared_ptr<Paths> p ) noexcept
 	mutable_singleton() = p ? std::move( p ) : Paths::make_default();
 }
 
-}  // namespace daedalus
+}  // namespace workbench

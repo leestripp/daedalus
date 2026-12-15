@@ -38,7 +38,9 @@ public:
         welcome_.set_vexpand(true);
         auto* hi = Gtk::make_managed<Gtk::Label>("👋 Welcome to MonkeyByte!");
         auto* sub = Gtk::make_managed<Gtk::Label>(
-            "I'm monkey-agent, your AI coding assistant.");
+            "Send a message to the selected CLI.");
+        sub->set_wrap(true);
+        sub->set_justify(Gtk::Justification::CENTER);
         sub->add_css_class("muted");
         welcome_.append(*hi);
         welcome_.append(*sub);

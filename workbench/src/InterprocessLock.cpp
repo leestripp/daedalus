@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSL-1.0
 // src/core/InterprocessLock.cpp
 
-#include "InterprocessLock.h"
+#include <workbench/InterprocessLock.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -13,7 +13,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-namespace daedalus {
+namespace workbench {
 
 namespace {
 
@@ -107,4 +107,4 @@ void InterprocessFileLock::release() noexcept
     locked_ = false;
 }
 
-}  // namespace daedalus
+}  // namespace workbench

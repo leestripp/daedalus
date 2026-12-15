@@ -97,6 +97,8 @@ public:
         int end_col = 0;
     };
     std::optional<Selection> selected_text() const;
+    std::uint64_t revision() const { return revision_; }
+    bool replace_selection(const Selection& expected, std::uint64_t revision, const std::string& text);
 
 private:
     // §6.1 tab state
@@ -162,6 +164,7 @@ private:
     Gtk::Stack body_stack_; // "text" page = view_scroller_; one page per viewer tab
 
     GtkWidget* source_view_ = nullptr;   // GtkSourceView (C API)
+    std::uint64_t revision_ = 0;
     GtkSourceBuffer* source_buffer_ = nullptr;
     GtkSourceSearchContext* search_context_ = nullptr;
     GtkSourceSearchSettings* search_settings_ = nullptr;

@@ -324,8 +324,7 @@ bool ProjectTypeLibrary::write_stamp(const std::string& workspace_dir,
         out = stamp + "\n\n" + content;
     } else {
         out = stamp + "\n\n# Project\n\n"
-              "_Describe this project for AI agents here (or run /init in the "
-              "chat panel to generate it)._\n";
+              "_Describe this project for CLI agents here._\n";
     }
 
     std::ofstream ofs(path, std::ios::trunc);

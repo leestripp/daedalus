@@ -3,13 +3,14 @@
 #include "monkeybyte/backend/AgentHistoryLoader.h"
 #include "monkeybyte/ui/chat/ConversationModel.h"
 
-#include <daedalus/AgentSink.h>
-#include <daedalus/AppSession.h>
-#include <daedalus/types/AgentStats.h>
-#include <daedalus/types/HistoryEntry.h>
-#include <daedalus/types/SkillInfo.h>
-#include <daedalus/types/ThinkingLevel.h>
-#include <daedalus/types/ToolInfo.h>
+#include <workbench/types/ApprovalSource.h>
+#include <workbench/types/LogLevel.h>
+#include <workbench/AppSession.h>
+#include <workbench/types/AgentStats.h>
+#include <workbench/types/HistoryEntry.h>
+#include <workbench/types/SkillInfo.h>
+#include <workbench/types/ThinkingLevel.h>
+#include <workbench/types/ToolInfo.h>
 
 #include <atomic>
 #include <deque>
@@ -69,7 +70,7 @@ public:
     // §7.8 — user commands. Idle-only, main-thread accessors; return
     // empty/nullopt when no agent session exists yet.
     bool has_agent() const { return remote_.load() != nullptr; }
-    std::optional<daedalus::AgentStats> stats() const;
+    std::optional<workbench::AgentStats> stats() const;
     // §7.2 — last terminal on_error text of the current/last turn (""
     // when none): the same string the error banner shows. Exposed for the
     // UiControl chat.send hook so a headless caller gets the real cause.
@@ -78,8 +79,8 @@ public:
     // driving-thread-only accessors are off-limits (and the turn may even
     // still be running, on the timeout path).
     std::string last_terminal_error() const;
-    std::vector<daedalus::ToolInfo> tools() const;
-    std::vector<daedalus::SkillInfo> skills() const;
+    std::vector<workbench::ToolInfo> tools() const;
+    std::vector<workbench::SkillInfo> skills() const;
     std::vector<std::string> mcp_servers() const;
     // §ProviderPlugins — name of the provider plugin the running session
     // resolved to ("" when no agent exists yet).
@@ -88,7 +89,7 @@ public:
     // §ThinkingLevel — host-selected thinking level (chat header dropdown).
     // Passed to Icarus on the next session configuration. Updated on
     // every build so a fresh session keeps the selection.
-    void set_thinking_level(daedalus::ThinkingLevel level);
+    void set_thinking_level(workbench::ThinkingLevel level);
 
     // §MSG-HEADERS (2026-10-04) — origin stamped on every interactive
     // user message ("user:<login>"). Exposed so the panel can label the
@@ -147,7 +148,7 @@ public:
     sigc::signal<void(std::size_t, std::size_t)> compacted;
     // §8 — live agent stats for the status bar: emitted from sink callbacks
     // (tool results, state changes) and at turn end; zeroed on clear().
-    sigc::signal<void(daedalus::AgentStats)> stats_changed;
+    sigc::signal<void(workbench::AgentStats)> stats_changed;
 
 private:
     friend class PanelSink;
@@ -157,23 +158,23 @@ private:
     // Remove daedalus's persisted session for `root` (messages.json +
     // .tmp/.crash mirrors + SQLite mirror row) via daedalus's public
     // resolve_agent_dir / SettingsStore::delete_messages_json.
-    static void wipe_agent_session(const std::filesystem::path& root);
+    void wipe_agent_session(const std::filesystem::path& root);
 
     AppServices& services_;
     std::shared_ptr<PanelSink> sink_;
     mutable std::mutex snapshot_mutex_;
-    std::optional<daedalus::AgentStats> stats_;
-    std::vector<daedalus::ToolInfo> tools_;
-    std::vector<daedalus::SkillInfo> skills_;
+    std::optional<workbench::AgentStats> stats_;
+    std::vector<workbench::ToolInfo> tools_;
+    std::vector<workbench::SkillInfo> skills_;
     std::vector<std::string> servers_;
     std::string plugin_;
     bool compress_pending_ = false;
     std::string engine_ = "icarus";
-    std::atomic<std::shared_ptr<daedalus::AppSession>> remote_;
+    std::atomic<std::shared_ptr<workbench::AppSession>> remote_;
     std::atomic<bool> remote_pending_{false};
     nlohmann::json remote_config_;
     bool streamed_ = false;
-    std::string codex_thread_;
+    std::string external_thread_;
     void ensure_remote(const std::string& display);
     std::string remote_turn(const std::string& text, bool compress);
     AgentHistoryLoader history_loader_;
@@ -182,7 +183,7 @@ private:
 
     std::string active_model_display_;
     std::string active_workspace_;
-    std::atomic<daedalus::ThinkingLevel> thinking_level_{daedalus::ThinkingLevel::Default};
+    std::atomic<workbench::ThinkingLevel> thinking_level_{workbench::ThinkingLevel::Default};
 
     ApprovalHandler approval_handler_;
     std::function<std::string()> context_provider_;

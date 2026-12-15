@@ -1,7 +1,7 @@
 #include "monkeybyte/backend/AgentHistoryLoader.h"
 
-#include <daedalus/Agent.h>
-#include <daedalus/AppSession.h>
+
+#include <workbench/AppSession.h>
 
 #include <exception>
 #include <thread>
@@ -17,20 +17,36 @@ AgentHistoryLoader::~AgentHistoryLoader() {
 }
 
 void AgentHistoryLoader::restore(const std::filesystem::path& workspace,
-                                 Callback callback, std::string codex_thread) {
+                                 Callback callback, std::string thread_id, std::string engine) {
     const auto generation =
         state_->generation.fetch_add(1, std::memory_order_acq_rel) + 1;
     try {
         std::thread(
-            [state = state_, generation, workspace, codex_thread,
+            [state = state_, generation, workspace, thread_id, engine,
              callback = std::move(callback)]() mutable {
                 Snapshot snapshot;
                 std::string error;
                 try {
-                    if (codex_thread.empty()) {
-                        snapshot = daedalus::Agent::read_history_snapshot(workspace);
+                    if (thread_id.empty()) {
+                        auto history = workbench::AppSession::icarus_request("icarus/history",{{"cwd",workspace.string()}});
+                        if (!history) error = history.error();
+                        else for (auto &row : history->at("entries"))
+                            snapshot.push_back({row.at("role"),row.at("content"),row.at("source"),row.at("received_at")});
+                    } else if (engine == "kimi") {
+                        workbench::AppSession::Callbacks callbacks{};
+                        callbacks.event = [&](const std::string& name, const nlohmann::json& row) {
+                            if (name != "history/message") return;
+                            auto role = row.at("role").get<std::string>();
+                            if (snapshot.empty() || snapshot.back().role != role)
+                                snapshot.push_back({role, {}, role == "user" ? "user" : "kimi", {}});
+                            snapshot.back().content += row.at("text").get<std::string>();
+                        };
+                        workbench::AppSession session(std::move(callbacks));
+                        auto history = session.open_cli(engine, {{"cwd", std::filesystem::canonical(workspace).string()},
+                                                                 {"threadId", thread_id}});
+                        if (!history) error = history.error();
                     } else {
-                        auto history = daedalus::AppSession::read_codex_thread(codex_thread,workspace.string());
+                        auto history = workbench::AppSession::read_codex_thread(thread_id,workspace.string());
                         if (!history) error = history.error();
                         else for (const auto& turn : history->at("turns")) {
                             for (const auto& item : turn.at("items")) {

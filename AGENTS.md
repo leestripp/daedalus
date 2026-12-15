@@ -24,6 +24,7 @@ the archived GitLab repos and local backups.
 ├── CMakeLists.txt     ← superbuild root (add_subdirectory of all three)
 ├── daedalus/          ← the static library (libdaedalus.a), demos, docs, tests
 ├── icarus/            ← CLI host (REPL + A2A server)
+├── workbench/         ← independent desktop services, storage and CLI transport
 ├── monkeybyte/        ← GTK4/gtkmm desktop host
 ├── plan.md            ← consolidated active plans + DONE history
 └── AGENTS.md          ← this file
@@ -37,13 +38,18 @@ tags version the whole monorepo (see Versioning below).
 ```text
 MonkeyByte AgentPanel → ChatController → AppSession → icarus app-server → Daedalus Agent
                                                    ↘ codex app-server  → Codex loop
+                                                   ↘ kimi acp → Kimi Code
 Icarus REPL → native Daedalus Agent or AppSession → codex app-server
 Icarus --a2a-agent → separate A2A HTTP handler
 ```
 
-§Router (2026-12-14). Both binaries still link libdaedalus.a. Only Icarus
-constructs the native agent for desktop chat. MonkeyByte uses shared
-settings, history snapshots, provider metadata and the app-server client.
+§CLI (2026-12-15). Desktop chat is CLI-only. Add engines through the
+[CLI driver contract](monkeybyte/docs/design.md#cli-agent-plugins).
+**Icarus alone links Daedalus among the two applications.** MonkeyByte
+must build without Daedalus headers, targets, agent callbacks or a fallback
+loop. It supplies the canonical workspace, editor, browser, Second Brain,
+web search and vault broker. Keep reusable storage and CLI transport in
+`workbench/`. Existing XDG paths retain their names for data compatibility.
 Keep GTK tools in the desktop process. Use the private JSONL channel for
 requests, streaming events and decisions. Never invoke a second agent loop,
 scrape terminal output, or use the A2A daemon as an interactive approval path.
@@ -58,14 +64,12 @@ is active, the occurrence is dropped permanently instead of queued; recurring
 tasks wait for their next slot, preventing unbounded stale-prompt backlogs.
 See `daedalus/docs/tools.md` and `daedalus/docs/storage.md`.
 
-## How the hosts consume daedalus (dual-mode)
+## Build boundaries
 
-Each host's CMake works in **two modes**, selected automatically:
-
-| Mode | Trigger | Behaviour |
-|------|---------|-----------|
-| **In-tree** (default here) | root superbuild `add_subdirectory` — `TARGET daedalus` already exists | Hosts link the in-tree `daedalus` target directly; one configure builds everything |
-| **Standalone** | `cmake -S icarus …` / `cmake -S monkeybyte …` on the subdir alone | Host FetchContents this repo from GitLab `main`; the superbuild root detects it is not top-level and builds **only the library** (no GTK/CLI deps leak in) |
+MonkeyByte compiles independent workbench services and links OmniNet directly.
+It never fetches Daedalus. Its standalone configure needs the sibling workbench
+sources. Icarus links the in-tree Daedalus target in the superbuild and fetches
+the monorepo when configured standalone.
 
 To point a standalone host build at a local checkout (e.g. uncommitted
 library changes), use the standard CMake override:
@@ -77,8 +81,7 @@ cmake -S icarus -B /tmp/icarus-build \
 
 **There is no local patching mechanism** for the fetched copy — API
 changes must land in the repo. In the monorepo that just means committing
-both sides together; the superbuild always builds hosts against the
-in-tree library.
+both sides together; Icarus uses the in-tree library.
 
 ### Link targets and runtime entry points
 
@@ -87,7 +90,7 @@ in-tree library.
 | Icarus REPL | `icarus → daedalus` | `icarus/src/main.cpp` drives the agent with `ConsoleAgentSink` |
 | Icarus app server | Same executable | `icarus/src/app_server.cpp` owns the persistent native agent and bidirectional JSONL session |
 | Icarus A2A | Same executable | `icarus/src/a2a_agent.cpp` uses `A2aAgentSink` and the library's A2A server |
-| MonkeyByte | `monkeybyte → monkeybyte_core → daedalus` | `monkeybyte/src/monkeybyte/ui/chat/ChatController.cpp` drives `AppSession` and defines `PanelSink` |
+| MonkeyByte | `monkeybyte → monkeybyte_core + workbench sources` | `monkeybyte/src/monkeybyte/ui/chat/ChatController.cpp` drives `AppSession` and marshals child events to GTK |
 
 Follow `submit_user_message()` and `run_one_turn()` through
 `daedalus/src/library/Agent.cpp` into `AgentImpl.cpp`. Keep shared turn
@@ -107,14 +110,14 @@ and A2A behaviour in Daedalus.
 
 - The root and library share `daedalus/cmake/FetchOmniNet.cmake`, which tracks
   `main`. `daedalus/CMakeLists.txt` populates it once and links the static
-  `OmniNet` target publicly via `BUILD_INTERFACE`. Both hosts inherit it.
+  `OmniNet` target publicly via `BUILD_INTERFACE`. Icarus inherits it. MonkeyByte links OmniNet directly.
   Consumers of the installed export must supply OmniNet separately.
 - For HTTP and streaming, start at `daedalus/src/api/HttpSession.cpp`.
   The A2A client uses that wrapper. The A2A server uses OmniNet directly,
   as do MonkeyByte's `backend/WebFetch.cpp` and `http/ControlServer.cpp`
   under `monkeybyte/src/monkeybyte/`.
 - Header changes can affect both hosts even outside networking.
-  `daedalus/include/daedalus/settings.h` includes OmniNet's `<db/Database.h>`.
+  `workbench/include/workbench/settings.h` includes OmniNet's `<db/Database.h>`.
 - To test a separate checkout, configure from the monorepo root with
   `cmake -S . -B build -DOMNINET_LOCAL=/absolute/path/to/omninet`.
   Confirm the “Using local OmniNet” message. An invalid path falls back to
@@ -128,7 +131,7 @@ and A2A behaviour in Daedalus.
 ## Shared runtime state (important)
 
 The two hosts are independent binaries but deliberately share
-daedalus's **user-tier store**:
+the workbench **user-tier store**:
 
 | Path | Shared by | Contents |
 |------|-----------|----------|
@@ -212,8 +215,8 @@ ctest green, no new static-analysis warnings.
 | Change agent-loop behavior, tools, providers, MCP, settings schema, compression | `daedalus/` (then adopt in hosts) |
 | Change terminal UX, slash commands, A2A server | `icarus/` |
 | Change editor UI, panels, chat rendering, browser tabs, desktop packaging | `monkeybyte/` |
-| Add a provider/model/MCP capability | `daedalus/` core — both hosts pick it up through the shared `daedalus.db` |
-| Expose a host-specific capability (UI control, web tools) as an agent tool | the host, via `ToolFactory::register_tool` (replace-by-name since daedalus 0.9.7) |
+| Add a provider/model/MCP capability | `icarus/` and `daedalus/` for local models, `workbench/` for CLI transports |
+| Expose a host-specific capability (UI control, web tools) as an agent tool | Extend MonkeyByte’s session MCP catalog and dispatcher for all CLIs |
 
 ## Key documentation
 
@@ -669,17 +672,9 @@ Other notable features:
 - 31 in-session slash commands (models, providers, skills, tools, todos,
   settings, history, MCP servers, usage stats — see `docs/cli.md`).
 - MCP support — connects to MCP servers for additional tool access.
-- Provider plugins (daedalus §ProviderPlugins) — per-provider behavior
-  (payload shaping, temperature clamps, auth-less local servers, SSE
-  dialects) via built-in `openai`/
-  `openai-compatible`/`minimax`/`moonshot`/
-  `lmstudio` plugins, auto-detected from the provider host or pinned with
-  `/provider-add ... [plugin]` / the settings TUI plugin field.
-- Context caching (daedalus §ContextCache) — server-side prompt cache keys
-  (e.g. Moonshot `prompt_cache_key`) derived from `agent_name`, falling
-  back to a stable per-project `AgentConfig::session_id` that icarus sets
-  in both modes; cache hits surface as `cached=` in `/stats` and a
-  `Cached:` line in `/usage`.
+- Configure Strata, LM Studio and Ollama in Icarus. Use the separate Kimi Code
+  CLI for hosted Kimi and Codex for OpenAI. Icarus reports model-specific
+  reasoning levels via `model/list`. Desktop tools use MCP exclusively.
 - Persistent conversation memory across sessions (SQLite-backed).
 - Streaming output with delta rendering and a thinking spinner.
 - Resize-aware terminal UI (boxed tables, tool-call cards) with
@@ -1073,7 +1068,7 @@ docs/
 
 | Option | Description |
 |--------|-------------|
-| `--model <name>` | Select model (e.g. `minimax-m3`) |
+| `--model <name>` | Select model (e.g. `qwen-local`) |
 | `--model-list` | List configured models and exit |
 | `--discover-models <name>` | Query provider's `/v1/models` endpoint and exit |
 | `--auto` | Auto-approve all tool calls without prompting |
@@ -1294,7 +1289,7 @@ center → Chat panel docked right → Status Bar at the bottom.
   terminal tabs (`ui/TerminalPage`; system packages
   `libwebkitgtk-6.0-dev` + `libmd4c-dev` + `libvte-2.91-gtk4-dev`).
 - **HTTP:** **libcurl** (`ApiClient`, `EventSourceClient`) for the
-  `/api/*` contract; **OmniNet** (bundled via daedalus) for the local
+  `/api/*` contract; **OmniNet** (direct dependency) for the local
   `ControlServer` (127.0.0.1-only UI control endpoint, used for automated
   UI testing; `MONKEYBYTE_CONTROL_PORT` env override, 0 = off; default
   port 17878).
@@ -1304,20 +1299,18 @@ center → Chat panel docked right → Status Bar at the bottom.
 - **Storage:** **SQLite3** — `monkeybyte.db` at
   `$XDG_DATA_HOME/monkeybyte/` (interface settings, system prompts,
   workspace, per-model prompt bindings). Providers and models live in
-  **daedalus's** store (`$XDG_DATA_HOME/daedalus/daedalus.db`): shared
-  `ProviderConfig` (host/key/endpoints + a `plugin` column selecting a
-  daedalus provider plugin — empty = auto-detect from name/host, daedalus
-  §ProviderPlugins; built-ins `openai`,
-  `openai-compatible`, `minimax`, `moonshot`, `lmstudio` — configured once) + `ModelConfig`
+  the shared workbench store (`$XDG_DATA_HOME/daedalus/daedalus.db`): shared
+  `ProviderConfig` (host, endpoints and plugin for Strata, LM Studio or
+  Ollama) and `ModelConfig`
   referencing a provider by name — the registry the agent resolves models
   from. MCP servers live there too, as do agent tuning limits (max
   iterations, tool-result/request/response sizes); the Settings →
-  Providers / Models / MCP Servers / Agent tabs read/write it via
+  CLI Agents / Icarus Models / Icarus MCP / Agent tabs read/write it via
   `backend/ModelBridge` / `backend/McpBridge`
-  (`daedalus::SettingsStore::instance()`). Skill/tool enablement is
+  (`workbench::SettingsStore::instance()`). Skill/tool enablement is
   host policy daedalus does NOT persist — monkeybyte stores the disabled
   lists in monkeybyte.db kv (`agent.disabled_skills`,
-  `agent.disabled_tools`) and seeds `AgentConfig` on every agent build.
+  `agent.disabled_tools`) and passes policy to Icarus at thread start.
   **GSettings** (schema
   `io.github.monkeybyte.*`) as UI cache only (window/sidebar/chat widths,
   editor preferences, theme name, selected model, playback volume, and the
@@ -1329,8 +1322,7 @@ center → Chat panel docked right → Status Bar at the bottom.
   because dconf does not persist in every environment (e.g. containers
   sharing a foreign session bus).
 - **JSON:** nlohmann_json (≥ 3.11).
-- **Agent:** `monkeybyte_core` links the in-tree static `daedalus` target
-  publicly. Only standalone host builds fetch daedalus from GitLab.
+- **Chat:** CLI children only. Never link or fetch Daedalus in MonkeyByte.
 - **Static analysis:** optional `cppcheck` target (`monkeybyte_cppcheck`).
 
 ### Build, run, test
@@ -1342,7 +1334,7 @@ center → Chat panel docked right → Status Bar at the bottom.
 # (dual-mode) but creates a per-component build/ you must clean up yourself.
 # (run.sh auto-detects both build trees; superbuild binaries land in
 # build/icarus/ and build/monkeybyte/).
-cmake -B build -G Ninja        # configure (standalone: fetches daedalus monorepo)
+cmake -B build -G Ninja        # configure (standalone: sibling workbench sources)
 cmake --build build            # build app + unit_tests
 ./run.sh                       # rebuild + run with local GSettings schema
 cd build && ctest --output-on-failure   # run the test suite
@@ -1388,16 +1380,15 @@ src/monkeybyte/
     SettingsStore          SQLite persistence: interface, prompts, search
                            excludes, model→prompt bindings (§10.2)
     ModelBridge            converts the flat UI provider/model structs to/from
-                           daedalus's SettingsStore (providers configured once,
+                           the shared SettingsStore (providers configured once,
                            models reference them by name, §4.5/§10.2); owns the
                            one-time legacy `models` table migration;
                            supported_thinking_levels() queries a model's
-                           thinking-level capabilities via daedalus's
-                           ProviderRegistry without building an agent
+                           local model metadata without building an agent
                            (§ThinkingLevel, chat header dropdown)
     SkillDiscovery         scans the daedalus global skills dir; parses
                            SKILL.md front matter (§4.5 Agent tab)
-    McpBridge              converts the flat UI MCP model to/from daedalus's
+    McpBridge              converts the flat UI MCP model to/from the shared
                            SettingsStore (the registry the agent loads, §10.2);
                            parse_json() imports raw provider JSON
                            ("mcpServers" wrapper / keyed / bare, §5.4)
@@ -1470,7 +1461,7 @@ src/monkeybyte/
     chat/                  AgentPanel, ConversationModel, ConversationView,
                            ChatController (agent state machine §7.6), ChatMessage, ToolCard,
                            Markdown (md → Pango §7.4),
-                           UserCommands (slash-command registry §7.8), AppUiTool,
+                           AppUiTool,
                            WebFetchTool, WebSearchTool (tab-less research, §6)
     dialogs/               WorkspacePickerDialog, NewFolderDialog, ModelEditDialog,
                            ProviderEditDialog, McpServerDialog, McpJsonImportDialog,
@@ -1510,7 +1501,7 @@ re-configure (`CONFIGURE_DEPENDS`).
   exceptions for control flow. An exception escaping a GTK signal
   handler / timeout / idle source / C callback aborts the process, so
   callback bodies that touch throwing code (SQLite via `SettingsStore`,
-  `nlohmann::json` conversions, daedalus calls, `std::filesystem`
+  `nlohmann::json` conversions, CLI calls, `std::filesystem`
   throwing overloads, `set_markup`) are wrapped in `ui_guard("ctx", …)`
   (`ui/UiGuard.h` — catches, logs to `Logger`, degrades to a no-op).
   Use the `error_code` `std::filesystem` overloads in callback code.
@@ -1598,7 +1589,7 @@ re-configure (`CONFIGURE_DEPENDS`).
 - **.deb packaging:** `packages/deb/build-deb.sh` (run from the repo root,
   after a Release build in `build-release/`) stages the CMake install tree,
   derives `Depends:` via `dpkg-shlibdeps` (this is what catches indirect
-  linkages like daedalus's **poppler-cpp** — never hand-write the list),
+  linkages like OmniNet — never hand-write the list),
   and writes `packages/deb/monkeybyte_<ver>_<arch>.deb`. Build the package
   ON an Ubuntu 26.04 host — sonames must match the target distro (the host
   is Ubuntu 26.04 since 2026-08; the old Aerynos build would have produced
@@ -1642,7 +1633,7 @@ re-configure (`CONFIGURE_DEPENDS`).
   agent-controllable terminal tabs; user-opened tabs fail all `terminal.*`
   lookups even if their stable id is guessed. `terminal.send` remains
   registered through `UiControl::register_approved_command`, but its worker
-  approval callback delegates to `daedalus::request_bash_command_approval`.
+  approval callback uses the desktop Bash approval policy.
   That applies Bash auto-approve, session/persisted approval caches, the
   ordinary host approval handler, and remember-approvals behavior. NEVER add a
   separate mandatory terminal dialog or bypass Lee's Bash auto-approve setting;
@@ -1745,30 +1736,17 @@ re-configure (`CONFIGURE_DEPENDS`).
   messages). Bubble close flushes only the segmenter's unspoken remainder.
 
 
-- daedalus's `ToolFactory` is **process-global**; since daedalus 0.9.7
-  `register_tool()` is replace-by-name (plus a new `unregister_tool()`),
-  so re-registering a host tool on agent rebuild no longer duplicates the
-  provider payload. monkeybyte still registers its host tools
-  (`AppUiTool`, `WebFetchTool`) via the private Icarus host-tool bridge. Web search is the core
-  unified failover `web_search` tool, not a separate MonkeyByte search tool.
-- In Codex mode, Clear detaches the workspace thread binding. The Codex
-  transcript remains owned by Codex. In Icarus mode, `/clear` and the 🗑 button (`AgentPanel` clear →
-  `ChatController::clear(true)`) wipe the active workspace's **persisted**
-  message chain via `wipe_agent_session()` (`messages.json` + `.tmp`/`.crash`
-  mirrors + the SQLite mirror row under `<workspace>/.daedalus/daedalus/`).
-  daedalus restores that chain on every agent build (`Messages::load`), so a
-  UI-only clear lets the old conversation silently resume. Workspace changes
-  instead cancel/join the old agent, clear the visible model, and preserve
-  that workspace's persisted session for the next visit. daedalus 0.9.7 (§CRASH-6) fixed
-  `Messages::clear()` to persist, but no public
-  `Agent::clear_messages()` exists yet — the wipe uses the public
-  `resolve_agent_dir` + `SettingsStore::delete_messages_json`. The
-  settings-edit rebuild (`reset_agent` → `clear(false)`) deliberately
-  keeps the persisted chain so the rebuilt agent resumes the visible
-  conversation.
+- Desktop tools are served by MonkeyByte. Icarus, Codex and Kimi Code
+  use the same session-only `monkeybyte` MCP server. No direct desktop tool
+  callbacks. Shared skills belong in `~/.agents/skills/<name>/SKILL.md`.
+  Preserve saved Codex permissions. Unset means Workspace write and Ask when needed.
+  `vault` must never return decrypted fields. Keep all CLI credentials separate.
+- Clear detaches the Codex or Kimi workspace binding. Icarus handles history
+  and clear through `icarus/history` and `icarus/clear`. Workspace changes
+  preserve history. The following queue invariants apply **inside Icarus**.
 - daedalus's `run_one_turn()` drains the **entire pending queue**, joining
   queued texts FIFO (blank-line separated), concatenating images, and merging
-  origins into one dispatch. The host still pairs submissions with driven
+  origins into one dispatch. Icarus pairs submissions with driven
   turns: an idle `submit_user_message()` without `run_one_turn()` remains
   pending. Use `pending_count()` and `on_turn_requested()` for scheduling.
 - **Steer vs Send (§STEER-MESSAGE, 2026-11-19):** Send keeps the normal FIFO
@@ -1777,8 +1755,9 @@ re-configure (`CONFIGURE_DEPENDS`).
   tool-call batch. Never inject inside the per-tool loop or between a
   multi-call assistant and all of its results. The worker's final drain check
   includes `pending_steer_count()`; cancel/error clears uninjected steers.
-- MonkeyByte queues `icarus/compress` after busy work. Icarus calls
-  `Agent::compress_context()` on its worker without a synthetic user message.
+- Keep the desktop composer CLI-neutral. Forward slash-prefixed text unchanged.
+  Retain dictation, input, Steer and Send. Kimi terminal steering is distinct
+  from its ACP 2.8.1 transport, which accepts only one prompt at a time.
 - **Multiple instances:** the app is a NON_UNIQUE GApplication with
   HANDLES_OPEN (`main.cpp`) — several instances run side by side, one per
   workspace; a folder argument opens that workspace (a file path opens its

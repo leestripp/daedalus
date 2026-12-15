@@ -19,14 +19,14 @@
  * remain here for backward compat with code that doesn't want to
  * instantiate a `ProjectPaths`. New code should use `ProjectPaths`.
  */
-#include "daedalus/default_paths.h"
+#include "workbench/default_paths.h"
 
-#include "daedalus/paths.h"
-#include "daedalus/project_paths.h"
+#include "workbench/paths.h"
+#include "workbench/project_paths.h"
 
 #include <regex>
 
-namespace daedalus {
+namespace workbench {
 
 std::filesystem::path default_daedalus_home()
 {
@@ -79,4 +79,4 @@ std::filesystem::path resolve_agent_dir(
 	return pp.agent_dir();
 }
 
-}  // namespace daedalus
+}  // namespace workbench

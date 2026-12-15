@@ -1,20 +1,20 @@
 #pragma once
 #include <stop_token>
 
-#include <daedalus/types/BaseTool.h>
+#include <nlohmann/json.hpp>
 
 namespace monkeybyte {
 
-// daedalus host tool exposing the UiControl surface to the in-app agent.
+// MCP adapter for allowed MonkeyByte UiControl actions.
 // The agent can move sizers, switch panels, open files, preview documents,
 // open URLs in browser tabs, navigate and read back the live page text,
 // and read geometry. It also manages persistent agent-owned terminal tabs;
 // terminal input follows the desktop Icarus approval policy.
-class AppUiTool : public daedalus::BaseTool {
+class AppUiTool {
 public:
-    std::string get_name() const override { return "app_ui_control"; }
+    static std::string get_name() { return "app_ui_control"; }
 
-    std::string get_description() const override {
+    static std::string get_description() {
         return "Control the MonkeyByte application UI: move panel sizers, "
                "switch sidebar panels, set panel widths, open files in the "
                "editor, open markdown/HTML previews of workspace files, open "
@@ -26,8 +26,8 @@ public:
                "captured console/page errors (browser.console) for "
                "debugging, and list/select responsive device viewport "
                "presets (browser.device) for layout testing; read the "
-               "current editor text selection, and read window geometry. "
-               "Manage persistent agent-owned terminals with "
+               "current editor text selection, replace it with editor.replace_selection (pass the returned path, revision and range with new text; unsaved), and read window geometry. "
+               "Icarus only: manage persistent agent-owned terminals with "
                "terminal.list/open/read/screenshot/close/send. terminal.send "
                "uses the same auto-approve setting and desktop approval "
                "prompt as execute_bash. User-opened terminals cannot be "
@@ -37,7 +37,7 @@ public:
                "and accept an optional {tab: url} arg to target one.";
     }
 
-    nlohmann::json get_definition() const override {
+    static nlohmann::json get_definition() {
         nlohmann::json properties;
         properties["command"] = {
             {"type", "string"},
@@ -47,7 +47,7 @@ public:
              "browser.navigate | browser.read | browser.eval | "
              "browser.links | browser.console | browser.upload | "
              "browser.device | browser.list | browser.close | "
-             "editor.selection | terminal.list | terminal.open | "
+             "editor.selection | editor.replace_selection | terminal.list | terminal.open | "
              "terminal.read | terminal.screenshot | terminal.close | "
              "terminal.send | app.geometry | app.commands"},
         };
@@ -83,8 +83,6 @@ public:
         };
     }
 
-    nlohmann::json execute(const nlohmann::json& args,
-                           daedalus::HostToolContext&) override { return run(args); }
     static nlohmann::json run(const nlohmann::json& args, std::stop_token stop = {});
 };
 

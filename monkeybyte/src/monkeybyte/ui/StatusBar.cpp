@@ -29,8 +29,8 @@ std::string commit_count(unsigned int count) {
 
 } // namespace
 
-std::string format_cache_status(const daedalus::AgentStats& stats) {
-    using Status = daedalus::AgentStats::CacheStatus;
+std::string format_cache_status(const workbench::AgentStats& stats) {
+    using Status = workbench::AgentStats::CacheStatus;
     if (stats.cache_status == Status::Unavailable) return "cached —";
     if (stats.cache_status == Status::HitOnly && stats.cached_tokens <= 0) return {};
     std::string text = "cached " + kformat(stats.cached_tokens) + "/" + kformat(stats.prompt_tokens);
@@ -111,7 +111,7 @@ void StatusBar::set_model(const std::string& model) {
     refresh_model_label();
 }
 
-void StatusBar::set_agent_stats(const daedalus::AgentStats& stats) {
+void StatusBar::set_agent_stats(const workbench::AgentStats& stats) {
     stats_ = stats;
     refresh_model_label();
 }

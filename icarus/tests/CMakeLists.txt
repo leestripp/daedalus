@@ -30,6 +30,7 @@ FetchContent_MakeAvailable(doctest)
 set(ICARUS_TEST_INCLUDES
     ${icarus_SOURCE_DIR}/src
     ${DAEDALUS_SRC_DIR}/include
+    ${DAEDALUS_SRC_DIR}/../workbench/include
     ${DAEDALUS_SRC_DIR}/demos/common
     ${DAEDALUS_DEP_INCLUDES}
     ${PNG_INCLUDE_DIRS}

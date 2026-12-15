@@ -42,25 +42,17 @@ find_package(nlohmann_json 3.11 REQUIRED)
 
 find_program(CPPCHECK cppcheck)
 
-# --- daedalus agent library (chat backend) ---
-# §Monorepo (2026-09-24): dual-mode. In-tree the superbuild root already
-# added daedalus/ — use the target directly. Standalone (cmake -S
-# monkeybyte) fetches the daedalus monorepo from GitLab; its superbuild
-# root builds only the library when it is not the top-level project.
-# NEVER patch the fetched copy under build/_deps - fix upstream instead.
-if(NOT TARGET daedalus)
+# Desktop frontend. No agent library or provider runtime dependency.
+find_package(OpenSSL REQUIRED)
+if(NOT TARGET OmniNet)
   include(FetchContent)
-  set(DAEDALUS_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
-  set(DAEDALUS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(
-    daedalus
-    GIT_REPOSITORY https://gitlab.com/leestripp/daedalus.git
-    GIT_TAG        main
-    # embedded dependency: build it, but don't install its libs/headers/tools
-    EXCLUDE_FROM_ALL
-  )
-  FetchContent_MakeAvailable(daedalus)
+  if(EXISTS "${OMNINET_LOCAL}/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_OMNINET "${OMNINET_LOCAL}")
+  endif()
+  FetchContent_Declare(OmniNet GIT_REPOSITORY https://gitlab.com/leestripp/omninet.git GIT_TAG main EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(OmniNet)
 endif()
+include(../workbench/sources.cmake)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
@@ -68,15 +60,15 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 file(GLOB_RECURSE MONKEYBYTE_CORE_SOURCES CONFIGURE_DEPENDS src/monkeybyte/*.cpp)
 list(REMOVE_ITEM MONKEYBYTE_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/monkeybyte/main.cpp)
 if(MONKEYBYTE_CORE_SOURCES)
-  add_library(monkeybyte_core STATIC ${MONKEYBYTE_CORE_SOURCES})
-  target_include_directories(monkeybyte_core PUBLIC src)
+  add_library(monkeybyte_core STATIC ${MONKEYBYTE_CORE_SOURCES} ${WORKBENCH_SOURCES})
+  target_include_directories(monkeybyte_core PUBLIC src ../workbench/include)
   target_compile_definitions(monkeybyte_core PUBLIC MONKEYBYTE_VERSION="${MONKEYBYTE_APP_VERSION}")
   target_link_libraries(monkeybyte_core PUBLIC
     PkgConfig::GTKMM PkgConfig::SOURCEVIEW PkgConfig::CURL PkgConfig::SQLITE3
     PkgConfig::PIPEWIRE
     PkgConfig::WEBKIT PkgConfig::VTE PkgConfig::MD4C md4c-html
     nlohmann_json::nlohmann_json
-    daedalus)
+    OmniNet OpenSSL::Crypto OpenSSL::SSL)
   set(MONKEYBYTE_CORE_LIB monkeybyte_core)
 else()
   set(MONKEYBYTE_CORE_LIB "")
@@ -158,6 +150,14 @@ if(XVFB_EXECUTABLE)
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
             $<TARGET_FILE:conversation_view_tests>)
   set_tests_properties(conversation_view_tests PROPERTIES LABELS app TIMEOUT 60)
+
+  find_package(Python3 3.11 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND AND TARGET icarus)
+    add_test(NAME cli_desktop_tests COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_desktop.py
+        $<TARGET_FILE:monkeybyte> ${CMAKE_BINARY_DIR}/gschemas $<TARGET_FILE:icarus>)
+    set_tests_properties(cli_desktop_tests PROPERTIES LABELS app TIMEOUT 75)
+  endif()
 
   add_executable(terminal_tests tests/terminal_tests.cpp)
   target_link_libraries(terminal_tests PRIVATE ${MONKEYBYTE_CORE_LIB})

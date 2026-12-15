@@ -25,7 +25,7 @@ the returned thread.id as threadId and turn.id for controls.
   separate, narrower contract.
 - thread/start restores the workspace's native Daedalus session. Optional
   settings include thinking, mcp, disabledTools, disabledSkills, systemPrompt,
-  source and hostTools. Credentials stay in the local Daedalus settings store.
+  source and `desktopMcpSocket`. Credentials stay in the local Daedalus settings store.
   Recreate the child to change configuration. Keep only one owner per project.
 - turn/start acknowledges an in-progress turn. Consume item/agentMessage/delta,
   item/started, icarus/progress, item/completed, error, icarus/state and
@@ -40,8 +40,14 @@ the returned thread.id as threadId and turn.id for controls.
   item/commandExecution/requestApproval, ask the user and return
   `{"id":71,"result":{"decision":"decline"}}` with the actual request ID.
   Only an explicit accept authorizes execution. autoApprove defaults to false.
-  Icarus can request icarus/hostTool for app_ui_control and web_fetch when
-  advertised by the parent. Reply with the tool result object as result.
+- MonkeyByte supplies a private socket path. Icarus launches the parent executable
+  as a headless stdio MCP relay and registers `monkeybyte` for this session only.
+  Check `icarus/catalog` and `mcp_status`. Disabling additional MCP servers
+  leaves the desktop server enabled. Native vault, brain and web tools are
+  disabled in this mode. Standalone clients can still use the legacy host
+  callback protocol. MonkeyByte uses MCP exclusively.
+- `model/list` advertises `supportedReasoningEfforts` per model. Omit
+  `thinking` for the default. Unsupported levels are rejected.
 - EOF cancels work. On unexpected exit check the workspace before retrying.
   Clients must never automatically replay an uncertain command.
 
@@ -59,3 +65,11 @@ This is a text REPL. It supports Ctrl+C during a turn and /quit or /exit.
 It requests workspace-write and on-request approvals. Noninteractive stdin
 denies approvals. The native Icarus REPL and A2A server retain their own
 commands and policies. See the [Codex integration notes](../../daedalus/docs/codex-app-server.md).
+
+## Frontend boundary
+
+Only Icarus links Daedalus. MonkeyByte supplies the workspace and brokers
+desktop tools. Before thread/start a short-lived client may call
+`icarus/history` or `icarus/clear` with an absolute cwd, or `icarus/discover`
+with a local provider name. Keep transcript handling and model HTTP calls
+inside Icarus. Codex and Kimi are separate CLI children of MonkeyByte.

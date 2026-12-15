@@ -247,11 +247,8 @@ endif()
 
 set(CORE_SOURCES
 	src/core/FileIO.cpp
-	src/core/InterprocessLock.cpp
 	src/core/SettingsStore.cpp
 	src/core/SkillManager.cpp
-	src/core/Vault.cpp
-	src/core/SecondBrain.cpp
 	src/core/utils.cpp
 	src/core/ImageProcessor.cpp
 	src/core/Subprocess.cpp
@@ -303,7 +300,6 @@ set(TOOLS_SOURCES
 	src/tools/MemoryTool.cpp
 	src/tools/BrainTool.cpp
 	src/tools/WebSearchTool.cpp
-	src/tools/websearch/WebSearchProvider.cpp
 	src/tools/ListToolsTool.cpp
 	src/tools/McpControlTool.cpp
 	src/tools/ReadImageTool.cpp
@@ -317,17 +313,10 @@ set(TOOLS_SOURCES
 set(LIBRARY_PUBLIC_SOURCES
 	src/library/ApprovalBridge.cpp
 	src/library/Agent.cpp
-    src/library/AppSession.cpp
 	src/library/AgentImpl.cpp
 	src/library/AgentSink.cpp
 	src/library/AgentState.cpp
-	src/library/ErrorKind.cpp
-	src/library/ThinkingLevel.cpp
-	src/library/LogLevel.cpp
 	src/library/LibraryToolContext.cpp
-	src/library/default_paths.cpp
-	src/library/paths.cpp           # Plan.md Phase 1: XDG paths singleton
-	src/library/project_paths.cpp   # Plan.md Phase 1: per-project path resolver
 	src/library/model_discovery.cpp # Provider-agnostic /v1/models discovery
 	src/library/a2a/A2aClient.cpp   # A2A (Agent2Agent Protocol) client
 	src/library/a2a/A2aServer.cpp   # A2A (Agent2Agent Protocol) server
@@ -344,7 +333,8 @@ set(ALL_SOURCES
 # ----------------------------------------------------------------------------
 # daedalus library
 # ----------------------------------------------------------------------------
-add_library(daedalus STATIC ${ALL_SOURCES})
+include(../workbench/sources.cmake)
+add_library(daedalus STATIC ${ALL_SOURCES} ${WORKBENCH_SOURCES})
 
 # Expose the git version to the library so demos / tests can query it via
 # daedalus::Agent::library_version(). PUBLIC so it propagates to consumers
@@ -361,6 +351,7 @@ target_compile_features(daedalus PUBLIC cxx_std_23)
 target_include_directories(daedalus
 	PUBLIC
 		$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/../workbench/include>
 		$<INSTALL_INTERFACE:include>
 	PRIVATE
 		${PROJECT_BINARY_DIR}/src
@@ -483,6 +474,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/daedalusConfig.cmake"
         DESTINATION "lib/cmake/daedalus")
 
 # Install the public headers so downstream `find_package(daedalus)` works.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/../workbench/include/workbench" DESTINATION "include")
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/daedalus"
         DESTINATION "include"
         FILES_MATCHING PATTERN "*.h")

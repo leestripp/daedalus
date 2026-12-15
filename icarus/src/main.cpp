@@ -1,3 +1,4 @@
+#include <workbench/CliAgents.h>
 // SPDX-License-Identifier: BSL-1.0
 // src/main.cpp
 //
@@ -346,6 +347,7 @@ static std::string todo_status(const nlohmann::json& result, std::string_view ve
 int run_app_server();
 int run_codex_repl(const CliArgs&);
 int main(int argc, char* argv[]) {
+    workbench::use_local_provider_catalog();
     if (argc == 2 && std::string_view(argv[1]) == "app-server") return run_app_server();
     install_signal_handlers();
 
@@ -812,6 +814,8 @@ int main(int argc, char* argv[]) {
                 if (api_key == "-") api_key.clear();
                 if (name.empty() || host.empty()) {
                     std::cout << "Usage: /provider-add <name> <host> <api_key|-> [plugin]\n";
+                } else if (!workbench::icarus_provider(name,host,plugin)) {
+                    std::cout << "Use a local Strata, Ollama or LM Studio endpoint. Kimi Code and Codex have separate CLIs.\n";
                 } else if (!plugin.empty() &&
                            !daedalus::ProviderRegistry::plugin_for_name(plugin)) {
                     std::cout << "[PROVIDER] Unknown plugin '" << plugin

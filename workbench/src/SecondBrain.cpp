@@ -12,7 +12,7 @@
 //   - All timestamps are UTC via gmtime_r (§MSG-HEADERS-UTC discipline) —
 //     no localtime, no TZ state.
 
-#include "SecondBrain.h"
+#include <workbench/SecondBrain.h>
 
 #include <algorithm>
 #include <atomic>
@@ -33,12 +33,12 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "InterprocessLock.h"
-#include "daedalus/paths.h"
+#include <workbench/InterprocessLock.h>
+#include "workbench/paths.h"
 
 namespace fs = std::filesystem;
 
-namespace daedalus {
+namespace workbench {
 
 namespace {
 
@@ -875,4 +875,4 @@ std::string SecondBrain::now_iso8601()
     return buf;
 }
 
-}  // namespace daedalus
+}  // namespace workbench

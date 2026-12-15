@@ -25,9 +25,9 @@ fallbacks for `--plain` / `--no-unicode`.
 ║  icarus — AI coding agent powered by daedalus                            ║
 ║  Version:       1.4.0                                                 ║
 ╠══════════════════════════════════════════════════════════════════════════╣
-║  Active model: MiniMax-M2.7                                                ║
-║  Model id:     MiniMax-M2.7                                                ║
-║  Base URL:     https://api.minimax.io                                      ║
+║  Active model: qwen-local                                                  ║
+║  Model id:     qwen-local                                                  ║
+║  Base URL:     http://localhost:8080                                       ║
 ║  Chat path:    /v1/chat/completions                                        ║
 ║  Max context:  200000                                                      ║
 ║  Temperature:  0.7                                                         ║
@@ -160,7 +160,7 @@ A one-line status bar anchored to the bottom of the terminal was designed
 for Phase 3:
 
 ```text
-MiniMax-M2.7 · Acting… · tok 12% · iter 3/600 · 2 todos
+qwen-local   · Acting… · tok 12% · iter 3/600 · 2 todos
 ```
 
 - Shows the active model, current agent state, token usage percentage,

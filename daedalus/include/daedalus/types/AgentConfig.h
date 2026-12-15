@@ -143,6 +143,13 @@ struct AgentConfig {
     // system prompt. Useful for sandboxed agents or hosts that don't
     // want external tool integrations.
     bool mcp_enabled = true;
+    // Ephemeral stdio server supplied by a host, independent of stored servers.
+    struct SessionMcp {
+        std::string name;
+        std::string command;
+        std::vector<std::string> args;
+    };
+    std::optional<SessionMcp> session_mcp;
     int  max_agent_iterations = 300;
     std::size_t max_tool_result_size = 100000;
     std::size_t max_request_size  = 4000000;

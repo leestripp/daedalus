@@ -4,7 +4,7 @@
 
 #include "monkeybyte/AppServices.h"
 
-#include <daedalus/settings.h>
+#include <workbench/settings.h>
 
 namespace monkeybyte {
 
@@ -50,7 +50,7 @@ ModelEditDialog::ModelEditDialog(Gtk::Window& parent, AppServices& services,
     auto provider_rows = Gtk::StringList::create({});
     unsigned provider_sel = GTK_INVALID_LIST_POSITION;
     for (const auto& p :
-         model_bridge::list_providers(daedalus::SettingsStore::instance())) {
+         model_bridge::list_providers(workbench::SettingsStore::instance())) {
         provider_rows->append(p.name);
         provider_names_.push_back(p.name);
         if (existing && p.name == existing->provider)
@@ -120,7 +120,7 @@ void ModelEditDialog::on_save() {
     m.is_default = is_default_model_;
     // SQLite write can throw; keep the dialog open on failure.
     ui_guard("ModelEditDialog::on_save", [&] {
-        model_bridge::save_model(daedalus::SettingsStore::instance(), m);
+        model_bridge::save_model(workbench::SettingsStore::instance(), m);
         signal_saved_.emit();
         hide();
     });

@@ -7,7 +7,7 @@
 #include "monkeybyte/backend/VoiceService.h"
 #include "monkeybyte/ui/theme/ThemeManager.h"
 
-#include <daedalus/settings.h>
+#include <workbench/settings.h>
 #include <giomm/settings.h>
 #include <optional>
 #include <string>
@@ -49,7 +49,7 @@ struct AppServices {
             static_cast<float>(chat->get_double("playback-volume")));
         // One-time: move legacy monkeybyte.db model rows into the daedalus
         // provider/model registry (design §10.2). Idempotent.
-        model_bridge::migrate_legacy_models(store, daedalus::SettingsStore::instance());
+        model_bridge::migrate_legacy_models(store, workbench::SettingsStore::instance());
         if (auto ws = store.get("workspace"))
             files.set_workspace(*ws);
         files.set_show_hidden(store.load_interface().show_hidden);

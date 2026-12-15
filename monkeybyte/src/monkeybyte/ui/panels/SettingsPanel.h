@@ -2,8 +2,8 @@
 
 #include "monkeybyte/backend/SettingsStore.h"
 
-#include <daedalus/types/ThinkingLevel.h>
-#include <daedalus/types/ToolInfo.h>
+#include <workbench/types/ThinkingLevel.h>
+#include <workbench/types/ToolInfo.h>
 #include <cstdint>
 #include <functional>
 #include <gtkmm.h>
@@ -34,7 +34,7 @@ public:
     }
     // Text-model thinking changed in Models settings. MainWindow applies it
     // to the live chat only when that same model is currently selected.
-    sigc::signal<void(const std::string&, daedalus::ThinkingLevel)>
+    sigc::signal<void(const std::string&, workbench::ThinkingLevel)>
     signal_text_thinking_level_changed() {
         return signal_text_thinking_level_changed_;
     }
@@ -47,8 +47,10 @@ public:
         return signal_open_file_;
     }
 
+    void refresh_cli_agents();
+    void set_cli_selector(std::function<bool(std::string)> select) { choose_cli_ = std::move(select); }
     void set_tool_list_provider(
-        std::function<std::vector<daedalus::ToolInfo>()> provider) {
+        std::function<std::vector<workbench::ToolInfo>()> provider) {
         tool_list_provider_ = std::move(provider);
     }
 
@@ -57,6 +59,8 @@ public:
     void refresh_models();
 
 private:
+    std::vector<Gtk::Button*> cli_buttons_;
+    std::function<bool(std::string)> choose_cli_;
     enum Tab { Interface = 0, Providers = 1, Models = 2, Workspace = 3, Mcp = 4,
                Agent = 5, WebSearch = 6, ChimpFlow = 7, Search = 8, Paths = 9 };
 
@@ -113,12 +117,12 @@ private:
     Gtk::Box* prompts_list_ = nullptr;
     Gtk::Box* types_list_ = nullptr;
     sigc::signal<void(const std::string&)> signal_open_file_;
-    sigc::signal<void(const std::string&, daedalus::ThinkingLevel)>
+    sigc::signal<void(const std::string&, workbench::ThinkingLevel)>
         signal_text_thinking_level_changed_;
     // MCP tab
     Gtk::Box* mcp_list_ = nullptr;
     // Agent tab
-    std::function<std::vector<daedalus::ToolInfo>()> tool_list_provider_;
+    std::function<std::vector<workbench::ToolInfo>()> tool_list_provider_;
 
     // ChimpFlow tab
     Gtk::Switch* chimpflow_enabled_ = nullptr;
@@ -138,6 +142,7 @@ private:
     bool updating_chimpflow_ = false;
     bool chimpflow_discovery_busy_ = false;
     bool chimpflow_preview_busy_ = false;
+    std::uint64_t catalog_generation_ = 0;
     std::uint64_t chimpflow_discovery_generation_ = 0;
     std::uint64_t chimpflow_preview_generation_ = 0;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);

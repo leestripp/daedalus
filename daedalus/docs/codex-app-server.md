@@ -1,6 +1,6 @@
 # Codex in MonkeyByte and Icarus
 
-MonkeyByte and the Icarus Codex REPL use [AppSession](../include/daedalus/AppSession.h)
+MonkeyByte and the Icarus Codex REPL use [AppSession](../../workbench/include/workbench/AppSession.h)
 to start a private child and exchange newline-delimited JSON over pipes.
 Each conversation has one agent loop.
 
@@ -12,8 +12,8 @@ Each conversation has one agent loop.
 
 The default Icarus REPL and A2A server run Daedalus directly. Strata stays
 on the native route using its OpenAI-compatible chat completions endpoint.
-MonkeyByte still links the library for shared services including settings
-and the app-server client.
+Only Icarus links Daedalus. MonkeyByte uses the independent workbench CLI
+client and brokers desktop services over MCP for all three CLI children.
 
 ## Getting started
 
@@ -23,7 +23,7 @@ in with `codex login`. Run `icarus --engine codex --model-list` to check
 discovery. Select Codex in an idle MonkeyByte panel, choose a model and
 ask it to identify the workspace. No separate daemon is needed.
 
-MonkeyByte starts Codex read-only. Select Workspace write for edits. **Full access** disables the Codex sandbox across workspaces.
+MonkeyByte defaults to Workspace write and honors saved access choices. **Full access** disables the Codex sandbox across workspaces.
 Use it only for trusted projects. Commands inherit the desktop user's file,
 network and display access and can use sudo if the operating system permits it.
 With **Never ask**, commands can run without approval outside the workspace.

@@ -8,13 +8,13 @@
  * `src/library/default_paths.cpp` so all per-project path
  * resolution lives in one place.
  */
-#include "daedalus/project_paths.h"
+#include "workbench/project_paths.h"
 
-#include "daedalus/default_paths.h"  // is_valid_agent_name()
+#include "workbench/default_paths.h"  // is_valid_agent_name()
 
 #include <system_error>
 
-namespace daedalus {
+namespace workbench {
 
 namespace fs = std::filesystem;
 
@@ -156,4 +156,4 @@ std::vector<fs::path> ProjectPaths::skills_search_path( const Paths& paths ) con
 	return out;
 }
 
-}  // namespace daedalus
+}  // namespace workbench

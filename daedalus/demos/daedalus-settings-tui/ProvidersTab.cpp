@@ -1,3 +1,4 @@
+#include <workbench/CliAgents.h>
 // SPDX-License-Identifier: BSL-1.0
 // demos/daedalus-settings-tui/ProvidersTab.cpp
 //
@@ -91,6 +92,11 @@ Component MakeProvidersTab(AppContext& ctx)
     auto save = [&ctx, st, refresh] {
         if (st->f_name.empty()) {
             st->form_error = "name must not be empty";
+            return;
+        }
+        if (workbench::local_provider_catalog() &&
+            !workbench::icarus_provider(st->f_name,st->f_host,st->f_plugin)) {
+            st->form_error = "Choose Strata, Ollama or LM Studio";
             return;
         }
         int timeout = 0;

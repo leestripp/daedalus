@@ -10,35 +10,27 @@ if (($# == 0)); then
     exit 2
 fi
 
-base=$((100 + ($$ % 400)))
-display=""
-for ((offset = 0; offset < 100; ++offset)); do
-    candidate=$((base + offset))
-    if [[ ! -e "/tmp/.X${candidate}-lock" && ! -S "/tmp/.X11-unix/X${candidate}" ]]; then
-        display=$candidate
-        break
-    fi
-done
-if [[ -z "$display" ]]; then
-    echo "run_with_xvfb: no free X display found" >&2
-    exit 1
-fi
-
-log="${TMPDIR:-/tmp}/monkeybyte-xvfb-${display}.$$.log"
-Xvfb ":$display" -screen 0 1024x768x24 -ac -nolisten tcp >"$log" 2>&1 &
+# Let Xvfb reserve the display atomically. Scanning lock files races other
+# GTK test workers when CTest runs several display servers in parallel.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/monkeybyte-xvfb.XXXXXX")
+Xvfb -displayfd 3 -screen 0 1024x768x24 -ac -nolisten tcp \
+    3>"$tmp/display" >"$tmp/log" 2>&1 &
 xvfb_pid=$!
 cleanup() {
     kill "$xvfb_pid" 2>/dev/null || true
     wait "$xvfb_pid" 2>/dev/null || true
-    rm -f "$log"
+    rm -f "$tmp/display" "$tmp/log"
+    rmdir "$tmp"
 }
 trap cleanup EXIT
 
-# Give Xvfb a moment to create its socket; fail early if it died.
-sleep 0.5
-if ! kill -0 "$xvfb_pid" 2>/dev/null; then
-    cat "$log" >&2 || true
-    exit 1
-fi
-
-DISPLAY=":$display" GDK_BACKEND=x11 "$@"
+for ((attempt = 0; attempt < 100; ++attempt)); do
+    if [[ -s "$tmp/display" ]] && read -r display <"$tmp/display" && [[ "$display" =~ ^[0-9]+$ ]]; then
+        DISPLAY=":$display" GDK_BACKEND=x11 "$@"
+        exit $?
+    fi
+    kill -0 "$xvfb_pid" 2>/dev/null || break
+    sleep 0.05
+done
+cat "$tmp/log" >&2
+exit 1

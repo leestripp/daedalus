@@ -1,6 +1,6 @@
 #include "monkeybyte/backend/McpBridge.h"
 
-#include <daedalus/settings.h>
+#include <workbench/settings.h>
 #include <nlohmann/json.hpp>
 
 #include <iterator>
@@ -10,7 +10,7 @@ namespace monkeybyte::mcp_bridge {
 
 namespace {
 
-using DaedalusMcpServer = daedalus::SettingsStore::McpServer;
+using DaedalusMcpServer = workbench::SettingsStore::McpServer;
 
 // Flat display form: "cmd arg1 arg2"; http servers show their endpoint.
 std::string display_command(const DaedalusMcpServer& s) {
@@ -30,7 +30,7 @@ std::string env_to_json(const std::map<std::string, std::string>& env) {
 
 } // namespace
 
-std::vector<McpServer> list(daedalus::SettingsStore& store) {
+std::vector<McpServer> list(workbench::SettingsStore& store) {
     std::vector<McpServer> out;
     for (const auto& s : store.list_mcp_servers()) {
         McpServer m;
@@ -43,7 +43,7 @@ std::vector<McpServer> list(daedalus::SettingsStore& store) {
     return out;
 }
 
-void save(daedalus::SettingsStore& store, const McpServer& s) {
+void save(workbench::SettingsStore& store, const McpServer& s) {
     DaedalusMcpServer d;
     // Preserve fields the UI doesn't model (transport, url, bearer_token,
     // description) when updating an existing server.
@@ -76,7 +76,7 @@ void save(daedalus::SettingsStore& store, const McpServer& s) {
     store.upsert_mcp_server(d);
 }
 
-void remove(daedalus::SettingsStore& store, const std::string& name) {
+void remove(workbench::SettingsStore& store, const std::string& name) {
     store.delete_mcp_server(name);
 }
 

@@ -117,9 +117,6 @@ if(DAEDALUS_BUILD_ICARUS)
 endif()
 if(DAEDALUS_BUILD_MONKEYBYTE)
     add_subdirectory(monkeybyte)
-    if(TARGET icarus)
-        add_dependencies(monkeybyte icarus)
-    endif()
 endif()
 
 # --- test labels --------------------------------------------------------------

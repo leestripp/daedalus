@@ -1,5 +1,8 @@
 # daedalus bug report: user-message queue is not thread-safe
 
+> Historical report for the revision below. MonkeyByte now runs chat through
+> CLI children. See the [current desktop architecture](../design.md#cli-agent-plugins).
+
 **Date:** 2026-09-10
 **daedalus version:** main @ 78318ec (post the message-queue commit)
 **Host:** MonkeyByte (GTK4 AI code editor, daedalus via CMake FetchContent)

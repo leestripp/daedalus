@@ -32,7 +32,6 @@
 #include "monkeybyte/ui/chat/Markdown.h"
 #include "monkeybyte/ui/chat/ScrollPin.h"
 #include "monkeybyte/ui/chat/ToolResultPolicy.h"
-#include "monkeybyte/ui/chat/UserCommands.h"
 
 #include <gdkmm/display.h>
 #include <gtkmm/application.h>
@@ -42,7 +41,7 @@
 #include <giomm/init.h>
 #include <glibmm/init.h>
 
-#include <daedalus/settings.h>
+#include <workbench/settings.h>
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
 
@@ -1094,7 +1093,7 @@ void test_mcp_bridge() {
     fs::remove_all(dir);
     fs::create_directories(dir);
 
-    auto store = daedalus::SettingsStore::for_home(dir);
+    auto store = workbench::SettingsStore::for_home(dir);
 
     monkeybyte::McpServer srv;
     srv.name = "filesystem";
@@ -1234,7 +1233,7 @@ void test_model_bridge() {
     fs::remove_all(dir);
     fs::create_directories(dir);
 
-    auto registry = daedalus::SettingsStore::for_home(dir);
+    auto registry = workbench::SettingsStore::for_home(dir);
     monkeybyte::SettingsStore prompts((dir / "mb.db").string());
 
     // provider CRUD
@@ -1251,10 +1250,10 @@ void test_model_bridge() {
     // §ProviderPlugins — plugin column round-trips; unset stays empty
     // (daedalus auto-detects from name/host).
     check(providers[0].plugin.empty(), "plugin defaults to auto-detect");
-    p.plugin = "minimax";
+    p.plugin = "lmstudio";
     monkeybyte::model_bridge::save_provider(registry, p);
     providers = monkeybyte::model_bridge::list_providers(registry);
-    check(providers.size() == 1 && providers[0].plugin == "minimax",
+    check(providers.size() == 1 && providers[0].plugin == "lmstudio",
           "plugin round-trip");
 
     // model referencing the provider by name
@@ -1280,7 +1279,7 @@ void test_model_bridge() {
               resolved->api_key == "${TEST_KEY}" &&
               resolved->model_id == "Test-Model-1",
           "resolve_model merges provider");
-    check(resolved && resolved->plugin == "minimax",
+    check(resolved && resolved->plugin == "lmstudio",
           "resolve_model carries provider plugin");
 
     // ${ENV_VAR} placeholder resolution (§4.5 env-key badge)
@@ -1387,7 +1386,7 @@ INSERT INTO models VALUES('OldProv','https://api.old','/v1/chat/completions',
 
     const fs::path dhome = dir / "daedalus";
     fs::create_directories(dhome);
-    auto registry = daedalus::SettingsStore::for_home(dhome);
+    auto registry = workbench::SettingsStore::for_home(dhome);
     {
         monkeybyte::SettingsStore legacy(db_path);
         monkeybyte::model_bridge::migrate_legacy_models(legacy, registry);
@@ -1423,12 +1422,12 @@ void test_model_bridge_thinking_levels() {
     using monkeybyte::UiModel;
     using monkeybyte::UiProvider;
     namespace mb = monkeybyte::model_bridge;
-    using daedalus::ThinkingLevel;
+    using workbench::ThinkingLevel;
     const fs::path dir = fs::temp_directory_path() / "monkeybyte_test_mb_thinking";
     fs::remove_all(dir);
     fs::create_directories(dir);
 
-    auto registry = daedalus::SettingsStore::for_home(dir);
+    auto registry = workbench::SettingsStore::for_home(dir);
     monkeybyte::SettingsStore prompts((dir / "mb.db").string());
 
     auto add = [&](const std::string& pname, const std::string& host,
@@ -1457,44 +1456,18 @@ void test_model_bridge_thinking_levels() {
     add("strata", "http://ubuntu-pc:8083", "openai-compatible",
         "qwen3.8-flash-next-iq3_xxs");
 
-    const auto mm = mb::supported_thinking_levels(registry, prompts, "mm - MiniMax-M3");
-    check(mm.size() == 1 && mm[0] == ThinkingLevel::None, "MiniMax-M3 offers None");
-
-    const auto k3 = mb::supported_thinking_levels(registry, prompts, "kimi - kimi-k3");
-    check(k3.size() == 3 && k3[0] == ThinkingLevel::Low &&
-              k3[1] == ThinkingLevel::High && k3[2] == ThinkingLevel::Max,
-          "kimi-k3 offers Low/High/Max");
-
-    // §K3.1: the chat-header dropdown receives Low/High/Max for both
-    // platform and Kimi Code IDs through the unchanged ModelBridge path.
-    for (const char* display : {
-             "kimi31 - kimi-k3.1-pro",
-             "kimi31hs - kimi-k3.1-pro-highspeed",
-             "code31 - k3.1-pro",
-             "code31hs - k3.1-pro-highspeed",
-         }) {
-        const auto levels = mb::supported_thinking_levels(registry, prompts, display);
-        check(levels.size() == 3 && levels[0] == ThinkingLevel::Low &&
-                  levels[1] == ThinkingLevel::High && levels[2] == ThinkingLevel::Max,
-              std::string(display) + " offers Low/High/Max");
-    }
-
-    const auto strata = mb::supported_thinking_levels(
-        registry, prompts, "strata - qwen3.8-flash-next-iq3_xxs");
-    check(strata == std::vector<ThinkingLevel>({ThinkingLevel::None,
-                                                ThinkingLevel::Low,
-                                                ThinkingLevel::High}),
-          "legacy generic Strata row offers None/Low/High");
-
-    check(mb::supported_thinking_levels(registry, prompts, "plain - gpt-x").empty(),
-          "openai-compatible model has no levels");
-    check(mb::supported_thinking_levels(registry, prompts, "nope - nope").empty(),
-          "unknown display yields empty");
-
-    // Explicit plugin hint wins over host auto-detect (daedalus plugin_for_row).
+    auto visible = mb::list_models(registry,prompts);
+    check(visible.size()==2 && registry.list_models().size()==8,
+          "Hosted providers are hidden from Icarus without deleting stored models");
+    auto catalog = nlohmann::json::array({{{"id","strata"},{"levels",{"None","Low","High"}}}});
+    check(mb::catalog_levels(catalog,"strata") == std::vector<ThinkingLevel>(
+        {ThinkingLevel::None,ThinkingLevel::Low,ThinkingLevel::High}), "CLI thinking levels preserved");
+    check(mb::catalog_levels(catalog,"other").empty(),"unknown model has no levels");
+    catalog[0]["levels"]={"High"};
+    check(mb::catalog_levels(catalog,"strata")==std::vector{ThinkingLevel::High},
+          "capability changes come from the CLI");
     add("hint", "https://api.example.com", "minimax", "MiniMax-M3");
-    check(mb::supported_thinking_levels(registry, prompts, "hint - MiniMax-M3").size() == 1,
-          "explicit plugin hint honored");
+    check(mb::list_models(registry,prompts).size()==2,"exclude hosted plugin by explicit hint");
 
     fs::remove_all(dir);
 }
@@ -1617,26 +1590,6 @@ void test_markdown_to_html() {
     check(dark.find("#1e1e2e") != std::string::npos, "dark palette (Mocha)");
     check(MarkdownToHtml::to_document("# T", /*dark=*/false).find("#eff1f5") != std::string::npos,
           "light palette (Latte)");
-}
-
-// ── User commands (§7.8) ────────────────────────────────────────────
-void test_user_commands() {
-    std::cout << "UserCommands\n";
-    using monkeybyte::parse_command;
-    using monkeybyte::looks_like_command;
-    using monkeybyte::user_commands;
-
-    check(user_commands().size() >= 8, "command table populated");
-    check(parse_command("/init").value_or("") == "init", "parses /init");
-    check(parse_command("  /compress  ").value_or("") == "compress",
-          "trims whitespace");
-    check(parse_command("/help").value_or("") == "help", "parses /help");
-    check(!parse_command("hello world"), "plain text is not a command");
-    check(!parse_command("/"), "bare slash is not a command");
-    check(!parse_command("/bogus"), "unknown command rejected");
-    check(!parse_command("/init please"), "commands take no arguments");
-    check(looks_like_command("/bogus"), "unknown slash still looks like command");
-    check(!looks_like_command("hello/world"), "slash mid-text is not a command");
 }
 
 // ── SkillDiscovery (§4.5 Agent tab) ──────────────────────────────────
@@ -2534,7 +2487,7 @@ void test_conversation_model() {
               model.item_at(4)->kind == ConversationKind::Assistant,
           "info notices do not affect counts and assistant summaries stay ordered");
 
-    std::vector<daedalus::HistoryEntry> history;
+    std::vector<workbench::HistoryEntry> history;
     history.push_back({"system", "persistent instructions", "", ""});
     for (int i = 0; i < 3000; ++i) {
         const bool user = i % 2 == 0;
@@ -2601,8 +2554,8 @@ void test_version() {
 }
 
 static void test_cache_status() {
-    using Status = daedalus::AgentStats::CacheStatus;
-    daedalus::AgentStats stats;
+    using Status = workbench::AgentStats::CacheStatus;
+    workbench::AgentStats stats;
     stats.prompt_tokens = 50000;
     check(monkeybyte::format_cache_status(stats).empty(), "Strata hides zero hits");
     stats.cached_tokens = 42000;
@@ -2646,7 +2599,6 @@ int main() {
     test_markdown();
     test_markdown_to_html();
     test_file_icons();
-    test_user_commands();
     test_conversation_model();
     test_chat_drain_policy();
     test_tool_result_policy();

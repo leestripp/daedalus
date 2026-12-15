@@ -1,10 +1,10 @@
 /**
  * @file ErrorKind.cpp
- * @brief Implementation of daedalus::to_string(ErrorKind).
+ * @brief Implementation of workbench::to_string(ErrorKind).
  */
-#include "daedalus/types/ErrorKind.h"
+#include "workbench/types/ErrorKind.h"
 
-namespace daedalus {
+namespace workbench {
 
 const char* to_string(ErrorKind kind) noexcept {
     switch (kind) {
@@ -22,4 +22,4 @@ const char* to_string(ErrorKind kind) noexcept {
     return "Unknown";
 }
 
-}  // namespace daedalus
+}  // namespace workbench

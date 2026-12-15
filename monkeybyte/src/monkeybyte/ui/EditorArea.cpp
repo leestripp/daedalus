@@ -140,6 +140,7 @@ EditorArea::EditorArea(AppServices& services)
     // buffer edits → recompute dirty
     g_signal_connect(source_buffer_, "changed",
                      G_CALLBACK(+[](GtkTextBuffer*, gpointer self) {
+                         ++static_cast<EditorArea*>(self)->revision_;
                          static_cast<EditorArea*>(self)->sync_from_buffer();
                      }),
                      this);
@@ -766,6 +767,24 @@ std::optional<EditorArea::Selection> EditorArea::selected_text() const {
     sel.end_line = gtk_text_iter_get_line(&end);
     sel.end_col = gtk_text_iter_get_line_offset(&end);
     return sel;
+}
+
+bool EditorArea::replace_selection(const Selection& expected, std::uint64_t revision,
+                                   const std::string& text) {
+    auto sel = selected_text();
+    if (!sel || revision != revision_ || sel->path != expected.path ||
+        sel->start_line != expected.start_line || sel->start_col != expected.start_col ||
+        sel->end_line != expected.end_line || sel->end_col != expected.end_col ||
+        tabs_[active_].is_saving || !gtk_text_view_get_editable(GTK_TEXT_VIEW(source_view_)) ||
+        text.size() > 1000000 || !g_utf8_validate(text.data(),text.size(),nullptr)) return false;
+    auto* buffer = GTK_TEXT_BUFFER(source_buffer_);
+    GtkTextIter start, end;
+    if (!gtk_text_buffer_get_selection_bounds(buffer,&start,&end)) return false;
+    gtk_text_buffer_begin_user_action(buffer);
+    gtk_text_buffer_delete(buffer,&start,&end);
+    gtk_text_buffer_insert(buffer,&start,text.data(),static_cast<int>(text.size()));
+    gtk_text_buffer_end_user_action(buffer);
+    return true;
 }
 
 bool EditorArea::save_active() {

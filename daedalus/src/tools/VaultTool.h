@@ -4,7 +4,7 @@
 #include <nlohmann/json.hpp>
 #include "BaseTool.h"
 
-namespace daedalus { class SecretsVault; }
+#include <daedalus/vault.h>
 
 using json = nlohmann::json;
 

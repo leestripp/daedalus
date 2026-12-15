@@ -1,3 +1,4 @@
+#include <glibmm/miscutils.h>
 #include "monkeybyte/ui/panels/SettingsPanel.h"
 
 #include "monkeybyte/AppServices.h"
@@ -15,12 +16,13 @@
 #include "monkeybyte/ui/UiGuard.h"
 
 #include <nlohmann/json.hpp>
-#include <daedalus/ProviderPlugin.h>
-#include <daedalus/ProviderRegistry.h>
-#include <daedalus/default_paths.h>
-#include <daedalus/model_discovery.h>
-#include <daedalus/paths.h>
-#include <daedalus/settings.h>
+#include <workbench/CliAgents.h>
+#include <workbench/DesktopActions.h>
+#include <workbench/AppSession.h>
+#include <workbench/default_paths.h>
+
+#include <workbench/paths.h>
+#include <workbench/settings.h>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -197,8 +199,14 @@ void confirm_delete(Gtk::Window* parent, const std::string& title,
 
 // §4.5 — "Fetch Models" picker: lists models discovered at a provider's
 // /v1/models endpoint; checked rows are added as UiModels on confirm.
+struct Discovery {
+    struct Model { std::string id; int context_length; };
+    std::vector<Model> models;
+    std::string error_message;
+    bool success = false;
+};
 void show_model_picker(Gtk::Window* parent, const std::string& provider_name,
-                       daedalus::ModelDiscoveryResult result,
+                       Discovery result,
                        std::function<void()> on_added) {
     auto* dlg = Gtk::make_managed<Gtk::Window>();
     dlg->set_title("Models at " + provider_name);
@@ -252,7 +260,7 @@ void show_model_picker(Gtk::Window* parent, const std::string& provider_name,
         add->signal_clicked().connect(
             [dlg, provider_name, checks, on_added = std::move(on_added)] {
                 ui_guard("add discovered models", [&] {
-                    auto& registry = daedalus::SettingsStore::instance();
+                    auto& registry = workbench::SettingsStore::instance();
                     for (const auto& [check, id] : checks) {
                         if (!check->get_active()) continue;
                         UiModel m;
@@ -277,10 +285,13 @@ void fetch_models_async(Gtk::Window* parent, UiProvider p,
     std::thread([parent, p = std::move(p), on_added = std::move(on_added)] {
         // Detached worker: any escape is std::terminate — discovery does
         // HTTP + JSON, so catch everything and report via the picker.
-        daedalus::ModelDiscoveryResult result;
+        Discovery result;
         ui_guard("fetch_models", [&] {
-            const std::string key = model_bridge::resolve_env_key(p.api_key);
-            result = daedalus::discover_models(p.host, key, p.discovery_endpoint);
+            auto data = workbench::AppSession::icarus_request("icarus/discover",{{"provider",p.name}});
+            if (!data) { result.error_message = data.error(); return; }
+            for (auto &m : data->at("models"))
+                result.models.push_back({m.at("id"),m.value("context_length",0)});
+            result.success = true;
         });
         Glib::signal_idle().connect_once(
             [parent, p = std::move(p), result = std::move(result),
@@ -320,8 +331,8 @@ SettingsPanel::SettingsPanel(AppServices& services)
     auto* tabs = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
     tabs->add_css_class("settings-nav");
     tabs->set_size_request(184, -1);
-    const char* names[] = {"Interface", "Providers", "Models", "Workspace",
-                           "MCP Servers", "Agent", "Web Search", "ChimpFlow",
+    const char* names[] = {"Interface", "CLI Agents", "Icarus Models", "Workspace",
+                           "Icarus MCP", "Agent", "Web Search", "ChimpFlow",
                            "Search", "Paths"};
     stack_ = Gtk::make_managed<Gtk::Stack>();
     const char* ids[] = {"interface", "providers", "models", "workspace", "mcp",
@@ -688,17 +699,59 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
     return scroll;
 }
 
-// ── Tab 2: Providers (§4.5) ─────────────────────────────────────────
+void SettingsPanel::refresh_cli_agents() {
+    const auto selected = services_.store.get("agent.engine").value_or("icarus");
+    for (size_t i = 0; i < cli_buttons_.size(); ++i) {
+        const bool active = selected == workbench::cli_agents.at(i).id;
+        cli_buttons_[i]->set_label(active ? "Selected" : "Select");
+        cli_buttons_[i]->set_sensitive(!active);
+    }
+}
+
 Gtk::Widget* SettingsPanel::build_providers_tab() {
     auto* scroll = Gtk::make_managed<SettingsScroll>();
     auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
     box->set_margin(12);
 
-    box->append(*group_header("CONFIGURED PROVIDERS"));
+    box->append(*group_header("CLI AGENTS"));
+    for (auto &driver : workbench::cli_agents) {
+        auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+        auto* info = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 3);
+        info->set_hexpand(true);
+        auto* label = Gtk::make_managed<Gtk::Label>(driver.label);
+        label->set_halign(Gtk::Align::START);
+        label->add_css_class("heading");
+        info->append(*label);
+        const auto path = Glib::find_program_in_path(driver.command);
+        auto* detail = Gtk::make_managed<Gtk::Label>(
+            path.empty() ? "Missing from PATH" : driver.hint);
+        detail->set_tooltip_text(path.empty() ? driver.command : path);
+        detail->set_wrap(true);
+        detail->set_xalign(0);
+        detail->add_css_class("caption");
+        info->append(*detail);
+        row->append(*info);
+        auto* button = Gtk::make_managed<Gtk::Button>();
+        button->set_valign(Gtk::Align::CENTER);
+        button->set_tooltip_text(std::string("Use ") + driver.label);
+        button->signal_clicked().connect([this, id = driver.id] {
+            ui_guard("CLI selection", [this, id] {
+                if (!choose_cli_ || !choose_cli_(id))
+                    status_label_.set_text("Wait for the current turn to finish.");
+                else status_label_.set_text("");
+                refresh_cli_agents();
+            });
+        });
+        cli_buttons_.push_back(button);
+        row->append(*button);
+        box->append(*row);
+    }
+    refresh_cli_agents();
+    box->append(*group_header("ICARUS · LOCAL MODEL SERVERS"));
     providers_list_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
     box->append(*providers_list_);
 
-    // action row: + Add Provider, quick-fill presets
+    // action row: + Custom, quick-fill presets
     auto* actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     auto open_dialog = [this](std::optional<UiProvider> preset) {
         auto* dlg = Gtk::make_managed<ProviderEditDialog>(
@@ -706,28 +759,21 @@ Gtk::Widget* SettingsPanel::build_providers_tab() {
         dlg->signal_saved().connect([this] { refresh_providers(); });
         dlg->present();
     };
-    auto* add = Gtk::make_managed<Gtk::Button>("+ Add Provider");
+    auto* add = Gtk::make_managed<Gtk::Button>("+ Custom");
     add->signal_clicked().connect([open_dialog] { open_dialog(std::nullopt); });
-    auto* minimax = Gtk::make_managed<Gtk::Button>("+ MiniMax");
-    minimax->signal_clicked().connect(
-        [open_dialog] { open_dialog(ProviderEditDialog::preset_minimax()); });
-    auto* openai = Gtk::make_managed<Gtk::Button>("+ OpenAI");
-    openai->signal_clicked().connect(
-        [open_dialog] { open_dialog(ProviderEditDialog::preset_openai()); });
+    auto* strata = Gtk::make_managed<Gtk::Button>("+ Strata");
+    strata->signal_clicked().connect(
+        [open_dialog] { open_dialog(ProviderEditDialog::preset_strata()); });
     auto* ollama = Gtk::make_managed<Gtk::Button>("+ Ollama");
     ollama->signal_clicked().connect(
         [open_dialog] { open_dialog(ProviderEditDialog::preset_ollama()); });
-    auto* kimi = Gtk::make_managed<Gtk::Button>("+ Kimi");
-    kimi->signal_clicked().connect(
-        [open_dialog] { open_dialog(ProviderEditDialog::preset_kimi()); });
     auto* lmstudio = Gtk::make_managed<Gtk::Button>("+ LM Studio");
     lmstudio->signal_clicked().connect(
         [open_dialog] { open_dialog(ProviderEditDialog::preset_lmstudio()); });
     actions->append(*add);
-    actions->append(*minimax);
-    actions->append(*openai);
+    actions->append(*strata);
     actions->append(*ollama);
-    actions->append(*kimi);
+
     actions->append(*lmstudio);
     box->append(*actions);
 
@@ -740,7 +786,7 @@ void SettingsPanel::refresh_providers() {
     std::vector<UiProvider> providers;
     ui_guard("refresh_providers", [&] {
         providers =
-            model_bridge::list_providers(daedalus::SettingsStore::instance());
+            model_bridge::list_providers(workbench::SettingsStore::instance());
     });
 
     while (auto* child = providers_list_->get_first_child())
@@ -782,7 +828,7 @@ void SettingsPanel::refresh_providers() {
                                "\" and its models?",
                            [this, pname] {
                                model_bridge::remove_provider(
-                                   daedalus::SettingsStore::instance(),
+                                   workbench::SettingsStore::instance(),
                                    services_.store, pname);
                                refresh_providers();
                                refresh_models();
@@ -795,7 +841,7 @@ void SettingsPanel::refresh_providers() {
         auto detail = [&](const Glib::ustring& key, const std::string& value) {
             auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
             auto* k = Gtk::make_managed<Gtk::Label>(key);
-            k->add_css_class("dim-label");
+            k->add_css_class("caption");
             k->set_halign(Gtk::Align::START);
             k->set_size_request(110, -1);
             auto* v = Gtk::make_managed<Gtk::Label>(value);
@@ -813,7 +859,7 @@ void SettingsPanel::refresh_providers() {
         std::string plugin_display = p.plugin;
         if (plugin_display.empty()) {
             plugin_display = "(auto: " +
-                daedalus::ProviderRegistry::resolve(p.name, p.host)->name() + ")";
+                std::string("Icarus") + ")";
         }
         detail("PLUGIN", plugin_display);
 
@@ -841,9 +887,9 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
         if (updating_default_) return;
         const unsigned idx = default_model_dropdown_->get_selected();
         const auto models = model_bridge::list_models(
-            daedalus::SettingsStore::instance(), services_.store);
+            workbench::SettingsStore::instance(), services_.store);
         if (idx == GTK_INVALID_LIST_POSITION || idx >= models.size()) return;
-        model_bridge::set_default_model(daedalus::SettingsStore::instance(),
+        model_bridge::set_default_model(workbench::SettingsStore::instance(),
                                         models[idx].name);
         // Defer the rebuild: swapping the dropdown's model inside its own
         // notify::selected emission makes GTK re-emit the notification,
@@ -861,14 +907,14 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
             const auto label = item
                 ? std::dynamic_pointer_cast<Gtk::StringObject>(item) : nullptr;
             if (!label) return;
-            auto& registry = daedalus::SettingsStore::instance();
+            auto& registry = workbench::SettingsStore::instance();
             const auto model_name = registry.get_default_model_name();
             if (model_name.empty()) return;
-            const auto level = daedalus::thinking_level_from_string(
+            const auto level = workbench::thinking_level_from_string(
                 label->get_string().raw());
             // Keep the existing chat-header per-model setting authoritative.
             services_.store.set("agent.thinking_level." + model_name,
-                                daedalus::to_string(level));
+                                workbench::to_string(level));
             signal_text_thinking_level_changed_.emit(model_name, level);
         });
     });
@@ -884,8 +930,8 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
         ui_guard("set read_image model", [this] {
             const unsigned idx = read_image_model_dropdown_->get_selected();
             const auto models = model_bridge::list_models(
-                daedalus::SettingsStore::instance(), services_.store);
-            auto& store = daedalus::SettingsStore::instance();
+                workbench::SettingsStore::instance(), services_.store);
+            auto& store = workbench::SettingsStore::instance();
             if (idx == 0) {
                 model_bridge::set_read_image_model(store, "", "");
             } else if (idx != GTK_INVALID_LIST_POSITION
@@ -912,8 +958,8 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
             const auto label = item
                 ? std::dynamic_pointer_cast<Gtk::StringObject>(item) : nullptr;
             if (!label) return;
-            daedalus::SettingsStore::instance().set_read_image_thinking_level(
-                daedalus::thinking_level_from_string(label->get_string().raw()));
+            workbench::SettingsStore::instance().set_read_image_thinking_level(
+                workbench::thinking_level_from_string(label->get_string().raw()));
         });
     });
     auto* image_role = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
@@ -949,7 +995,7 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
 void SettingsPanel::refresh_models() {
     ui_guard("refresh_models", [this] {
     const auto models = model_bridge::list_models(
-        daedalus::SettingsStore::instance(), services_.store);
+        workbench::SettingsStore::instance(), services_.store);
     const auto prompts = services_.store.list_system_prompts();
 
     // default-model dropdown
@@ -968,7 +1014,7 @@ void SettingsPanel::refresh_models() {
     // selecting the same effective pair is also treated as legacy by the core.
     auto image_names = Gtk::StringList::create({"Same as text model"});
     const auto image_selection =
-        daedalus::SettingsStore::instance().get_read_image_model_selection();
+        workbench::SettingsStore::instance().get_read_image_model_selection();
     unsigned image_idx = 0;
     for (size_t i = 0; i < models.size(); ++i) {
         image_names->append(model_bridge::display_name(models[i]));
@@ -979,44 +1025,57 @@ void SettingsPanel::refresh_models() {
     read_image_model_dropdown_->set_selected(image_idx);
     updating_read_image_ = false;
 
-    // Each role has its own level. Default is always offered and sends no
-    // reasoning parameter; provider plugins contribute only levels the
-    // selected model actually honors.
-    auto populate_levels = [](Gtk::DropDown& dropdown, bool& updating,
-                              const std::vector<daedalus::ThinkingLevel>& levels,
-                              daedalus::ThinkingLevel saved) {
-        auto level_names = Gtk::StringList::create({"Default"});
-        for (const auto level : levels)
-            level_names->append(daedalus::to_string(level));
-        unsigned selected = 0;
-        const Glib::ustring desired = daedalus::to_string(saved);
-        for (unsigned i = 0; i < level_names->get_n_items(); ++i) {
-            if (level_names->get_string(i) == desired) {
-                selected = i;
-                break;
-            }
-        }
-        updating = true;
-        dropdown.set_model(level_names);
-        dropdown.set_selected(selected);
-        updating = false;
-    };
+    const auto generation = ++catalog_generation_;
+    std::thread([this,alive=alive_,generation,image_selection] {
+        nlohmann::json catalog = nlohmann::json::array();
+        try {
+            auto result = workbench::AppSession::catalog("icarus","");
+            if (result) catalog = std::move(*result);
+        } catch (const std::exception &) { /* allow editing with a missing CLI */ }
+        Glib::signal_idle().connect_once([this,alive,generation,image_selection,catalog=std::move(catalog)] {
+            if (!*alive || generation!=catalog_generation_) return;
+            ui_guard("Icarus model capabilities",[&] {
+                // Each role has its own level. Default is always offered and sends no
+                // reasoning parameter; provider plugins contribute only levels the
+                // selected model actually honors.
+                auto populate_levels = [](Gtk::DropDown& dropdown, bool& updating,
+                                          const std::vector<workbench::ThinkingLevel>& levels,
+                                          workbench::ThinkingLevel saved) {
+                    auto level_names = Gtk::StringList::create({"Default"});
+                    for (const auto level : levels)
+                        level_names->append(workbench::to_string(level));
+                    unsigned selected = 0;
+                    const Glib::ustring desired = workbench::to_string(saved);
+                    for (unsigned i = 0; i < level_names->get_n_items(); ++i) {
+                        if (level_names->get_string(i) == desired) {
+                            selected = i;
+                            break;
+                        }
+                    }
+                    updating = true;
+                    dropdown.set_model(level_names);
+                    dropdown.set_selected(selected);
+                    updating = false;
+                };
 
-    auto& registry = daedalus::SettingsStore::instance();
-    const auto text_model_name = registry.get_default_model_name();
-    const auto text_saved = text_model_name.empty()
-        ? daedalus::ThinkingLevel::Default
-        : daedalus::thinking_level_from_string(
-              services_.store.get("agent.thinking_level." + text_model_name)
-                  .value_or("Default"));
-    populate_levels(*text_thinking_dropdown_, updating_text_thinking_,
-                    registry.supported_thinking_levels_for_model(text_model_name),
-                    text_saved);
-    populate_levels(*read_image_thinking_dropdown_,
-                    updating_read_image_thinking_,
-                    registry.supported_thinking_levels_for_model(
-                        image_selection.model_name),
-                    registry.get_read_image_thinking_level());
+                auto& registry = workbench::SettingsStore::instance();
+                const auto text_model_name = registry.get_default_model_name();
+                const auto text_saved = text_model_name.empty()
+                    ? workbench::ThinkingLevel::Default
+                    : workbench::thinking_level_from_string(
+                          services_.store.get("agent.thinking_level." + text_model_name)
+                              .value_or("Default"));
+                populate_levels(*text_thinking_dropdown_, updating_text_thinking_,
+                                model_bridge::catalog_levels(catalog,text_model_name),
+                                text_saved);
+                populate_levels(*read_image_thinking_dropdown_,
+                                updating_read_image_thinking_,
+                                model_bridge::catalog_levels(catalog,image_selection.model_name),
+                                registry.get_read_image_thinking_level());
+
+            });
+        });
+    }).detach();
 
     // cards
     while (auto* child = models_list_->get_first_child())
@@ -1061,7 +1120,7 @@ void SettingsPanel::refresh_models() {
             confirm_delete(toplevel_of(*this), "Delete model \"" + name + "\"?",
                            [this, name] {
                                model_bridge::remove_model(
-                                   daedalus::SettingsStore::instance(),
+                                   workbench::SettingsStore::instance(),
                                    services_.store, name);
                                refresh_models();
                            });
@@ -1073,7 +1132,7 @@ void SettingsPanel::refresh_models() {
         auto detail = [&](const Glib::ustring& key, const std::string& value) {
             auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
             auto* k = Gtk::make_managed<Gtk::Label>(key);
-            k->add_css_class("dim-label");
+            k->add_css_class("caption");
             k->set_halign(Gtk::Align::START);
             k->set_size_request(110, -1);
             auto* v = Gtk::make_managed<Gtk::Label>(value);
@@ -1342,7 +1401,7 @@ void SettingsPanel::refresh_mcp() {
 
     std::vector<McpServer> servers;
     ui_guard("refresh_mcp", [&] {
-        servers = mcp_bridge::list(daedalus::SettingsStore::instance());
+        servers = mcp_bridge::list(workbench::SettingsStore::instance());
     });
     for (const auto& s : servers) {
         auto* card = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
@@ -1363,7 +1422,7 @@ void SettingsPanel::refresh_mcp() {
             McpServer updated = s;
             updated.enabled = toggle->get_active();
             ui_guard("mcp enable toggle", [&] {
-                mcp_bridge::save(daedalus::SettingsStore::instance(), updated);
+                mcp_bridge::save(workbench::SettingsStore::instance(), updated);
             });
             refresh_mcp();
             signal_agent_config_changed_.emit();
@@ -1384,7 +1443,7 @@ void SettingsPanel::refresh_mcp() {
         del->signal_clicked().connect([this, name = s.name] {
             confirm_delete(toplevel_of(*this), "Delete MCP server \"" + name + "\"?",
                            [this, name] {
-                               mcp_bridge::remove(daedalus::SettingsStore::instance(), name);
+                               mcp_bridge::remove(workbench::SettingsStore::instance(), name);
                                refresh_mcp();
                                signal_agent_config_changed_.emit();
                            });
@@ -1484,7 +1543,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     auto in = [](const std::vector<std::string>& v, const std::string& s) {
         return std::find(v.begin(), v.end(), s) != v.end();
     };
-    auto& registry = daedalus::SettingsStore::instance();
+    auto& registry = workbench::SettingsStore::instance();
 
     // ── BEHAVIOR: bash auto-approve gate (ChatController reads
     //    agent.auto_approve on every agent build) ──────────────────────
@@ -1505,7 +1564,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
         registry.get_bool("verification_enabled", false),
         [this](bool on) {
             ui_guard("validation step", [&] {
-                daedalus::SettingsStore::instance()
+                workbench::SettingsStore::instance()
                     .set_bool("verification_enabled", on);
             });
             signal_agent_config_changed_.emit();
@@ -1537,7 +1596,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
                 return;
             }
             ui_guard("compression ratio", [&] {
-                daedalus::SettingsStore::instance()
+                workbench::SettingsStore::instance()
                     .set_compression_ratio_percent(percent);
             });
             signal_agent_config_changed_.emit();
@@ -1563,7 +1622,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
         "first use. Existing notes are not moved when this changes.");
     auto apply_brain_directory = [this, brain_directory] {
         try {
-            daedalus::SettingsStore::instance().set_second_brain_directory(
+            workbench::SettingsStore::instance().set_second_brain_directory(
                 brain_directory->get_text().raw());
             status_label_.set_text(
                 "Second Brain directory saved; the next brain operation uses it.");
@@ -1620,7 +1679,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     box->append(*brain_hint);
 
     // ── SKILLS: per-skill enable/disable (host policy, §4.5) ─────────
-    box->append(*group_header("SKILLS"));
+    box->append(*group_header("ICARUS SKILLS"));
     const auto disabled_skills = services_.store.load_disabled_skills();
     const auto skills = discover_global_skills();
     if (skills.empty()) {
@@ -1644,9 +1703,19 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     std::unordered_map<std::string, std::string> tool_descs;
     if (tool_list_provider_) {
         for (const auto& t : tool_list_provider_()) {
-            tool_names.push_back(t.name);
-            tool_descs[t.name] = t.description;
+            // Use one policy key across clients even when Icarus qualifies the name.
+            constexpr std::string_view prefix = "mcp__monkeybyte__";
+            auto name = t.name.starts_with(prefix) ? t.name.substr(prefix.size()) : t.name;
+            if (!in(tool_names, name)) tool_names.push_back(name);
+            tool_descs[name] = t.description;
         }
+    }
+    for (auto name : {"brain","vault","web_search","web_fetch","app_ui_control"})
+        if (!in(tool_names,name)) tool_names.emplace_back(name);
+    for (const auto& action : workbench::desktop_actions()) {
+        const std::string name(action.name);
+        if (!in(tool_names, name)) tool_names.push_back(name);
+        tool_descs[name] = action.description;
     }
     // keep disabled entries visible even without a live agent
     std::copy_if(disabled_tools.begin(), disabled_tools.end(),
@@ -1684,27 +1753,27 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     box->append(*limit_row("Max agent iterations", 1, 1000,
                            registry.get_max_agent_iterations(),
                            [](int v) {
-                               daedalus::SettingsStore::instance()
+                               workbench::SettingsStore::instance()
                                    .set_max_agent_iterations(v);
                            }));
     box->append(*limit_row("Max tool result (KB)", 1, 1024,
                            registry.get_max_tool_result_size() / 1024.0,
                            [](int v) {
-                               daedalus::SettingsStore::instance()
+                               workbench::SettingsStore::instance()
                                    .set_max_tool_result_size(
                                        static_cast<size_t>(v) * 1024);
                            }));
     box->append(*limit_row("Max request (MB)", 1, 64,
                            registry.get_max_request_size() / 1048576.0,
                            [](int v) {
-                               daedalus::SettingsStore::instance()
+                               workbench::SettingsStore::instance()
                                    .set_max_request_size(
                                        static_cast<size_t>(v) * 1048576);
                            }));
     box->append(*limit_row("Max response (MB)", 1, 64,
                            registry.get_max_response_size() / 1048576.0,
                            [](int v) {
-                               daedalus::SettingsStore::instance()
+                               workbench::SettingsStore::instance()
                                    .set_max_response_size(
                                        static_cast<size_t>(v) * 1048576);
                            }));
@@ -1713,8 +1782,8 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     const bool mcp_on =
         services_.store.get("agent.mcp_enabled").value_or("1") == "1";
     box->append(*make_toggle_row(
-        "MCP servers enabled",
-        "Master switch — off disables all MCP tool integrations.",
+        "Additional Icarus MCP servers",
+        "Controls configured servers. The MonkeyByte MCP session stays available to all three CLIs.",
         mcp_on,
         [this](bool on) {
             services_.store.set("agent.mcp_enabled", on ? "1" : "0");
@@ -1765,9 +1834,9 @@ Gtk::Widget* SettingsPanel::build_web_search_tab() {
     auto save_field =
         [this](const std::string& name,
                const std::function<void(
-                   daedalus::WebSearchProviderSettings&)>& mutate) {
+                   workbench::WebSearchProviderSettings&)>& mutate) {
             ui_guard("save_web_search_provider", [&] {
-                auto& store = daedalus::SettingsStore::instance();
+                auto& store = workbench::SettingsStore::instance();
                 for (auto& row : store.get_web_search_providers()) {
                     if (row.name == name) {
                         mutate(row);
@@ -1802,10 +1871,10 @@ Gtk::Widget* SettingsPanel::build_web_search_tab() {
             return row;
         };
 
-    std::vector<daedalus::WebSearchProviderSettings> rows;
+    std::vector<workbench::WebSearchProviderSettings> rows;
     ui_guard("load_web_search_providers", [&] {
         rows =
-            daedalus::SettingsStore::instance().get_web_search_providers();
+            workbench::SettingsStore::instance().get_web_search_providers();
     });
 
     for (const auto& p : rows) {
@@ -1998,9 +2067,9 @@ Gtk::Widget* SettingsPanel::build_paths_tab() {
     if (!ws.empty()) {
         ui_guard("paths tab", [&] {
             add_path("Workspace agent data",
-                     "daedalus project-tier state for this workspace: agent "
+                     "Icarus state for this workspace: agent "
                      "memory and session transcripts.",
-                     daedalus::resolve_agent_dir(ws, "").string());
+                     workbench::resolve_agent_dir(ws, "").string());
         });
     }
     add_path("GSettings UI cache",
@@ -2009,11 +2078,11 @@ Gtk::Widget* SettingsPanel::build_paths_tab() {
              "by dconf, authoritative state lives in the SQLite DBs above.",
              Glib::get_user_config_dir() + "/dconf/user");
 
-    // ── daedalus (agent backend) ──
-    box->append(*group_header("DAEDALUS"));
-    const auto& dp = daedalus::Paths::global();
+    // ── Shared service storage ──
+    box->append(*group_header("SHARED SERVICES"));
+    const auto& dp = workbench::Paths::global();
     add_path("Config directory",
-             "daedalus config.json and MCP servers.json / .env.",
+             "Icarus config.json and MCP servers.json / .env.",
              dp.user_config_root().string());
     add_path("Data directory",
              "daedalus.db settings store and user-installed skill packs "
@@ -2021,7 +2090,7 @@ Gtk::Widget* SettingsPanel::build_paths_tab() {
              dp.user_data_root().string());
     add_path("Second Brain directory",
              "Configured Markdown knowledge-base root (shared with Icarus).",
-             daedalus::SettingsStore::instance()
+             workbench::SettingsStore::instance()
                  .get_second_brain_directory().string());
     add_path("State directory",
              "Logs, chat history, and usage stats.",
@@ -2031,7 +2100,7 @@ Gtk::Widget* SettingsPanel::build_paths_tab() {
              "delete.",
              dp.user_cache_root().string());
 
-    // ── OmniNet (HTTP library bundled via daedalus) ──
+    // ── OmniNet (direct networking dependency) ──
     box->append(*group_header("OMNINET"));
     add_path("Config file",
              "OmniNet tooling configuration. Honors OMNINET_DATA_DIR and "

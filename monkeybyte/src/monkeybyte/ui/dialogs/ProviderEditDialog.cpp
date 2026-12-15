@@ -4,45 +4,25 @@
 
 #include "monkeybyte/AppServices.h"
 
-#include <daedalus/ProviderPlugin.h>
-#include <daedalus/ProviderRegistry.h>
-#include <daedalus/settings.h>
+
+
+#include <workbench/settings.h>
 
 namespace monkeybyte {
 
-UiProvider ProviderEditDialog::preset_minimax() {
+UiProvider ProviderEditDialog::preset_strata() {
     UiProvider p;
-    p.name = "MiniMax";
-    p.host = "https://api.minimax.io";
-    p.plugin = "minimax";
-    return p;
-}
-UiProvider ProviderEditDialog::preset_openai() {
-    UiProvider p;
-    p.name = "OpenAI";
-    p.host = "https://api.openai.com";
-    p.plugin = "openai-compatible";
+    p.name = "Strata";
+    p.host = "http://127.0.0.1:8080";
+    p.plugin = "strata";
     return p;
 }
 UiProvider ProviderEditDialog::preset_ollama() {
     UiProvider p;
     p.name = "Ollama";
     p.host = "http://localhost:11434";
-    p.chat_endpoint = "/api/chat";
-    // Pin the generic plugin explicitly: the lmstudio plugin's matches()
-    // claims every loopback host, which would silently hijack Ollama.
     p.plugin = "openai-compatible";
-    return p;
-}
-UiProvider ProviderEditDialog::preset_kimi() {
-    UiProvider p;
-    p.name = "Kimi";
-    p.host = "https://api.kimi.com";
-    // Kimi Code subscription keys are served under /coding/v1; the bare
-    // host answers /v1/models but NOT the coding chat path (§4.5).
-    p.chat_endpoint = "/coding/v1/chat/completions";
-    p.discovery_endpoint = "/coding/v1/models";
-    p.plugin = "moonshot";
+    p.api_key = "ollama";
     return p;
 }
 UiProvider ProviderEditDialog::preset_lmstudio() {
@@ -80,8 +60,8 @@ ProviderEditDialog::ProviderEditDialog(Gtk::Window& parent, AppServices& service
     // registry (built-ins self-register on first access).
     plugin_list_ = Gtk::StringList::create({});
     plugin_list_->append("Auto-detect");
-    for (const auto& plugin : daedalus::ProviderRegistry::all())
-        plugin_list_->append(plugin->name());
+    for (auto plugin : {"strata","lmstudio","openai-compatible"})
+        plugin_list_->append(plugin);
     plugin_.set_model(plugin_list_);
 
     auto* body = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 10);
@@ -167,7 +147,7 @@ void ProviderEditDialog::on_save() {
         p.plugin = plugin_list_->get_string(sel);
     // SQLite write can throw; keep the dialog open on failure.
     ui_guard("ProviderEditDialog::on_save", [&] {
-        model_bridge::save_provider(daedalus::SettingsStore::instance(), p);
+        model_bridge::save_provider(workbench::SettingsStore::instance(), p);
         signal_saved_.emit();
         hide();
     });

@@ -1,35 +1,70 @@
-# Terminal approval parity with execute_bash — COMPLETE
+# MonkeyByte CLI migration
 
-## Request and correction
+2026-12-15 · [Desktop contract](monkeybyte/docs/design.md#cli-agent-plugins) · [Icarus protocol](icarus/docs/app-server.md)
 
-Lee explicitly rejected the separate mandatory `terminal.send` **Send Once**
-dialog. Terminal input must follow the existing `execute_bash` approval logic,
-including Bash auto-approve and approval caches. Do not invent approval policy
-without asking Lee.
+## Architecture to preserve
 
-## Implementation
+- **MonkeyByte is a CLI frontend. Only Icarus links Daedalus.** Keep
+  agent loops, inference, retries, transcript management and local model
+  reasoning in the CLI. Never add an embedded fallback to the editor.
+- Keep reusable storage, types and process transport in `workbench/`.
+  Preserve existing XDG locations, encrypted data and workspace history.
+  Older plans for embedding a desktop agent are retired. Git history
+  retains the previous plans and their implementation notes.
+- Register CLI drivers in `workbench/include/workbench/CliAgents.h`.
+  AppSession speaks private JSONL to Icarus and Codex and ACP to Kimi Code.
+  The CLI owns login, model discovery, thinking choices and session state.
+  Keep cancellation, approvals and history scoped to the originating workspace.
+- Icarus serves Strata, LM Studio and Ollama. Keep legacy hosted provider
+  rows intact but exclude hosted Kimi from Icarus. Use Kimi Code directly.
+- **One MCP server for all three CLIs.** MonkeyByte owns tools, including
+  workspace and live document access, browser, Second Brain, web search
+  and the vault broker. Publish schemas through the session-only
+  `monkeybyte` stdio relay. Never require global MCP registration or an HTTP
+  fallback. Keep skills portable in `~/.agents/skills/<name>/SKILL.md`.
+- Require fresh user approval for vault metadata and HTTPS checks.
+  Never return raw secrets. Full access grants OS-level privileges that
+  the MCP broker cannot constrain. Preserve saved Codex settings. New
+  profiles use Workspace write and Ask when needed.
 
-- [x] Add public `daedalus::request_bash_command_approval`, implemented with
-  the same `ToolHandler` calls and remember-approvals behavior as `BashTool`.
-- [x] Route `MainWindow::approve_terminal_send` through that bridge on the
-  agent/HTTP worker; remove the terminal-only dialog and pending-gate registry.
-- [x] Keep target ownership validation and the post-approval PTY write on GTK.
-- [x] Resolve and validate the terminal target before approval; a closed
-  terminal is rejected before the Bash approval handler.
-- [x] Update `app_ui_control` descriptions, `AGENTS.md`, design docs, changelog,
-  and persistent Second Brain guidance to forbid a second approval policy.
-- [x] Add regression coverage for auto-approve, remembered approvals,
-  ask-every-time when remembering is disabled, and denial.
+## Acceptance checks
 
-## Verification
+- [x] Ask each real CLI to enumerate MonkeyByte tools in a separate
+  disposable workspace. All three returned the same 11 names. Icarus
+  reported one healthy stdio server with 11 tools through `mcp_status`.
+- [x] Read a random marker using `workspace_info`, `editor_open` and
+  `editor_selection`. Apply `editor_replace_selection` using the returned
+  path, revision and range. Check the new buffer and original disk contents
+  independently for each agent. No live credentials were requested via MCP.
+- [x] Exercise Strata Qwen3.8 Flash Next through Icarus with Low and High
+  effort. The model advertises None, Low and High plus the client default.
+- [x] Exercise saved Full access and Never ask with Codex. Retain explicit
+  read-only coverage and Kimi per-operation approvals.
+- [x] Build from the root in `build/`, run full CTest and static analysis,
+  verify the desktop link line and symbols, and check the protected desktop
+  process. Keep test windows on isolated displays and workspaces.
+- [x] Install matching binaries atomically without closing the active editor.
+- [x] Verify shared skill discovery with the same `monkeybyte-api` skill in
+  each CLI. All three returned both requested headings and the server name.
 
-- [x] Focused build: approval tests, MonkeyByte, unit tests, terminal tests.
-- [x] `approval_control_tests`, `unit_tests`, and `terminal_tests`: 3/3 passed.
-- [x] Full build and CTest suite: 117 passed, 3 live-LLM skipped, 0 failures.
-- [x] Umbrella static analysis and `git diff --check` passed.
-- [x] Install matching MonkeyByte/Icarus binaries under `/home/daedalus/.local`
-  without closing Lee's running GUI. Follow-up target-check fix SHA-256:
-  MonkeyByte `546d349134aa58862f340472fba3df77253a8f66de4d13a78bfabdb7eb7ebd4b`;
-  Icarus unchanged `edace931ee5e25efb849c9b2a56549e1268e928f0766a09be9b0e6db8ef6d0d9`.
-  The existing GUI PID 94960 was preserved and must be reopened to load the fix.
-- [x] Commit and push the correction.
+The clean superbuild and static analysis passed. CTest reported 121 passes,
+three opt-in live tests skipped and zero failures. The installed pair also
+passed the isolated desktop test. The original window was left running.
+LM Studio and Ollama model discovery passed against a local test endpoint.
+
+## Release checks for future changes
+
+Run `cli_desktop_tests` with the real Icarus binary and deterministic
+local SSE, Codex and ACP fixtures. Check model-facing schemas, disabled
+tools, workspace containment, stale selections, Kimi replay and vault
+denial. Repeat the live inventory and edit checks after CLI upgrades.
+Live LM Studio and Ollama inference require their respective servers.
+
+## GUI review
+
+Settings and the chat header share the three CLI choices. Keep the composer
+to microphone, input, Steer and Send. Forward slash-prefixed text unchanged.
+Kimi 2.8.1 accepts Ctrl+S in the terminal. The tested ACP server reported
+`turn.agent_busy` on concurrent prompts and method-not-found for
+`session/steer` and `turn/steer`. Retest ACP on upgrades before enabling
+Steer there. Send remains available to queue a follow-up.

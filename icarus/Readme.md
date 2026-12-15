@@ -15,11 +15,9 @@ Both hosts also support Codex directly (`icarus --engine codex`). See the
 - **A2A Agent Mode** — run as an HTTP server spoken to by an IDE or another A2A client
 - **A2A Client Tool** — the running agent can call remote A2A agents as tools
 - **MCP Support** — connects to MCP servers for tool access
-- **Provider plugins** — daedalus's provider-plugin system (OpenAI-compatible,
-  MiniMax, Moonshot/Kimi, LM Studio) with host auto-detection; payload quirks,
-  temperature clamps, and auth-less local servers handled per provider
-- **Context caching** — server-side prompt caching (e.g. Moonshot
-  `prompt_cache_key`) with cache-hit visibility in `/stats` and `/usage`
+- **Local models** — configure Strata, LM Studio or Ollama. Select Kimi Code
+  and Codex separately in MonkeyByte. All three CLIs receive MonkeyByte tools
+  through the same session MCP server.
 - **Memory** — persistent conversation history across sessions
 - **Streaming output** — real-time token streaming with delta rendering
 - **Adaptive terminal UI** — boxed tables, tool-call cards, thinking spinner; all rendering follows the live terminal width (resize-aware), with `--plain` / `NO_COLOR` fallbacks
@@ -127,7 +125,7 @@ Run without arguments for an interactive REPL using the current directory as the
 
 ```bash
 icarus
-icarus --model minimax-m3 /path/to/project
+icarus --model qwen-local /path/to/project
 icarus --auto /path/to/project  # no confirmations
 ```
 

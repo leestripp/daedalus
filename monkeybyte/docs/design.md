@@ -2,7 +2,7 @@
 
 MonkeyByte is a native C++23 GTK4/gtkmm desktop AI code editor. The current
 application owns the editor and presentation. Chat runs in an external
-Icarus or Codex app server, connected over a private JSONL stream.
+Icarus or Codex app server, or Kimi Code over ACP stdio.
 
 For user-facing features and build instructions see [`../README.md`](../README.md).
 For detailed contributor invariants and regression history see the MonkeyByte
@@ -18,8 +18,8 @@ Gtk::Application / MainWindow (GTK main thread)
 │   └── VoiceService → ChimpFlow + PipeWire
 ├── Workspace tree, search, Git panel, editor, previews, terminals
 ├── AgentPanel → ConversationModel / ConversationView
-│   ├── ChatController → AppSession → Icarus or Codex child
-│   └── AppUiTool and WebFetchTool respond to Icarus host requests
+│   ├── ChatController → AppSession → Icarus, Codex or Kimi child
+│   └── Desktop services → private MCP relay for every CLI
 ├── UiControl command registry
 │   ├── bridged app_ui_control tool
 │   ├── GTK/D-Bus actions
@@ -32,6 +32,58 @@ an HTTP client for its own workspace operations. `http/ApiClient.*` and
 `http/EventSourceClient.*` remain in the source tree for compatibility, but the
 old `/api/workspace`, `/api/files/*`, `/api/chat/*`, and `/api/settings/*`
 routes are not served by MonkeyByte.
+
+### CLI agent plugins
+
+**Current boundary.** Every desktop chat turn runs in a CLI child. MonkeyByte
+owns windows, buffers, presentation and desktop actions. **Icarus alone links Daedalus.**
+MonkeyByte has no Daedalus dependency. It compiles independent workbench
+services, supplies the canonical workspace and presents CLI events. A missing CLI leaves
+its chat unavailable. Keep the editor usable. See the [migration plan](../../plan.md).
+
+| CLI | Transport | Desktop tools today |
+|---|---|---|
+| Icarus | `icarus app-server`, private JSONL | Session MCP relay |
+| Codex | `codex app-server`, private JSONL | Session MCP relay |
+| Kimi Code | `kimi acp`, ACP over stdio | Session MCP relay |
+
+**Driver contract.** Register one driver per CLI. Its descriptor supplies a
+stable ID, executable discovery, version probe and settings schema. Launch
+with an argument vector and separate stderr. The driver negotiates capabilities,
+lists models, starts or resumes a session and translates send, steer, interrupt,
+clear and shutdown into its protocol. Report text, tool progress, decisions,
+usage, errors and one terminal outcome per turn. Keep wire IDs inside the
+driver. Match permission replies to the originating request and deny unknown
+requests. Never parse terminal output or replay work after a disconnect.
+
+Settings lists CLI agents. A provider such as Strata is an Icarus configuration
+detail. Scope session bindings by canonical workspace and driver ID. Keep CLI
+credentials with their owner. Show only negotiated features. Switching while
+idle closes the old session and revokes its desktop access before rebinding.
+
+**Desktop bridge.** Give each session a filtered tool catalog. Each CLI launches
+the headless `monkeybyte --desktop-mcp` stdio relay. The relay forwards
+[MCP discovery and calls](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+to one private Unix socket per session. [Codex](https://developers.openai.com/codex/mcp/)
+gets a process-local configuration override. [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html)
+gets `mcpServers` on [ACP session setup](https://agentclientprotocol.com/protocol/session-setup).
+Icarus registers a transient stdio server through its MCP manager.
+All three use `tools/list` and `tools/call`.
+Pass a private session channel to the helper. Avoid global MCP configuration
+and the general HTTP automation port. Validate the active session, workspace,
+allowed command and arguments on every request. Exclude chat control and
+diagnostics from the default agent catalog. Preserve existing Bash approval
+and terminal ownership checks. Marshal widget work to GTK, bound response
+sizes and wait times, and cancel pending calls on disconnect. Return structured
+errors to the requesting child.
+
+For example, call `editor_open`, then read the live selection
+with `editor_selection`. `editor_replace_selection` requires the active path, revision,
+start and end line and column from that read, plus replacement `text`. Check them on GTK, reject stale
+or read-only targets and apply one undoable change without saving. Disk writes
+cannot safely substitute for edits to a dirty buffer. Browser actions follow
+the same dispatch path and remain scoped to the originating window.
+
 
 ## 2. UI layout and behavior
 
@@ -56,7 +108,7 @@ window. Entries and dropdowns fill the remaining row width, while switches and
 compact controls stay end-aligned. Keep this geometry independent of the
 settings persistence and backend handlers.
 
-The Models page assigns two independent roles from the shared Daedalus registry:
+For Icarus, the Models page assigns two independent roles from the shared configuration registry:
 **Text / Agent Model** and **read_image Model**. The image dropdown starts with
 **Same as text model**, followed by every configured provider/model pair. Model
 cards show `Text` and `read_image` badges as applicable. Each role row ends
@@ -111,7 +163,7 @@ Two stores have separate responsibilities:
 | Store | Default location | Owns |
 |---|---|---|
 | MonkeyByte `SettingsStore` | `$XDG_DATA_HOME/monkeybyte/monkeybyte.db` | Interface/chat settings, last workspace, search excludes, disabled host tools/skills, ChimpFlow, custom prompts, model→prompt bindings |
-| Daedalus `SettingsStore` | `$XDG_DATA_HOME/daedalus/daedalus.db` | Providers/models, MCP servers, web-search providers, agent scalar settings, encrypted vault, brain index/mirrors |
+| Workbench `SettingsStore` | `$XDG_DATA_HOME/daedalus/daedalus.db` | Providers/models, MCP servers, web-search providers, agent scalar settings, encrypted vault, brain index/mirrors |
 | GSettings/dconf | Desktop settings service | Window/sidebar/editor caches and theme/window geometry |
 
 GSettings is not the source of truth for provider, model, MCP, or ChimpFlow
@@ -120,11 +172,11 @@ must use guarded load-modify-save: if loading current values fails, abort the
 save rather than replacing unrelated fields with defaults.
 
 `ModelBridge` performs the one-time legacy MonkeyByte model migration into the
-Daedalus provider/model registry and exposes the shared text/image role flags;
-it does not maintain a second image-model registry. `McpBridge` edits Daedalus MCP rows. API keys
+Icarus provider/model registry and exposes the shared text/image role flags;
+it does not maintain a second image-model registry. `McpBridge` edits Icarus MCP rows. API keys
 support `${ENV_VAR}` placeholders; never print or log resolved credentials.
 
-Project/agent state belongs under
+Icarus project state belongs under
 `<workspace>/.daedalus/daedalus[-<agent>]/`, including messages, memory,
 scratch, and scheduled/todo state. These directories are runtime-owned and must
 not be cleaned up as ordinary project cruft.
@@ -135,7 +187,7 @@ not be cleaned up as ordinary project cruft.
 on a worker and marshals events to GTK. The engine picker is idle-only.
 Icarus owns the native loop, settings, tools and project transcript described
 below. Codex owns its separate thread, tools, authentication and sandbox.
-Codex defaults to read-only in MonkeyByte. The access selector stores
+New Codex profiles default to Workspace write. Saved choices take precedence. The access selector stores
 `codex.sandbox` globally. Full access requests `danger-full-access` and
 requires a `dangerFullAccess` response on start and resume. Other modes
 reject that response. OS permissions and container mounts still apply. The UI remembers its model,
@@ -162,17 +214,17 @@ adjustment first so `Gtk::ListView` does not measure its way across thousands
 of rows. Read-only `chat.state` control polls use a GTK-published cached
 snapshot and never inspect widgets from an HTTP worker.
 
-The agent configuration is rebuilt when relevant provider/model, MCP, prompt,
+The Icarus session is rebuilt when relevant provider/model, MCP, prompt,
 skill, tool policy, or validation settings change. The worker → verifier
 supervisor is controlled by **Settings → Agent → Validation step** (default off),
 persisted as Daedalus's shared `verification_enabled` preference. Both roles use
 the selected model, tools, and shared transcript. A rebuild normally preserves the persisted
-conversation. `/clear` and the clear button wipe the active workspace's
+conversation. The clear button wipes the active workspace's
 persisted transcript and crash/temp mirrors. Workspace changes cancel and join
 the old agent, clear the visible model, and preserve that workspace's persisted
 session for the next visit.
 
-### Input queue and cancellation
+### Icarus input queue and cancellation
 
 Users may continue typing while a turn runs. Submitted messages are FIFO. The
 Icarus server pairs submissions with `run_one_turn()` and must account for Daedalus's
@@ -207,28 +259,39 @@ semantics.
 Stop cancels the current turn and clears later queued user intent. Cancellation
 still emits tool results for any interrupted tool-call
 chain. Error, completion, and queued-turn transitions are delivered through
-`AgentSink`, not inferred by scraping terminal output.
+Icarus’s `AgentSink` and forwarded to MonkeyByte as app-server events.
 
-### Commands
+### Composer and CLI selection
 
-The `/` menu exposes `/help`, `/clear`, `/init`, `/compress`, `/usage`,
-`/tools`, `/skills`, and `/mcp`. Commands run through `UserCommands`.
-Native `/compress` waits for an active turn to finish, then Icarus calls `Agent::compress_context()` on the turn thread and reports
-success, deferral, or an incompressible/empty history. It never submits a fake
-summary as a user message.
+Settings → CLI Agents and the chat header select the same engine. Only
+Icarus, Codex and Kimi Code are selectable. Local model servers belong to
+Icarus. Codex access and approval controls appear only for Codex.
 
-### Tool policy and safety
+Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged.
+There is no local command parser or attachment picker. Send queues a follow-up
+during a turn. Steer targets an active Icarus or Codex turn.
+[Kimi’s terminal](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/interaction.html)
+supports Ctrl+S, but its [ACP interface](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp.html)
+in 2.8.1 rejected concurrent prompts with `turn.agent_busy` and did not expose
+a steering method. Leave Steer disabled on ACP until supported.
 
-MonkeyByte advertises `AppUiTool` and `WebFetchTool` to Icarus; Daedalus supplies its core
-tools including `execute_bash` and unified `web_search`. Configured MCP tools
+### Icarus tool policy and safety
+
+MonkeyByte brokers `app_ui_control`, `web_fetch`, `web_search`, `brain` and
+`vault` for all three CLIs. Icarus supplies `execute_bash` and disables
+its standalone service equivalents in desktop sessions. The vault broker
+supports approved metadata listing and approved HTTPS HEAD checks using an
+API key entry’s stored `url` and `key`. Redirects, model-supplied destinations
+and secret readback are excluded. The broker does not isolate processes
+running with the user's filesystem privileges. Configured MCP tools
 appear as `mcp__<server>__<tool>`. Settings → Agent controls disabled tools,
 skills, and MCP servers. Its **Context Compression** slider selects 50–90% of
 old history to summarize in 10% steps (default 80%); the shared Daedalus setting
 is also available in icarus as a dropdown. The **Second Brain** section edits
 the shared absolute Markdown directory, with a folder picker and immediate
 persistence. The next brain operation uses and reindexes that directory; notes
-are not moved automatically. Registration is replace-by-name, and runtime
-disables change the live tool surface.
+are not moved automatically. The additional Icarus MCP switch governs user-configured servers.
+The desktop server has its own per-tool controls.
 
 Bash approval is interactive unless auto-approve or a command-specific session
 approval applies. Auto-approve is not a sandbox. Web results and fetched pages
@@ -301,9 +364,9 @@ Current commands are:
 | Group | Commands |
 |---|---|
 | Layout | `sizer.begin`, `sizer.delta`, `sizer.end`, `panel.width`, `panel.switch` |
-| Editor | `editor.open`, `editor.open_as`, `editor.selection` |
+| Editor | `editor.open`, `editor.open_as`, `editor.selection`, `editor.replace_selection` |
 | Browser | `browser.open`, `browser.navigate`, `browser.read`, `browser.eval`, `browser.links`, `browser.console`, `browser.upload`, `browser.device`, `browser.list`, `browser.close` |
-| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` requires desktop approval |
+| Terminal | `terminal.list`, `terminal.open`, `terminal.read`, `terminal.screenshot`, `terminal.close`; `terminal.send` uses Bash approval policy |
 | Introspection/testing | `app.geometry`, `app.measure`, `app.screenshot`, `app.themeprobe`, `app.widgettree`, `app.commands` |
 | Chat | `chat.engine`, `chat.state`, `chat.send`, `chat.cancel` |
 
@@ -396,7 +459,7 @@ recolours with the active CSS foreground without a host package dependency.
 
 - GTK objects are main-thread-only. Use `Glib::Dispatcher` or the `UiControl`
   main-thread marshaller at every worker-to-UI boundary.
-- Daedalus sink callbacks are `noexcept`; post events and return.
+- Marshal CLI events to GTK and keep protocol I/O on a worker.
 - OmniNet control handlers and voice/network workers catch exceptions and
   return structured errors rather than terminating the process.
 - Long-running work uses `std::jthread`/stop tokens where available. Shutdown

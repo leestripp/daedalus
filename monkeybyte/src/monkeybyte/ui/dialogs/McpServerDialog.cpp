@@ -2,7 +2,7 @@
 
 #include "monkeybyte/ui/UiGuard.h"
 
-#include <daedalus/settings.h>
+#include <workbench/settings.h>
 #include <nlohmann/json.hpp>
 
 namespace monkeybyte {
@@ -115,7 +115,7 @@ void McpServerDialog::on_save() {
     // SQLite write can throw; keep the dialog open on failure (ui_guard
     // logs and degrades to a no-op).
     ui_guard("McpServerDialog::on_save", [&] {
-        mcp_bridge::save(daedalus::SettingsStore::instance(), s);
+        mcp_bridge::save(workbench::SettingsStore::instance(), s);
         signal_saved_.emit();
         hide();
     });

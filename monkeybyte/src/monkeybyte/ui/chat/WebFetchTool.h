@@ -1,18 +1,18 @@
 #pragma once
 
-#include <daedalus/types/BaseTool.h>
+#include <nlohmann/json.hpp>
 
 namespace monkeybyte {
 
-// daedalus host tool: tab-less HTTP fetch for online research (design §6).
+// MonkeyByte MCP tool for tab-less HTTP fetch for online research (design §6).
 // HTML pages are converted to plain text (backend/HtmlToText); everything
 // else (markdown, JSON, plain text) passes through. Runs on the agent's
 // tool thread — no GTK, no UI marshalling.
-class WebFetchTool : public daedalus::BaseTool {
+class WebFetchTool {
 public:
-    std::string get_name() const override { return "web_fetch"; }
+    static std::string get_name() { return "web_fetch"; }
 
-    std::string get_description() const override {
+    static std::string get_description() {
         return "Fetch a URL over HTTP(S) without opening a browser tab and "
                "return its content as text (HTML pages are converted to "
                "plain text). Use for static documentation and reference "
@@ -20,7 +20,7 @@ public:
                "JavaScript-rendered pages.";
     }
 
-    nlohmann::json get_definition() const override {
+    static nlohmann::json get_definition() {
         return {
             {"type", "function"},
             {"function",
@@ -41,8 +41,6 @@ public:
         };
     }
 
-    nlohmann::json execute(const nlohmann::json& args,
-                           daedalus::HostToolContext&) override { return run(args); }
     static nlohmann::json run(const nlohmann::json& args);
 };
 

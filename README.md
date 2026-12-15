@@ -1,13 +1,12 @@
 # daedalus
 
-A C++23 autonomous AI-agent library and its two host applications, in one
-monorepo.
+A C++23 agent library, Icarus CLI and MonkeyByte desktop frontend.
 
 | Component | What it is |
 |-----------|------------|
-| [`daedalus/`](daedalus/) | The shared brain — `libdaedalus.a`: agent loop, LLM providers, tool registry (bash, memory, skills, todos, web, MCP…), settings store. Never touches stdio; hosts implement `AgentSink`. |
+| [`daedalus/`](daedalus/) | Icarus engine — `libdaedalus.a`: agent loop, LLM providers, tool registry (bash, memory, skills, todos, web, MCP…), settings store. Never touches stdio; hosts implement `AgentSink`. |
 | [`icarus/`](icarus/) | Terminal host — native and Codex REPLs, a private app server for MonkeyByte, and an A2A HTTP server. |
-| [`monkeybyte/`](monkeybyte/) | Desktop host — GTK4/gtkmm code editor with a virtualized agent chat panel, WebKit previews, and an HTTP UI-automation server. |
+| [`monkeybyte/`](monkeybyte/) | CLI frontend — GTK4/gtkmm code editor with a virtualized agent chat panel, WebKit previews, and an HTTP UI-automation server. |
 
 The library distinguishes **Send**-style normal messages, which queue for the
 next task, from thread-safe **Steer** messages, which inject guidance into the
@@ -15,8 +14,10 @@ active task after a complete tool-call batch. MonkeyByte exposes both from the
 composer; hosts embed the behavior with
 [`Agent::submit_steer_message()`](daedalus/docs/embedding.md#wiring-your-own-input-source-phase-5).
 
-MonkeyByte starts a persistent `icarus app-server` child for native chat.
-Both hosts also support Codex directly (`icarus --engine codex`). See the
+Only Icarus links Daedalus. MonkeyByte starts `icarus app-server`,
+`codex app-server` or `kimi acp` and offers all three a session-scoped
+`monkeybyte` MCP server. Independent services and transports live in
+`workbench/`. Icarus targets Strata, LM Studio and Ollama. See the
 [app-server protocol and setup](icarus/docs/app-server.md).
 
 ## Build everything
@@ -49,12 +50,10 @@ monkeybyte's desktop integration (absolute `Exec` path in the `.desktop`
 file, GSettings schema compiled into the prefix, desktop/icon cache
 refresh).
 
-## OpenAI Responses
+## CLI setup
 
-MonkeyByte and Icarus share a native OpenAI Responses provider for ordinary
-OpenAI platform API-key access. Add an OpenAI provider with plugin `openai`,
-host `https://api.openai.com`, and your own API key. This uses paid API usage,
-not a ChatGPT subscription. ChatGPT-plan OAuth is not supported.
+Configure local endpoints through Icarus. Use Codex and Kimi Code with their
+own logins. See [MonkeyByte setup and shared skills](monkeybyte/README.md#cli-agents-and-desktop-access).
 
 ## Use just the library
 

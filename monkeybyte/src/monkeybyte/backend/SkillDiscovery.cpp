@@ -1,7 +1,9 @@
 #include "monkeybyte/backend/SkillDiscovery.h"
 
-#include <daedalus/paths.h>
+#include <workbench/paths.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -26,7 +28,7 @@ std::string unquote(std::string s) {
 
 // Extracts the YAML front matter (between the first "---" line and the
 // next "---" line) and pulls scalar `name:` / `description:` values out
-// of it. Same file convention as daedalus::SkillManager::parse_frontmatter.
+// of it. Same file convention as workbench::SkillManager::parse_frontmatter.
 SkillEntry parse_skill_md(const std::filesystem::path& file,
                           const std::string& dir_name) {
     SkillEntry entry;
@@ -73,7 +75,14 @@ std::vector<SkillEntry> discover_skills(const std::filesystem::path& skills_root
 }
 
 std::vector<SkillEntry> discover_global_skills() {
-    return discover_skills(daedalus::Paths::global().global_skills_dir());
+    auto entries = discover_skills(workbench::Paths::global().global_skills_dir());
+    if (const char* home = std::getenv("HOME")) {
+        for (auto& skill : discover_skills(std::filesystem::path(home) / ".agents/skills")) {
+            if (std::ranges::find(entries, skill.name, &SkillEntry::name) == entries.end())
+                entries.push_back(std::move(skill));
+        }
+    }
+    return entries;
 }
 
 } // namespace monkeybyte

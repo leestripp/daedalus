@@ -13,6 +13,7 @@
 // CLI.
 
 #pragma once
+#include <daedalus/types/AgentStats.h>
 
 #include <cstddef>
 #include <string>
@@ -25,7 +26,6 @@ class ThinkingSpinner;
 
 namespace daedalus {
 class Agent;
-struct AgentStats;
 } // namespace daedalus
 
 namespace icarus::ui {

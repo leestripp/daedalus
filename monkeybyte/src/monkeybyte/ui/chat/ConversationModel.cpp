@@ -76,7 +76,7 @@ void ConversationModel::clear() {
 }
 
 PreparedConversation ConversationModel::prepare_history(
-    const std::vector<daedalus::HistoryEntry>& history) {
+    const std::vector<workbench::HistoryEntry>& history) {
     PreparedConversation prepared;
     prepared.rows.reserve(history.size() + 1);
     for (const auto& entry : history) {
@@ -115,7 +115,7 @@ void ConversationModel::replace_history(PreparedConversation prepared) {
 }
 
 void ConversationModel::replace_history(
-    const std::vector<daedalus::HistoryEntry>& history) {
+    const std::vector<workbench::HistoryEntry>& history) {
     replace_history(prepare_history(history));
 }
 

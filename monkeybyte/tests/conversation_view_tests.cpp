@@ -63,7 +63,7 @@ void run(Gtk::Application& app, Gtk::Window& window, Gtk::Box& root,
          monkeybyte::ConversationView& view, Gtk::Label& activity,
          Gtk::Box& composer) {
     using namespace std::chrono;
-    std::vector<daedalus::HistoryEntry> history;
+    std::vector<workbench::HistoryEntry> history;
     for (int i = 0; i < 3000; ++i) {
         const bool user = i % 2 == 0;
         history.push_back({user ? "user" : "assistant",

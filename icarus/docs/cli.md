@@ -38,10 +38,10 @@ icarus --version
 |---|---|
 | Interactive REPL in current directory | `icarus` |
 | Interactive REPL in a specific project | `icarus /path/to/project` |
-| Select a model | `icarus --model minimax-m3` |
+| Select a model | `icarus --model qwen-local` |
 | Auto-approve all tool calls | `icarus --auto` |
 | List available models | `icarus --model-list` |
-| Discover model endpoints | `icarus --discover-models minimax-m3` |
+| Discover model endpoints | `icarus --discover-models qwen-local` |
 | Run as A2A agent HTTP server | `icarus --a2a-agent` |
 | Load skills from a directory | `icarus --skills /path/to/skills` |
 | Use a specific daedalus home | `icarus --home ~/.local/share/daedalus` |
@@ -94,9 +94,9 @@ See also: [`DAEDALUS_HOME`](#daedalus_home) environment variable.
 Select the active model by its configured name (as listed by `--model-list`).
 
 ```
---model minimax-m2.7
+--model local-small
 --model qwen-3.6-35b
---model minimax-m3
+--model qwen-local
 ```
 
 The model must be registered in `daedalus.db` (see [Setup](#setup)). When
@@ -109,8 +109,8 @@ List all models registered in `daedalus.db` and exit without starting the REPL.
 ```
 $ icarus --model-list
 Available models:
-  minimax-m2.7 (provider=MiniMax, model_id=MiniMax-M2.7)
-  minimax-m3 (provider=MiniMax, model_id=MiniMax-M3)
+  local-small (provider=Strata, model_id=local-small)
+  qwen-local (provider=Strata, model_id=qwen3.8-flash-next)
 ```
 
 Initializes the agent (loading settings, skills, memory), then shuts down
@@ -123,9 +123,9 @@ and exit. This short-circuits before the agent is constructed — no REPL, no
 session state. Prints one model id per line. Exit code 1 on error.
 
 ```
-$ icarus --discover-models minimax-m3
-MiniMax-M2.7
-MiniMax-M3
+$ icarus --discover-models qwen-local
+local-small
+qwen3.8-flash-next
 ```
 
 ### `--agent-name <name>`
@@ -404,7 +404,7 @@ List configured providers in a table (`#`, name, host, plugin, timeout,
 masked key). The current provider is marked with `*`. The plugin column
 shows the explicit plugin set on the row, or `(auto: <name>)` for the
 plugin auto-detected from the provider name/host (daedalus
-§ProviderPlugins: `openai-compatible`, `minimax`, `moonshot`, `lmstudio`).
+§ProviderPlugins: `openai-compatible`, `strata`, `lmstudio`).
 
 #### `/provider-add <name> <host> <api_key|-> [plugin]`
 
@@ -434,8 +434,8 @@ shows only the **current provider's** configured models — use
 ```
 > /models
 #   Model ID              Context   Features
-1   MiniMax-M2.7          200000    reasoning
-2   MiniMax-M3            200000    reasoning [current]
+1   local-small          200000    reasoning
+2   qwen3.8-flash-next            200000    reasoning [current]
 ```
 
 #### `/models --configured [provider]`
@@ -618,7 +618,7 @@ once an LLM session exists.
 ```
 > /state
 State: Acting
-Provider plugin: moonshot
+Provider plugin: strata
 ```
 
 Possible states: `Idle`, `Understanding`, `Planning`, `Acting`, `Verifying`,
@@ -629,8 +629,7 @@ Possible states: `Idle`, `Understanding`, `Planning`, `Acting`, `Verifying`,
 
 List the thinking/reasoning levels the current model honors as a table,
 with `[active]` marking the selection. Row `0` is always `Default` (send
-nothing — the provider/model decides), so on/off models like MiniMax-M3
-show both states. Models without thinking control print a note.
+nothing — the provider/model decides), and the remaining rows depend on the model. Models without thinking control print a note.
 
 ```
 > /levels
@@ -645,13 +644,8 @@ show both states. Models without thinking control print a note.
 (Default = send nothing; the provider/model decides)
 ```
 
-Kimi K3.1 Pro and Highspeed are supported through daedalus's `moonshot`
-plugin. Configure `kimi-k3.1-pro` or `kimi-k3.1-pro-highspeed` for the
-pay-as-you-go platform, or `k3.1-pro` / `k3.1-pro-highspeed` for Kimi Code.
-They offer `Default`/`Low`/`High`/`Max`; thinking cannot be disabled.
-`Default` preserves the endpoint default (`max` on the platform, `high` on
-Kimi Code). Moonshot recommends starting a new session after changing model
-or effort because the prefix cache is invalidated.
+For Strata Qwen3.8 Flash Next the advertised choices are None, Low and High.
+MonkeyByte uses the levels from `model/list`. Kimi Code runs as a separate CLI.
 
 #### `/level <name|#>`
 
@@ -741,9 +735,9 @@ On every interactive start, icarus prints a full configuration banner:
 ║  icarus — AI coding agent powered by daedalus                            ║
 ║  Version:       1.4.0
 ╠══════════════════════════════════════════════════════════════════════════╣
-║  Active model:    minimax-m2.7                                          ║
-║  Model id:        MiniMax-M2.7                                          ║
-║  Base URL:        https://api.minimax.io                                 ║
+║  Active model:    local-small                                          ║
+║  Model id:        local-small                                          ║
+║  Base URL:        http://localhost:8080                                 ║
 ║  Chat path:       /v1/chat/completions                                   ║
 ║  Max context:     200000                                                ║
 ║  Temperature:     0.7                                                   ║
@@ -1075,8 +1069,8 @@ easiest way to add one is inside icarus itself — open the settings TUI:
 or non-interactively:
 
 ```
-> /provider-add MiniMax https://api.minimax.io <api-key>
-> /model-add minimax-m3 MiniMax MiniMax-M3
+> /provider-add Strata http://localhost:8080 <api-key>
+> /model-add qwen-local Strata qwen3.8-flash-next
 ```
 
 ### Migrating from legacy settings

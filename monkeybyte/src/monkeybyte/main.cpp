@@ -1,3 +1,4 @@
+#include "monkeybyte/DesktopRelay.h"
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/Version.h"
 #include "monkeybyte/backend/Logger.h"
@@ -13,6 +14,7 @@
 #include <iostream>
 
 int main(int argc, char* argv[]) {
+    if (argc == 3 && std::string_view(argv[1]) == "--desktop-mcp") return monkeybyte::desktop_relay(argv[2]);
     // Handle version queries before Gtk::Application so they also work on
     // headless machines and never touch settings or open a display.
     for (int i = 1; i < argc; ++i) {

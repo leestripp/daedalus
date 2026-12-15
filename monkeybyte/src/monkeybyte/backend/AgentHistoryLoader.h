@@ -1,6 +1,6 @@
 #pragma once
 
-#include <daedalus/types/HistoryEntry.h>
+#include <workbench/types/HistoryEntry.h>
 
 #include <atomic>
 #include <cstdint>
@@ -20,7 +20,7 @@ namespace monkeybyte {
 // callback so an already-dispatched completion cannot cross workspaces.
 class AgentHistoryLoader {
 public:
-    using Snapshot = std::vector<daedalus::HistoryEntry>;
+    using Snapshot = std::vector<workbench::HistoryEntry>;
     using Callback =
         std::function<void(Snapshot snapshot, std::string error)>;
 
@@ -31,7 +31,7 @@ public:
     AgentHistoryLoader& operator=(const AgentHistoryLoader&) = delete;
 
     void restore(const std::filesystem::path& workspace, Callback callback,
-                 std::string codex_thread = {});
+                 std::string thread_id = {}, std::string engine = "codex");
     void cancel();
 
 private:

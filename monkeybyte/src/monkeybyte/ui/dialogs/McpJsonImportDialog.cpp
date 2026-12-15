@@ -4,7 +4,7 @@
 
 #include "monkeybyte/backend/McpBridge.h"
 
-#include <daedalus/settings.h>
+#include <workbench/settings.h>
 
 namespace monkeybyte {
 
@@ -85,7 +85,7 @@ void McpJsonImportDialog::on_import() {
 
     // SQLite writes can throw; keep the dialog open on failure.
     ui_guard("McpJsonImportDialog::on_import", [&] {
-        auto& store = daedalus::SettingsStore::instance();
+        auto& store = workbench::SettingsStore::instance();
         for (const auto& s : *parsed) store.upsert_mcp_server(s);
         signal_saved_.emit();
         hide();

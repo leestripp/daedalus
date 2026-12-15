@@ -1,5 +1,8 @@
 # daedalus bug report: flush worker SIGSEGV in Messages::save_impl (still present on main)
 
+> Historical report for the revision below. MonkeyByte now runs chat through
+> CLI children. See the [current desktop architecture](../design.md#cli-agent-plugins).
+
 **Date:** 2026-09-02
 **daedalus version:** main @ a671a4e (post-1.0.2)
 **Host:** MonkeyByte (GTK4 AI code editor, daedalus via CMake FetchContent)

@@ -4,15 +4,14 @@
 #include "monkeybyte/backend/ChimpFlowClient.h"
 #include "monkeybyte/backend/ModelBridge.h"
 #include "monkeybyte/backend/VoiceService.h"
-#include "monkeybyte/ui/chat/UserCommands.h"
 #include "monkeybyte/ui/UiGuard.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <daedalus/ProviderPlugin.h>
-#include <daedalus/ProviderRegistry.h>
-#include <daedalus/settings.h>
+#include <workbench/CliAgents.h>
+
+#include <workbench/settings.h>
 #include <nlohmann/json.hpp>
 
 
@@ -21,6 +20,11 @@ namespace monkeybyte {
 using nlohmann::json;
 
 namespace {
+unsigned driver_index(std::string_view id) {
+    auto driver = workbench::cli_agent(id);
+    return driver ? driver - workbench::cli_agents.data() : 0;
+}
+
 
 // 950 → "950", 12800 → "12.8k", 250000 → "250k" (same style as StatusBar)
 std::string kformat(int n) {
@@ -49,7 +53,8 @@ AgentPanel::AgentPanel(AppServices& services)
             Glib::signal_idle().connect_once([this, alive = alive_, command, respond = std::move(respond)]() mutable {
                 if (!*alive) { respond(false); return; }
                 // Set is only touched on the GTK main loop → no locking.
-                if (engine_ == "icarus" && always_approved_commands_.contains(command)) {
+                const bool remember = engine_ == "icarus" && !command.starts_with("Vault request");
+                if (remember && always_approved_commands_.contains(command)) {
                     respond(true);
                     return;
                 }
@@ -59,7 +64,7 @@ AgentPanel::AgentPanel(AppServices& services)
                     "Check the operation and its scope before approving.\n\n" +
                     command;
                 gtk_alert_dialog_set_detail(GTK_ALERT_DIALOG(dialog), detail.c_str());
-                const char* buttons[] = {"Deny", "Approve once", engine_ == "icarus" ? "Always" : nullptr, nullptr};
+                const char* buttons[] = {"Deny", "Approve once", remember ? "Always" : nullptr, nullptr};
                 gtk_alert_dialog_set_buttons(GTK_ALERT_DIALOG(dialog), buttons);
                 gtk_alert_dialog_set_cancel_button(GTK_ALERT_DIALOG(dialog), 0);
                 gtk_alert_dialog_set_default_button(GTK_ALERT_DIALOG(dialog), 0);
@@ -128,106 +133,66 @@ void AgentPanel::populate_models() {
     ui_guard("populate_models", [this] {
     access_dropdown_.set_visible(engine_ == "codex");
     approval_dropdown_.set_visible(engine_ == "codex");
-    thinking_dropdown_.set_visible(engine_ != "codex");
-    if (engine_ == "codex") {
-        updating_models_ = true;
-        auto names = Gtk::StringList::create({"Codex default"});
-        unsigned index = 0;
-        auto saved = services_.store.get("agent.model.codex").value_or("");
-        for (const auto& model : codex_models_) {
-            names->append(model);
-            if (saved == model) index = names->get_n_items()-1;
-        }
-        model_dropdown_.set_model(names);
-        model_dropdown_.set_selected(index);
-        updating_models_ = false;
-        signal_model_changed_.emit(current_model_display());
-        populate_thinking_levels();
-        if (!discovering_ && codex_models_.empty()) {
-            discovering_ = true;
-            std::thread([this, alive = alive_] {
-                std::vector<std::string> names;
-                json efforts = json::object();
-                std::string error;
-                try {
-                    auto models = daedalus::AppSession::models(true);
-                    if (!models) error = models.error();
-                    else for (const auto& model : *models)
-                        if (model.is_object() && model.contains("model") && model["model"].is_string())
-                        {
-                            auto id = model["model"].get<std::string>();
-                            names.push_back(id);
-                            if (model.contains("supportedReasoningEfforts"))
-                                for (const auto& level : model["supportedReasoningEfforts"])
-                                    if (level.contains("reasoningEffort") && level["reasoningEffort"].is_string())
-                                        efforts[id].push_back(level["reasoningEffort"]);
-                        }
-                } catch (const std::exception& e) { error = e.what(); }
-                Glib::signal_idle().connect_once([this, alive, names = std::move(names), efforts = std::move(efforts), error] {
-                    if (!*alive) return;
-                    ui_guard("Codex discovery", [&] {
-                        discovering_ = false;
-                        codex_models_ = names;
-                        efforts_ = efforts;
-                        if (engine_ != "codex") return;
-                        if (!error.empty()) show_error(error);
-                        if (!names.empty() && !processing_) populate_models();
-                    });
-                });
-            }).detach();
-        }
-        return;
-    }
-    std::string current;
-    if (auto item = model_dropdown_.get_selected_item())
-        current = std::dynamic_pointer_cast<Gtk::StringObject>(item)->get_string();
-    if (current.empty())
-        current = services_.chat->get_string("selected-model");
-
-    current = services_.store.get("agent.model." + engine_).value_or(current);
-    const auto models = model_bridge::list_models(
-        daedalus::SettingsStore::instance(), services_.store);
-    auto names = Gtk::StringList::create({});
-    unsigned selected = GTK_INVALID_LIST_POSITION;
-    unsigned default_idx = 0;
-    for (const auto& m : models) {
-        const std::string display = model_bridge::display_name(m);
-        names->append(display);
-        const auto idx = names->get_n_items() - 1;
-        if (display == current) selected = idx;
-        if (m.is_default) default_idx = idx;
-    }
-
-    // Avoid spurious selected-model emissions while the model list is swapped.
-    updating_models_ = true;
-    model_dropdown_.set_model(names);
-    if (selected != GTK_INVALID_LIST_POSITION)
-        model_dropdown_.set_selected(selected);
-    else if (names->get_n_items() > 0)
-        model_dropdown_.set_selected(default_idx);
-    updating_models_ = false;
-
-    // Announce the effective selection so the status bar stays in sync after
-    // initial population or when the list changes (e.g. from Settings).
-    if (auto item = model_dropdown_.get_selected_item()) {
-        const auto display =
-            std::dynamic_pointer_cast<Gtk::StringObject>(item)->get_string();
-        signal_model_changed_.emit(display);
-    }
-    populate_thinking_levels(); // levels are per-model (§ThinkingLevel)
+    steer_btn_.set_tooltip_text(engine_ == "kimi"
+        ? "Kimi’s ACP connection has no steering command. Send queues a follow-up."
+        : "Guide the active turn without starting another message");
+    if (discovering_ || processing_) return;
+    discovering_ = true;
+    const auto generation = ++catalog_generation_;
+    const auto cwd = services_.files.workspace();
+    std::thread([this,alive=alive_,generation,driver=engine_,cwd] {
+        json rows = json::array();
+        std::string error;
+        try {
+            auto result = workbench::AppSession::catalog(driver,cwd);
+            if (result) rows = std::move(*result);
+            else error = result.error();
+        } catch (const std::exception &e) { error=e.what(); }
+        Glib::signal_idle().connect_once([this,alive,generation,driver,rows=std::move(rows),error] {
+            if (!*alive) return;
+            ui_guard("CLI discovery",[&] {
+                if (generation != catalog_generation_ || engine_ != driver) return;
+                discovering_ = false;
+                auto names = Gtk::StringList::create({});
+                efforts_ = json::object();
+                model_keys_ = json::object();
+                unsigned selected = GTK_INVALID_LIST_POSITION;
+                unsigned fallback = 0;
+                auto saved = services_.store.get("agent.model."+engine_).value_or(
+                    engine_=="icarus" ? services_.chat->get_string("selected-model").raw() : "");
+                auto default_label = std::string(workbench::cli_agent(engine_)->label)+" default";
+                if (engine_!="icarus") names->append(default_label);
+                for (const auto &row : rows) {
+                    auto label = row.at("label").get<std::string>();
+                    if (engine_=="icarus" && row.at("default")) fallback = names->get_n_items();
+                    if (label==saved) selected=names->get_n_items();
+                    efforts_[label]=row.at("levels");
+                    if (row.at("default") && engine_!="icarus") efforts_[default_label]=row.at("levels");
+                    model_keys_[label]=row.at("id");
+                    names->append(label);
+                }
+                updating_models_ = true;
+                model_dropdown_.set_model(names);
+                if (names->get_n_items())
+                    model_dropdown_.set_selected(selected==GTK_INVALID_LIST_POSITION ? fallback : selected);
+                updating_models_ = false;
+                signal_model_changed_.emit(current_model_display());
+                populate_thinking_levels();
+                if (!error.empty()) show_error(error);
+            });
+        });
+    }).detach();
     });
 }
 
-// §ThinkingLevel — (re)fill the thinking dropdown for the selected model.
-// Always visible: a model without thinking support gets a single "None"
-// entry (inert — daedalus silently ignores the setting for it).
 void AgentPanel::populate_thinking_levels() {
     ui_guard("populate_thinking_levels", [this] {
-    const std::string display = current_model_display();
-    if (engine_ == "codex") {
+        auto display = current_model_display();
         auto names = Gtk::StringList::create({"Default"});
         unsigned selected = 0;
-        auto saved = services_.store.get("codex.effort." + display).value_or("");
+        auto key = engine_ == "icarus" ? "agent.thinking_level."+model_keys_.value(display,"") :
+            engine_+".effort."+display;
+        auto saved = services_.store.get(key).value_or("");
         if (efforts_.contains(display)) {
             for (const auto& entry : efforts_.at(display)) {
                 names->append(entry.get<std::string>());
@@ -239,55 +204,17 @@ void AgentPanel::populate_thinking_levels() {
         thinking_dropdown_.set_selected(selected);
         thinking_dropdown_.set_visible(names->get_n_items()>1);
         updating_thinking_ = false;
-        on_thinking_level_changed();
-        return;
-    }
-    auto& registry = daedalus::SettingsStore::instance();
-    const auto levels =
-        model_bridge::supported_thinking_levels(registry, services_.store, display);
-
-    // Saved per-model selection (monkeybyte.db kv "agent.thinking_level.<model>").
-    std::string saved = "Default";
-    const auto models = model_bridge::list_models(registry, services_.store);
-    const auto m = std::find_if(models.begin(), models.end(), [&](const UiModel& u) {
-        return model_bridge::display_name(u) == display;
-    });
-    if (m != models.end())
-        saved = services_.store.get("agent.thinking_level." + m->name).value_or("Default");
-
-    auto names = Gtk::StringList::create({});
-    unsigned selected = GTK_INVALID_LIST_POSITION;
-    if (levels.empty()) {
-        names->append("None");
-    } else {
-        names->append("Default");
-        for (const auto l : levels) names->append(daedalus::to_string(l));
-    }
-    for (unsigned i = 0; i < names->get_n_items(); ++i) {
-        if (names->get_string(i) == saved) {
-            selected = i;
-            break;
-        }
-    }
-
-    // Avoid spurious emissions while the list is swapped (§7.1 pattern).
-    updating_thinking_ = true;
-    thinking_dropdown_.set_model(names);
-    thinking_dropdown_.set_selected(
-        selected != GTK_INVALID_LIST_POSITION ? selected : 0);
-    updating_thinking_ = false;
-
-    // Sync the controller with the effective selection (a saved level that
-    // is no longer offered snaps back to the first entry).
-    on_thinking_level_changed();
+        if (engine_=="icarus")
+            controller_->set_thinking_level(workbench::thinking_level_from_string(names->get_string(selected).raw()));
     });
 }
 
 void AgentPanel::apply_text_thinking_level(
-    const std::string& model_name, daedalus::ThinkingLevel level) {
+    const std::string& model_name, workbench::ThinkingLevel level) {
     ui_guard("apply_text_thinking_level", [this, model_name, level] {
+        if (engine_!="icarus") return;
         const auto display = current_model_display();
-        auto& registry = daedalus::SettingsStore::instance();
+        auto& registry = workbench::SettingsStore::instance();
         const auto models = model_bridge::list_models(registry, services_.store);
         const auto current = std::find_if(
             models.begin(), models.end(), [&](const UiModel& model) {
@@ -297,7 +224,7 @@ void AgentPanel::apply_text_thinking_level(
 
         // Settings already persisted the choice. Update the header without
         // re-emitting its save handler, then apply it to the live agent.
-        const Glib::ustring desired = daedalus::to_string(level);
+        const Glib::ustring desired = workbench::to_string(level);
         const auto dropdown_model = thinking_dropdown_.get_model();
         updating_thinking_ = true;
         if (dropdown_model) {
@@ -321,22 +248,17 @@ void AgentPanel::on_thinking_level_changed() {
     auto item = thinking_dropdown_.get_selected_item();
     if (!item) return;
     const auto label = std::dynamic_pointer_cast<Gtk::StringObject>(item)->get_string();
-    if (engine_ == "codex") {
-        services_.store.set("codex.effort." + current_model_display(), label == "Default" ? "" : label.raw());
+    if (engine_ != "icarus") {
+        services_.store.set(engine_+".effort." + current_model_display(), label == "Default" ? "" : label.raw());
         return;
     }
-    const auto level = daedalus::thinking_level_from_string(label.raw());
+    const auto level = workbench::thinking_level_from_string(label.raw());
     controller_->set_thinking_level(level); // applied on next agent build
 
-    const std::string display = current_model_display();
-    auto& registry = daedalus::SettingsStore::instance();
-    const auto models = model_bridge::list_models(registry, services_.store);
-    const auto m = std::find_if(models.begin(), models.end(), [&](const UiModel& u) {
-        return model_bridge::display_name(u) == display;
-    });
-    if (m != models.end())
-        services_.store.set("agent.thinking_level." + m->name,
-                            daedalus::to_string(level));
+    const auto key = model_keys_.value(current_model_display(),"");
+    if (!key.empty())
+        services_.store.set("agent.thinking_level." + key,
+                            workbench::to_string(level));
     });
 }
 
@@ -359,16 +281,42 @@ void AgentPanel::build_header() {
     auto* header = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     header->add_css_class("chat-header");
 
-    auto* title = Gtk::make_managed<Gtk::Label>("Agent");
-    title->set_halign(Gtk::Align::START);
-
+    // Keep the selected label compact without truncating choices in the popup.
+    for (auto* picker : {&engine_dropdown_, &model_dropdown_, &thinking_dropdown_,
+                         &access_dropdown_, &approval_dropdown_}) {
+        picker->set_list_factory(picker->get_factory());
+        auto factory = Gtk::SignalListItemFactory::create();
+        factory->signal_setup().connect([](const Glib::RefPtr<Gtk::ListItem>& item) {
+            auto* label = Gtk::make_managed<Gtk::Label>();
+            label->set_ellipsize(Pango::EllipsizeMode::END);
+            label->set_xalign(0);
+            item->set_child(*label);
+        });
+        const bool access = picker == &access_dropdown_;
+        const bool approval = picker == &approval_dropdown_;
+        factory->signal_bind().connect([access, approval](const Glib::RefPtr<Gtk::ListItem>& item) {
+            auto value = std::dynamic_pointer_cast<Gtk::StringObject>(item->get_item());
+            auto* label = dynamic_cast<Gtk::Label*>(item->get_child());
+            if (label && value) {
+                auto text = value->get_string();
+                if (access && text == "Workspace write") text = "Workspace";
+                if (approval && text == "Ask when needed") text = "On request";
+                label->set_text(text);
+                label->set_tooltip_text(value->get_string());
+            }
+        });
+        picker->set_factory(factory);
+    }
+    engine_dropdown_.set_hexpand(true);
+    access_dropdown_.set_hexpand(true);
+    approval_dropdown_.set_hexpand(true);
     access_dropdown_.set_model(Gtk::StringList::create({"Read only", "Workspace write", "Full access"}));
     access_dropdown_.set_tooltip_text(
         "Full access disables the Codex sandbox. Commands can use all your account permissions, "
         "including sudo where available. Applies across workspaces from the next message.");
     const auto sandbox = services_.store.get("codex.sandbox");
     access_dropdown_.set_selected(sandbox == "danger-full-access" ? 2 :
-                                  sandbox == "workspace-write" ? 1 : 0);
+                                  !sandbox || sandbox == "workspace-write" ? 1 : 0);
     access_dropdown_.property_selected().signal_changed().connect([this] {
         ui_guard("Codex access", [this] {
             const auto selected = access_dropdown_.get_selected();
@@ -387,17 +335,19 @@ void AgentPanel::build_header() {
                                 "never" : "on-request");
         });
     });
-    engine_dropdown_.set_model(Gtk::StringList::create({"Icarus", "Codex"}));
-    engine_dropdown_.set_tooltip_text("Agent engine · Codex uses its own login and sandbox");
+    auto drivers = Gtk::StringList::create({});
+    for (auto &driver : workbench::cli_agents) drivers->append(driver.label);
+    engine_dropdown_.set_model(drivers);
+    engine_dropdown_.set_tooltip_text("Choose the CLI agent for this workspace");
     auto saved = services_.store.get("agent.engine").value_or("icarus");
-    if (saved == "icarus" || saved == "codex") engine_ = saved;
-    engine_dropdown_.set_selected(engine_ == "codex" ? 1 : 0);
+    if (workbench::cli_agent(saved)) engine_ = saved;
+    engine_dropdown_.set_selected(driver_index(engine_));
     controller_->set_engine(engine_);
     engine_dropdown_.property_selected().signal_changed().connect([this] {
         ui_guard("change engine", [this] {
             auto index = engine_dropdown_.get_selected();
-            if (!select_engine(index == 1 ? "codex" : "icarus"))
-                engine_dropdown_.set_selected(engine_ == "codex" ? 1 : 0);
+            if (!select_engine(workbench::cli_agents.at(index).id))
+                engine_dropdown_.set_selected(driver_index(engine_));
         });
     });
     model_dropdown_.set_hexpand(true);
@@ -415,7 +365,7 @@ void AgentPanel::build_header() {
     });
 
     // §ThinkingLevel — per-model thinking-level picker, right of the model
-    // dropdown; always visible (unsupported models show a single "None").
+    // dropdown, visible when the CLI advertises levels.
     thinking_dropdown_.set_tooltip_text("Thinking level");
     thinking_dropdown_.property_selected().signal_changed().connect(
         [this] { on_thinking_level_changed(); });
@@ -438,7 +388,7 @@ void AgentPanel::build_header() {
         icon->set_from_icon_name("mb-stop-symbolic");
         icon->set_pixel_size(12);
         box->append(*icon);
-        box->append(*Gtk::make_managed<Gtk::Label>("Stop"));
+
         stop_btn_.set_child(*box);
     }
     stop_btn_.set_tooltip_text("Stop the current turn");
@@ -458,17 +408,21 @@ void AgentPanel::build_header() {
 
     auto* engines = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL,8);
     engines->add_css_class("chat-header");
-    engines->append(*title);
     engines->append(engine_dropdown_);
-    engines->append(access_dropdown_);
-    engines->append(approval_dropdown_);
+    engines->append(stop_btn_);
+    engines->append(volume_btn_);
+    engines->append(clear_btn_);
     append(*engines);
     header->append(model_dropdown_);
     header->append(thinking_dropdown_);
-    header->append(stop_btn_);
-    header->append(volume_btn_);
-    header->append(clear_btn_);
     append(*header);
+    auto* permissions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+    permissions->set_margin_start(12);
+    permissions->set_margin_end(12);
+    permissions->set_margin_bottom(8);
+    permissions->append(access_dropdown_);
+    permissions->append(approval_dropdown_);
+    append(*permissions);
 
     // error banner (§7.2)
     error_banner_.add_css_class("error-banner");
@@ -597,50 +551,16 @@ void AgentPanel::build_input() {
     steer_btn_.set_name("agent-steer");
     steer_btn_.set_valign(Gtk::Align::END);
     steer_btn_.set_label("Steer");
-    steer_btn_.add_css_class("suggested-action");
-    steer_btn_.set_tooltip_text(
-        "Inject guidance into the running agent after its current tool-call batch");
     steer_btn_.set_sensitive(false);
     steer_btn_.signal_clicked().connect([this] { on_steer(); });
 
-    // §READ-IMAGE — image attachment. Emits ![name](path) into the input,
-    // which daedalus turns into an image_url part for vision models.
-    attach_btn_.set_icon_name("mb-file-image-symbolic");
-    attach_btn_.set_tooltip_text("Attach image");
-    attach_btn_.signal_clicked().connect([this] { on_attach_image(); });
-
     // §CHIMPFLOW — click-to-record, click-again-to-transcribe. The
     // transcript is inserted for review, never sent automatically.
+    mic_btn_.set_valign(Gtk::Align::END);
     mic_btn_.set_icon_name("mb-microphone-symbolic");
     mic_btn_.set_tooltip_text("Start dictation");
     mic_btn_.signal_clicked().connect([this] { on_microphone(); });
 
-    // §7.8 — user command menu ("/init", "/compress", …)
-    commands_btn_.set_label("/");
-    commands_btn_.set_tooltip_text("Commands");
-    auto* menu_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
-    menu_box->set_margin(6);
-    for (const auto& cmd : user_commands()) {
-        auto* row = Gtk::make_managed<Gtk::Button>();
-        row->add_css_class("flat");
-        auto* row_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-        auto* name = Gtk::make_managed<Gtk::Label>("/" + cmd.name);
-        auto* desc = Gtk::make_managed<Gtk::Label>(cmd.description);
-        desc->add_css_class("muted");
-        desc->set_wrap(true);
-        row_box->append(*name);
-        row_box->append(*desc);
-        row->set_child(*row_box);
-        row->signal_clicked().connect(
-            [this, name = cmd.name] { run_command(name); });
-        menu_box->append(*row);
-    }
-    auto* popover = Gtk::make_managed<Gtk::Popover>();
-    popover->set_child(*menu_box);
-    commands_btn_.set_popover(*popover);
-
-    bar->append(commands_btn_);
-    bar->append(attach_btn_);
     bar->append(mic_btn_);
     bar->append(*input_scroll);
     auto* send_stack = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
@@ -657,7 +577,7 @@ void AgentPanel::wire_controller() {
         set_processing(s == ChatState::Processing || s == ChatState::Cancelling);
         if (s == ChatState::Idle || s == ChatState::Error)
             verifier_active_ = false;
-        steer_btn_.set_sensitive(s == ChatState::Processing && !verifier_active_);
+        steer_btn_.set_sensitive(engine_ != "kimi" && s == ChatState::Processing && !verifier_active_);
         // §7.6 — the strip mirrors the agent state at all times.
         if (s == ChatState::Processing)
             show_activity(verifier_active_ ? "Validating…" : "Thinking…");
@@ -668,7 +588,7 @@ void AgentPanel::wire_controller() {
 
     marshal<bool>(controller_->verifier_active_changed, [this](bool active) {
         verifier_active_ = active;
-        steer_btn_.set_sensitive(processing_ && !active);
+        steer_btn_.set_sensitive(engine_ != "kimi" && processing_ && !active);
         if (active)
             show_activity("Validating…");
         else if (controller_->state() == ChatState::Processing)
@@ -740,8 +660,8 @@ void AgentPanel::wire_controller() {
     });
 
     // §8 — forward live agent stats to the status bar.
-    marshal<daedalus::AgentStats>(controller_->stats_changed,
-                                  [this](const daedalus::AgentStats& s) {
+    marshal<workbench::AgentStats>(controller_->stats_changed,
+                                  [this](const workbench::AgentStats& s) {
         signal_stats_changed_.emit(s);
     });
 
@@ -905,8 +825,6 @@ void AgentPanel::set_processing(bool processing) {
     access_dropdown_.set_sensitive(!processing);
     approval_dropdown_.set_sensitive(!processing);
     model_dropdown_.set_sensitive(!processing);
-    if (!processing && engine_ == "codex" && !codex_models_.empty() &&
-        model_dropdown_.get_model()->get_n_items() == 1) populate_models();
     // Send stays available while a turn runs: mid-turn submissions queue
     // host-side. Only restore_history() temporarily disables it. Stop mirrors
     // the worker state, including the short Cancelling phase.
@@ -924,28 +842,12 @@ void AgentPanel::on_send() {
     if (text.empty()) return; // §7.5 — mid-turn sends queue, never block
     if (text.find_first_not_of(" \t\n\r") == Glib::ustring::npos) return;
 
-    if (engine_ == "codex" && discovering_) {
-        show_activity("Loading Codex models…");
+    if (discovering_) {
+        show_activity("Loading CLI models…");
         return;
     }
     if (history_loading_) {
-        // Keep the composer intact; neither a normal turn nor a slash command
-        // may construct the live agent while its session is still being read.
         show_activity("Restoring conversation…");
-        return;
-    }
-
-    // §7.8 — intercept user commands before they reach the agent.
-    const std::string raw = text;
-    if (auto cmd = parse_command(raw)) {
-        input_.get_buffer()->set_text("");
-        error_banner_.set_visible(false);
-        run_command(*cmd);
-        return;
-    }
-    if (looks_like_command(raw)) {
-        input_.get_buffer()->set_text("");
-        add_info_bubble("Unknown command " + raw + " — try /help");
         return;
     }
 
@@ -974,7 +876,7 @@ void AgentPanel::on_steer() {
 nlohmann::json AgentPanel::send_message_sync(const std::string& text,
                                             const std::string& model,
                                             int timeout_s) {
-    if (processing_ || history_loading_ || (engine_ == "codex" && discovering_))
+    if (processing_ || history_loading_ || discovering_)
         return {{"error", "chat is busy"}};
     if (text.empty() ||
         text.find_first_not_of(" \t\n\r") == std::string::npos)
@@ -1095,7 +997,11 @@ nlohmann::json AgentPanel::conversation_state() const {
     const auto adjustment = conversation_view_->scroller().get_vadjustment();
     return {
         {"engine",engine_},
-        {"discovering",engine_ == "codex" && discovering_},
+        {"model",current_model_display()},
+        {"thinking_levels",efforts_.value(current_model_display(),json::array())},
+        {"thinking",thinking_dropdown_.get_selected_item() ?
+            std::dynamic_pointer_cast<const Gtk::StringObject>(thinking_dropdown_.get_selected_item())->get_string().raw() : ""},
+        {"discovering",discovering_},
         {"model_size", conversation_model_.size()},
         {"revision", conversation_model_.revision()},
         {"user_turns", conversation_model_.user_turns()},
@@ -1118,94 +1024,9 @@ nlohmann::json AgentPanel::conversation_state() const {
     };
 }
 
-// §READ-IMAGE — gated on the plugin's vision table so a text-only model
-// gets a clear note here instead of daedalus silently dropping the image.
-void AgentPanel::on_attach_image() {
-    if (!current_model_supports_vision()) {
-        add_info_bubble("The selected model (" + current_model_display() +
-                        ") doesn't support image input.");
-        return;
-    }
-
-    auto* toplevel = dynamic_cast<Gtk::Window*>(get_root());
-    if (!toplevel) return;
-
-    auto dialog = Gtk::FileDialog::create();
-    dialog->set_title("Attach image");
-    auto images = Gtk::FileFilter::create();
-    images->set_name("Images");
-    for (const char* mime : {"image/png", "image/jpeg", "image/gif",
-                             "image/bmp", "image/webp"})
-        images->add_mime_type(mime);
-    auto any = Gtk::FileFilter::create();
-    any->set_name("All files");
-    any->add_pattern("*");
-    auto filters = Gio::ListStore<Gtk::FileFilter>::create();
-    filters->append(images);
-    filters->append(any);
-    dialog->set_filters(filters);
-    dialog->set_default_filter(images);
-
-    dialog->open(*toplevel, [this, dialog](Glib::RefPtr<Gio::AsyncResult>& result) {
-        Glib::RefPtr<Gio::File> file;
-        try {
-            file = dialog->open_finish(result);
-        } catch (const Gtk::DialogError&) {
-            return; // cancelled
-        } catch (const Glib::Error& e) {
-            show_error(std::string("Attach image: ") + e.what());
-            return;
-        }
-        if (!file) return;
-        const std::string path = file->get_path();
-        if (path.empty()) return; // non-local file — nothing daedalus can read
-        const std::string name = Glib::path_get_basename(path);
-
-        // Append on a fresh line when the input already has text; the
-        // markdown stays visible and editable before sending.
-        auto buffer = input_.get_buffer();
-        std::string text = buffer->get_text();
-        if (!text.empty() && text.back() != '\n') text += '\n';
-        text += "![" + name + "](" + path + ")";
-        buffer->set_text(text);
-        input_.grab_focus();
-    });
-}
-
-bool AgentPanel::current_model_supports_vision() {
-    const std::string display = current_model_display();
-    if (display.empty()) return true;
-
-    auto& registry = daedalus::SettingsStore::instance();
-    const auto models = model_bridge::list_models(registry, services_.store);
-    const UiModel* model = nullptr;
-    for (const auto& m : models)
-        if (model_bridge::display_name(m) == display) { model = &m; break; }
-    if (!model) return true; // unknown — let the API decide
-
-    std::string host;
-    for (const auto& prov : model_bridge::list_providers(registry))
-        if (prov.name == model->provider) { host = prov.host; break; }
-
-    const auto plugin =
-        daedalus::ProviderRegistry::resolve(model->provider, host);
-    if (!plugin) return true;
-    for (const auto& info : plugin->known_models()) {
-        const std::string& id = info.model_id;
-        if (id.size() == model->model_id.size() &&
-            std::equal(id.begin(), id.end(), model->model_id.begin(),
-                       [](char x, char y) {
-                           return std::tolower(static_cast<unsigned char>(x)) ==
-                                  std::tolower(static_cast<unsigned char>(y));
-                       }))
-            return info.supports_vision;
-    }
-    return true; // not in the plugin table — assumed vision-capable
-}
-
-std::string AgentPanel::current_model_display() {
+std::string AgentPanel::current_model_display() const {
     if (auto item = model_dropdown_.get_selected_item())
-        return std::dynamic_pointer_cast<Gtk::StringObject>(item)->get_string();
+        return std::dynamic_pointer_cast<const Gtk::StringObject>(item)->get_string();
     return {};
 }
 
@@ -1213,161 +1034,6 @@ std::string AgentPanel::current_model_display() {
 void AgentPanel::add_info_bubble(const std::string& text) {
     conversation_model_.append_info(text);
     conversation_view_->follow_tail();
-}
-
-void AgentPanel::run_command(const std::string& name) {
-    error_banner_.set_visible(false);
-    // §7.5 — input is no longer disabled mid-turn, so commands are
-    // reachable while the agent works. Most are idle-only (they inspect
-    // or rebuild the session); /help is pure UI and /compress is
-    // explicitly supported mid-turn by daedalus (§7.8).
-    if (processing_ && name != "help" && name != "compress") {
-        add_info_bubble("**/" + name + "** is only available while the agent "
-                        "is idle — typed messages are queued and picked up "
-                        "when the current turn ends.");
-        return;
-    }
-
-    if (name == "clear") {
-        clear_history();
-        return;
-    }
-    if (name == "init") {
-        // Base prompt mirrors the icarus CLI's /init (docs/cli.md §3);
-        // handed to the agent as a normal message so Stop cancels it.
-        // Plan.md P2: the project type tunes what AGENTS.md should cover
-        // (a film workspace has no build commands; a C++ one does).
-        std::string prompt =
-            "Please analyze this project and create or update the "
-            "AGENTS.md file. The file should include: project overview, "
-            "tech stack, build and test commands, project structure, "
-            "code style and conventions, and any other relevant "
-            "information for AI coding agents. First explore the "
-            "codebase (look at CMakeLists.txt, README, source files, "
-            "etc.), then write a comprehensive AGENTS.md using the "
-            "execute_bash tool.";
-        const auto& ws = services_.files.workspace();
-        if (!ws.empty()) {
-            if (const auto* type =
-                    services_.project_types.detect(ws.string())) {
-                if (type->id == "film")
-                    prompt =
-                        "Please analyze this filmmaking project and create "
-                        "or update the AGENTS.md file. The file should "
-                        "include: project overview (script title, format, "
-                        "genre, logline), document inventory (screenplays "
-                        "in .fountain, treatments/shot lists/notes in "
-                        "Markdown), project structure, the current draft "
-                        "status, and any conventions an AI assistant should "
-                        "follow (Fountain syntax for scripts, Markdown for "
-                        "everything else). First explore the workspace "
-                        "files, then write the AGENTS.md using the "
-                        "execute_bash tool. Keep the existing "
-                        "<!-- monkeybyte:type: film --> comment at the top "
-                        "if one is present.";
-                else if (type->id == "web")
-                    prompt +=
-                        " This is a web project: document package.json "
-                        "scripts, the framework, and the dev/build/test "
-                        "commands.";
-                else if (type->id == "cpp")
-                    prompt +=
-                        " This is a C++ project: document the CMake "
-                        "targets, C++ standard, and warning/test setup.";
-                if (type->id != "film")
-                    prompt +=
-                        " Keep the <!-- monkeybyte:type: " + type->id +
-                        " --> comment at the top if one is present.";
-            }
-        }
-        controller_->send_message(prompt, current_model_display());
-        return;
-    }
-    if (name == "compress") {
-        if (!controller_->has_agent()) {
-            add_info_bubble("Nothing to compress yet — start a session first.");
-            return;
-        }
-        // §7.8 — daedalus compresses the history internally: immediately
-        // when idle, at the current cycle's end mid-turn. The outcome
-        // arrives via the strip ("Compacting…") and the compaction bubble
-        // on success, or an error bubble when the request was rejected
-        // (too short) / the summary call failed — compress_context()
-        // returns false only for the up-front rejections, which carry
-        // their own message.
-        if (controller_->compress_context())
-            add_info_bubble("🗜 Compression requested — daedalus is compressing "
-                            "the context.");
-        return;
-    }
-    if (name == "help") {
-        std::string text = "Available commands:\n";
-        for (const auto& c : user_commands())
-            text += "- **/" + c.name + "** — " + c.description + "\n";
-        add_info_bubble(text);
-        return;
-    }
-    if (name == "usage") {
-        const auto s = controller_->stats();
-        if (!s) {
-            add_info_bubble("No session yet — send a message first.");
-            return;
-        }
-        std::string text;
-        {
-            char buf[256];
-            std::snprintf(buf, sizeof(buf),
-                          "Iteration %d/%d · tokens %d (prompt %d, completion %d) · "
-                          "context %d/%d · tool calls %d done, %d failed",
-                          s->iteration, s->max_iterations, s->total_tokens,
-                          s->prompt_tokens, s->completion_tokens, s->total_tokens,
-                          s->max_context_size, s->completed_tool_calls,
-                          s->failed_tool_calls);
-            text = buf;
-        }
-        // §ContextCache — server-side prompt-cache hits (only shown once the
-        // provider actually reports any; §ProviderPlugins plugin name too).
-        if (s->cached_tokens > 0)
-            text += " · cached " + std::to_string(s->cached_tokens);
-        if (const auto plugin = controller_->active_plugin(); !plugin.empty())
-            text += " · plugin " + plugin;
-        add_info_bubble(text);
-        return;
-    }
-    if (name == "tools") {
-        const auto tools = controller_->tools();
-        if (tools.empty()) {
-            add_info_bubble("No session yet — send a message first.");
-            return;
-        }
-        std::string text = "Registered tools:\n";
-        for (const auto& t : tools) text += "- **" + t.name + "** — " + t.description + "\n";
-        add_info_bubble(text);
-        return;
-    }
-    if (name == "skills") {
-        const auto skills = controller_->skills();
-        if (skills.empty()) {
-            add_info_bubble("No skills loaded.");
-            return;
-        }
-        std::string text = "Loaded skills:\n";
-        for (const auto& s : skills) text += "- **" + s.name + "** — " + s.description + "\n";
-        add_info_bubble(text);
-        return;
-    }
-    if (name == "mcp") {
-        const auto servers = controller_->mcp_servers();
-        if (servers.empty()) {
-            add_info_bubble("No MCP servers configured. Add them in Settings → MCP Servers.");
-            return;
-        }
-        std::string text = "Configured MCP servers:\n";
-        for (const auto& s : servers) text += "- " + s + "\n";
-        add_info_bubble(text);
-        return;
-    }
-    add_info_bubble("Unknown command /" + name + " — try /help");
 }
 
 void AgentPanel::cancel_session() {
@@ -1396,6 +1062,8 @@ void AgentPanel::clear_history() {
 }
 
 void AgentPanel::leave_workspace() {
+    ++catalog_generation_;
+    discovering_ = false;
     always_approved_commands_.clear();
     ++history_generation_;
     history_loading_ = false;
@@ -1433,16 +1101,21 @@ void AgentPanel::scroll_conversation(const std::string& destination) {
 // rows. GTK performs one model splice; ListView binds visible rows lazily,
 // independently of total history size.
 bool AgentPanel::select_engine(const std::string& engine) {
-    if (engine != "icarus" && engine != "codex") return false;
+    if (!workbench::cli_agent(engine)) return false;
     if (engine == engine_) return true;
     if (processing_ || controller_->state() == ChatState::Processing ||
         controller_->state() == ChatState::Cancelling) return false;
     leave_workspace();
     error_banner_.set_visible(false);
+    ++catalog_generation_;
+    model_keys_ = json::object();
+    efforts_ = json::object();
+    discovering_ = false;
     engine_ = engine;
     controller_->set_engine(engine_);
     services_.store.set("agent.engine",engine_);
-    engine_dropdown_.set_selected(engine == "codex" ? 1 : 0);
+    engine_changed_.emit();
+    engine_dropdown_.set_selected(driver_index(engine));
     populate_models();
     restore_history();
     return true;
@@ -1515,6 +1188,7 @@ void AgentPanel::restore_history() {
 }
 
 void AgentPanel::reload_history() {
+    populate_models();
     services_.voice->stop_all();
     restore_history();
 }

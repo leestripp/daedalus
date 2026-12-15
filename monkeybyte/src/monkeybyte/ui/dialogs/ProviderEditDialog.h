@@ -21,10 +21,8 @@ public:
     // Quick-fill presets for the "+ MiniMax / + OpenAI / + Ollama / + Kimi /
     // + LM Studio" buttons (§4.5). Each pins its daedalus provider plugin
     // explicitly so host auto-detection can't surprise (§ProviderPlugins).
-    static UiProvider preset_minimax();
-    static UiProvider preset_openai();
+    static UiProvider preset_strata();
     static UiProvider preset_ollama();
-    static UiProvider preset_kimi();
     static UiProvider preset_lmstudio();
 
     sigc::signal<void()> signal_saved() { return signal_saved_; }
@@ -39,7 +37,7 @@ private:
     Gtk::PasswordEntry api_key_;
     Gtk::SpinButton timeout_;
     // §ProviderPlugins — "Auto-detect" (index 0, stored as empty) plus every
-    // plugin registered in daedalus::ProviderRegistry.
+    // plugin registered in workbench::ProviderRegistry.
     Gtk::DropDown plugin_;
     Glib::RefPtr<Gtk::StringList> plugin_list_;
 

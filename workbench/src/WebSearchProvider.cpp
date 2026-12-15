@@ -6,9 +6,9 @@
 // design notes. HTTP via OmniNet::HTTP::Client (same client the legacy
 // SerperSearchTool / SearxngSearchTool used); JSON via nlohmann.
 
-#include "tools/websearch/WebSearchProvider.h"
+#include <workbench/WebSearchProvider.h>
 
-#include "daedalus/paths.h"
+#include "workbench/paths.h"
 
 #include <OmniNet.h>
 #include <http/HttpClient.h>
@@ -25,7 +25,7 @@
 
 using nlohmann::json;
 
-namespace daedalus {
+namespace workbench {
 
 namespace {
 
@@ -848,9 +848,9 @@ WebSearchOutcome run_web_search_chain(
 }
 
 std::vector<WebSearchProviderSettings> load_web_search_chain() {
-    const auto& paths = daedalus::Paths::global();
+    const auto& paths = workbench::Paths::global();
     try {
-        auto store = daedalus::SettingsStore::for_home(paths.user_data_root());
+        auto store = workbench::SettingsStore::for_home(paths.user_data_root());
         return store.get_web_search_providers();  // already priority-ordered
     } catch (...) {
         return {};
@@ -876,4 +876,4 @@ std::string web_search_startup_status() {
     return "[WEB-SEARCH] failover chain: " + line.str();
 }
 
-}  // namespace daedalus
+}  // namespace workbench

@@ -34,6 +34,7 @@ public:
     // replace the current view. Safe when nothing was restored yet.
     void reload_history();
     bool approve_terminal(const std::string& input) { return controller_->approve_terminal(input); }
+    sigc::signal<void()>& signal_engine_changed() { return engine_changed_; }
     bool select_engine(const std::string& engine);
     // Tear down the cached agent so the next message rebuilds it with
     // current settings (e.g. after MCP servers change). Chat is kept.
@@ -41,7 +42,7 @@ public:
     // Apply a level saved in Settings → Models when its model is also the
     // current chat model. Other models pick up their saved level on selection.
     void apply_text_thinking_level(const std::string& model_name,
-                                   daedalus::ThinkingLevel level);
+                                   workbench::ThinkingLevel level);
 
     // Extra context (e.g. editor selection) attached to outgoing messages.
     void set_context_provider(std::function<std::string()> provider) {
@@ -50,7 +51,7 @@ public:
 
     // Tools of the live agent session (empty when no session exists) —
     // used by Settings → Agent → Tools.
-    std::vector<daedalus::ToolInfo> agent_tools() const {
+    std::vector<workbench::ToolInfo> agent_tools() const {
         return controller_->tools();
     }
 
@@ -77,7 +78,7 @@ public:
         return signal_counts_changed_;
     }
     // §8 — live agent stats for the status bar (zeroed when no session).
-    sigc::signal<void(const daedalus::AgentStats&)> signal_stats_changed() {
+    sigc::signal<void(const workbench::AgentStats&)> signal_stats_changed() {
         return signal_stats_changed_;
     }
 
@@ -103,18 +104,10 @@ private:
     void show_error(const std::string& message);
     void on_send();
     void on_steer();
-    // §READ-IMAGE — attach-button flow: vision gate, file dialog, then
-    // the chosen path is appended to the input as ![name](path), which
-    // daedalus's LLMClient turns into an image_url content part.
-    void on_attach_image();
     // §CHIMPFLOW — click once to record, again to transcribe for review.
     void on_microphone();
     void update_microphone(DictationState state);
     void refresh_microphone();
-    // Mirrors LLMClient::model_supports_vision(): consult the provider
-    // plugin's static model table; unknown models are assumed capable.
-    bool current_model_supports_vision();
-
     // §7.6 — activity strip: fixed above the input bar (outside the
     // scroller, so it can't be clipped). Always visible; the label shows
     // the current agent state and the spinner spins while a turn runs.
@@ -122,10 +115,8 @@ private:
     void poke_activity(); // activity advanced: refresh label + keep spinning
     void stop_activity(const std::string& idle_text = "Ready"); // turn over
 
-    // §7.8 — user commands ("/init", "/compress", …)
-    void run_command(const std::string& name);
     void add_info_bubble(const std::string& text); // transient, not persisted
-    std::string current_model_display();
+    std::string current_model_display() const;
 
     void restore_history();
     void refresh_counts();
@@ -143,12 +134,14 @@ private:
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
     // header
+    sigc::signal<void()> engine_changed_;
     Gtk::DropDown engine_dropdown_;
     Gtk::DropDown access_dropdown_;
     Gtk::DropDown approval_dropdown_;
     nlohmann::json efforts_ = nlohmann::json::object();
     std::string engine_ = "icarus";
-    std::vector<std::string> codex_models_;
+    std::uint64_t catalog_generation_ = 0;
+    nlohmann::json model_keys_ = nlohmann::json::object();
     bool discovering_ = false;
     Gtk::DropDown model_dropdown_;
     Gtk::DropDown thinking_dropdown_; // §ThinkingLevel — per-model levels
@@ -170,8 +163,6 @@ private:
     Gtk::ScrolledWindow* input_scroller_ = nullptr;
     Gtk::Button send_btn_;
     Gtk::Button steer_btn_;
-    Gtk::MenuButton commands_btn_; // §7.8 — "/" user commands
-    Gtk::Button attach_btn_;       // §READ-IMAGE — image attachment
     Gtk::Button mic_btn_;          // §CHIMPFLOW — dictation toggle
 
     SpeechStreamSegmenter speech_stream_; // §CHIMPFLOW-STREAM
@@ -206,7 +197,7 @@ private:
 
     sigc::signal<void(const std::string&)> signal_model_changed_;
     sigc::signal<void(int, int)> signal_counts_changed_;
-    sigc::signal<void(const daedalus::AgentStats&)> signal_stats_changed_;
+    sigc::signal<void(const workbench::AgentStats&)> signal_stats_changed_;
 };
 
 } // namespace monkeybyte

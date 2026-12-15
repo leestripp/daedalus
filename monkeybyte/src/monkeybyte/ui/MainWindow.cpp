@@ -473,10 +473,12 @@ void MainWindow::wire_signals() {
 
     // Settings → Agent → Tools lists the live agent's tools when a
     // session exists.
+    chat_panel_->signal_engine_changed().connect([this] { sidebar_->settings_panel()->refresh_cli_agents(); });
+    sidebar_->settings_panel()->set_cli_selector([this](const auto& id){ return chat_panel_->select_engine(id); });
     sidebar_->settings_panel()->set_tool_list_provider(
         [this] { return chat_panel_->agent_tools(); });
     sidebar_->settings_panel()->signal_text_thinking_level_changed().connect(
-        [this](const std::string& model_name, daedalus::ThinkingLevel level) {
+        [this](const std::string& model_name, workbench::ThinkingLevel level) {
             chat_panel_->apply_text_thinking_level(model_name, level);
         });
 
@@ -487,7 +489,7 @@ void MainWindow::wire_signals() {
 
     // §8 — live agent stats (tokens, cached, iterations, tool calls).
     chat_panel_->signal_stats_changed().connect(
-        [this](const daedalus::AgentStats& stats) {
+        [this](const workbench::AgentStats& stats) {
             status_bar_->set_agent_stats(stats);
         });
 
@@ -804,11 +806,25 @@ void MainWindow::register_ui_commands() {
                 return nlohmann::json{{"error", "no selection in the active editor"}};
             return nlohmann::json{{"ok", true},
                                   {"path", sel->path},
+                                  {"revision", editor_area_->revision()},
                                   {"start_line", sel->start_line},
                                   {"start_col", sel->start_col},
                                   {"end_line", sel->end_line},
                                   {"end_col", sel->end_col},
                                   {"text", sel->text}};
+        });
+    ctl.register_command("editor.replace_selection",
+        "Use path, revision, start_line, start_col, end_line, end_col from editor.selection and replacement text. Does not save.",
+        [this](const nlohmann::json& a) {
+            EditorArea::Selection expected;
+            expected.path = a.at("path").get<std::string>();
+            expected.start_line = a.at("start_line");
+            expected.start_col = a.at("start_col");
+            expected.end_line = a.at("end_line");
+            expected.end_col = a.at("end_col");
+            if (!editor_area_->replace_selection(expected,a.at("revision"),a.at("text")))
+                return nlohmann::json{{"error","Selection changed or not editable"}};
+            return nlohmann::json{{"ok",true}};
         });
     ctl.register_command("app.geometry", "Current window/panel geometry {}",
         [this](const nlohmann::json&) {
@@ -965,7 +981,7 @@ void MainWindow::register_ui_commands() {
     // """ + S + """14 test surface """ + DASH + """ drive a real chat turn headlessly: full
     // agent stack (provider HTTP, tools, the lot), blocking until the turn
     // ends. This is the way to smoke-test configured providers/models.
-    ctl.register_command("chat.engine", "Select an idle chat engine {engine: icarus|codex}",
+    ctl.register_command("chat.engine", "Select an idle chat engine {engine: icarus|codex|kimi}",
         [this](const nlohmann::json& args) {
             return nlohmann::json{{"ok",chat_panel_->select_engine(args.value("engine",""))}};
         });

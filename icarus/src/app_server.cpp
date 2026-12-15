@@ -1,7 +1,11 @@
+#include <daedalus/CliAgents.h>
+#include <daedalus/default_paths.h>
+#include <daedalus/model_discovery.h>
+#include <daedalus/types/HistoryEntry.h>
+#include <workbench/DesktopActions.h>
 // SPDX-License-Identifier: BSL-1.0
 #include <algorithm>
 #include <atomic>
-#include <iterator>
 #include <condition_variable>
 #include <csignal>
 #include <daedalus/Agent.h>
@@ -15,6 +19,7 @@
 #include <daedalus/types/ToolInfo.h>
 #include <fcntl.h>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <thread>
 #include <unistd.h>
@@ -42,8 +47,10 @@ struct Channel final : AgentSink {
         std::lock_guard lock(output);
         for (size_t off = 0; off < line.size();) {
             auto n = write(fd, line.data() + off, line.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) return;
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                return;
             off += n;
         }
     }
@@ -56,15 +63,12 @@ struct Channel final : AgentSink {
         event("item/agentMessage/delta", {{"itemId", "assistant"}, {"delta", text}});
     }
     void on_tool_call(std::string_view name, std::string_view id, const json &args) noexcept override {
-        event("item/started",
-              {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"args", args}}}});
+        event("item/started", {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"args", args}}}});
     }
-    void on_tool_progress(std::string_view name, std::string_view id,
-                          const json &data) noexcept override {
+    void on_tool_progress(std::string_view name, std::string_view id, const json &data) noexcept override {
         event("icarus/progress", {{"name", name}, {"itemId", id}, {"progress", data}});
     }
-    void on_tool_result(std::string_view name, std::string_view id,
-                        const json &data) noexcept override {
+    void on_tool_result(std::string_view name, std::string_view id, const json &data) noexcept override {
         event("item/completed",
               {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"result", data}}}});
     }
@@ -88,8 +92,7 @@ struct Channel final : AgentSink {
         cancelled = true;
         wake.notify_all();
     }
-    void on_background_process_completed(std::string_view process,
-                                         const json &result) noexcept override {
+    void on_background_process_completed(std::string_view process, const json &result) noexcept override {
         event("icarus/background", {{"process", process}, {"result", result}});
     }
     void on_command_auto_approved(std::string_view command, ApprovalSource source) noexcept override {
@@ -97,7 +100,8 @@ struct Channel final : AgentSink {
     }
     json request(const std::string &method, json params) {
         std::unique_lock lock(gates);
-        if (cancelled) return nullptr;
+        if (cancelled)
+            return nullptr;
         const int id = ++sequence;
         pending[id] = std::nullopt;
         params["threadId"] = thread_id;
@@ -114,7 +118,8 @@ struct Channel final : AgentSink {
     }
     void answer(const json &msg) {
         std::lock_guard lock(gates);
-        if (!msg.at("id").is_number_integer()) return;
+        if (!msg.at("id").is_number_integer())
+            return;
         auto it = pending.find(msg.at("id").get<int>());
         if (it != pending.end() && !it->second.has_value()) {
             it->second = msg.value("result", json(nullptr));
@@ -137,7 +142,8 @@ class DesktopTool final : public daedalus::BaseTool {
     json execute(const json &args, HostToolContext &) override {
         if (auto c = parent.lock()) {
             auto result = c->request("icarus/hostTool", {{"name", get_name()}, {"args", args}});
-            if (result.is_object()) return result;
+            if (result.is_object())
+                return result;
         }
         return {{"status", "error"}, {"error", "Host tool unavailable"}};
     }
@@ -153,9 +159,12 @@ struct Server {
     explicit Server(int fd) : channel(std::make_shared<Channel>(fd)) {}
     ~Server() {
         channel->stop();
-        if (agent) agent->cancel();
-        if (worker.joinable()) worker.join();
-        if (agent) agent->shutdown();
+        if (agent)
+            agent->cancel();
+        if (worker.joinable())
+            worker.join();
+        if (agent)
+            agent->shutdown();
         channel->current = nullptr;
     }
     void run(std::string text, bool compress) {
@@ -168,21 +177,25 @@ struct Server {
                     error = std::string("Compression: ") + daedalus::to_string(outcome);
                 }
             } else {
-                if (!text.empty()) agent->submit_user_message(std::move(text), {}, source);
-                if (!channel->cancelled) agent->run_one_turn();
+                if (!text.empty())
+                    agent->submit_user_message(std::move(text), {}, source);
+                if (!channel->cancelled)
+                    agent->run_one_turn();
             }
             if (channel->cancelled || agent->state() == AgentState::Cancelled) {
                 agent->clear_pending_messages();
                 status = "interrupted";
             } else if (agent->state() == AgentState::Error || agent->turn_had_terminal_error())
                 status = "failed";
-            if (status != "completed") agent->clear_steer_messages();
+            if (status != "completed")
+                agent->clear_steer_messages();
         } catch (const std::exception &e) {
             status = "failed";
             error = e.what();
         }
         json turn = {{"id", std::to_string(channel->turn.load())}, {"status", status}};
-        if (!error.empty()) turn["error"] = {{"message", error}};
+        if (!error.empty())
+            turn["error"] = {{"message", error}};
         const auto st = agent->stats();
         channel->event("icarus/stats", {{"iteration", st.iteration},
                                         {"max_iterations", st.max_iterations},
@@ -205,39 +218,94 @@ struct Server {
     void dispatch(const json &msg) {
         auto id = msg.value("id", json(nullptr));
         if (!msg.contains("method")) {
-            if (!id.is_null()) channel->answer(msg);
+            if (!id.is_null())
+                channel->answer(msg);
             return;
         }
         auto method = msg.at("method").get<std::string>();
-        if (id.is_null()) return;
+        if (id.is_null())
+            return;
         auto p = msg.value("params", json::object());
         auto reply = [&](json r) { channel->send({{"id", id}, {"result", r}}); };
         auto fail = [&](std::string message, int code = -32602) {
             channel->send({{"id", id}, {"error", {{"code", code}, {"message", message}}}});
         };
         if (method == "initialize") {
-            if (initialized) return fail("Already initialized");
+            if (initialized)
+                return fail("Already initialized");
             initialized = true;
             return reply({{"userAgent", "icarus/" ICARUS_VERSION}, {"protocolVersion", 1}});
         }
-        if (!initialized) return fail("Initialize first");
+        if (!initialized)
+            return fail("Initialize first");
         auto &db = SettingsStore::instance();
+        if (method == "icarus/history" || method == "icarus/clear") {
+            if (agent)
+                return fail("Close the current thread first");
+            auto root = fs::canonical(p.at("cwd").get<std::string>());
+            if (!fs::is_directory(root))
+                return fail("Invalid workspace");
+            json rows = json::array();
+            if (method == "icarus/history") {
+                std::ranges::transform(Agent::read_history_snapshot(root),std::back_inserter(rows),[](const auto &entry){
+                    return json{{"role", entry.role},{"content", entry.content},
+                                {"source", entry.source},{"received_at", entry.received_at}};
+                });
+            } else {
+                for (const auto &dir : {resolve_agent_dir(root, ""), root / ".daedalus"}) {
+                    for (auto suffix : {"", ".tmp", ".crash"})
+                        fs::remove(dir / (std::string("messages.json") + suffix));
+                    if (fs::exists(dir / "daedalus.db"))
+                        SettingsStore::for_home(dir).delete_messages_json("default");
+                }
+            }
+            return reply({{"entries", rows}});
+        }
+        if (method == "icarus/discover") {
+            auto provider = db.get_provider(p.at("provider").get<std::string>());
+            if (!provider || !icarus_provider(provider->name, provider->host, provider->plugin))
+                return fail("Unknown local provider");
+            auto key = provider->api_key;
+            if (key.starts_with("${") && key.ends_with("}")) {
+                auto value = std::getenv(key.substr(2, key.size() - 3).c_str());
+                key = value ? value : "";
+            }
+            auto result = discover_models(provider->host, key, provider->discovery_endpoint);
+            if (!result.success)
+                return fail(result.error_message);
+            json rows = json::array();
+            std::ranges::transform(result.models,std::back_inserter(rows),[](const auto &model){
+                return json{{"id", model.id}, {"context_length", model.context_length}};
+            });
+            return reply({{"models", rows}});
+        }
         if (method == "model/list") {
             json models = json::array();
-            std::ranges::transform(db.list_models(), std::back_inserter(models), [](const auto &m) {
-                return json{{"id", m.name}, {"model", m.name},
-                            {"displayName", m.model_id}, {"provider", m.provider}};
-            });
+            const auto preferred = db.get_default_model_name();
+            for (const auto &m : db.list_models()) {
+                json efforts = json::array();
+                std::ranges::transform(db.supported_thinking_levels_for_model(m.name),std::back_inserter(efforts),
+                    [](auto level){ return json{{"reasoningEffort", to_string(level)}}; });
+                models.push_back({{"id", m.name},
+                                  {"model", m.name},
+                                  {"displayName", m.model_id},
+                                  {"provider", m.provider},
+                                  {"isDefault", preferred == m.name},
+                                  {"supportedReasoningEfforts", efforts}});
+            }
             return reply({{"data", models}, {"nextCursor", nullptr}});
         }
         if (method == "thread/start") {
-            if (agent) return fail("One workspace per process");
+            if (agent)
+                return fail("One workspace per process");
             AgentConfig cfg;
             cfg.project_root = fs::canonical(p.at("cwd").get<std::string>());
-            if (!fs::is_directory(cfg.project_root)) return fail("Invalid workspace");
+            if (!fs::is_directory(cfg.project_root))
+                return fail("Invalid workspace");
             cfg.model_name = p.value("model", db.get_default_model_name());
             auto model = db.resolve_model(cfg.model_name);
-            if (!model) return fail("Unknown Icarus model");
+            if (!model || !icarus_provider(model->provider, model->host, model->plugin))
+                return fail("Select a local Icarus model or switch CLI agents");
             cfg.max_context_size = model->max_context_size;
             cfg.temperature = model->temperature;
             cfg.session_id =
@@ -246,13 +314,32 @@ struct Server {
             cfg.auto_approve = p.value("autoApprove", false);
             cfg.verification_enabled = db.get_bool("verification_enabled", false);
             cfg.system_prompt = p.value("systemPrompt", "");
-            cfg.thinking_level = thinking_level_from_string(p.value("thinking", "Default"));
+            const auto thinking = p.value("thinking", "Default");
+            cfg.thinking_level = thinking_level_from_string(thinking);
+            const auto levels = db.supported_thinking_levels_for_model(cfg.model_name);
+            if (cfg.thinking_level == ThinkingLevel::Default && thinking != "Default" &&
+                thinking != "default")
+                return fail("Unknown thinking level");
+            if (cfg.thinking_level != ThinkingLevel::Default &&
+                std::ranges::find(levels, cfg.thinking_level) == levels.end())
+                return fail("Unsupported thinking level for this model");
             cfg.skills_dirs = {Paths::global().global_skills_dir()};
             cfg.mcp_enabled = p.value("mcp", true);
             cfg.tools_disabled = p.value("disabledTools", std::set<std::string>{});
+            if (p.contains("desktopMcpSocket")) {
+                auto socket = p.at("desktopMcpSocket").get<std::string>();
+                if (!socket.starts_with("/tmp/monkeybyte-mcp-") || !socket.ends_with("/rpc") ||
+                    socket.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 20)
+                        != socket.size() - 4)
+                    return fail("Invalid desktop MCP endpoint");
+                cfg.session_mcp = AgentConfig::SessionMcp{
+                    "monkeybyte", "/proc/" + std::to_string(getppid()) + "/exe", {"--desktop-mcp", socket}};
+                cfg.tools_disabled.insert({"vault", "brain", "web_search", "web_fetch"});
+            }
             cfg.skills_disabled = p.value("disabledSkills", std::set<std::string>{});
             for (const auto &s : db.list_mcp_servers())
-                if (!s.enabled) cfg.mcp_servers_disabled.insert(s.name);
+                if (!s.enabled)
+                    cfg.mcp_servers_disabled.insert(s.name);
             cfg.max_agent_iterations = db.get_max_agent_iterations();
             cfg.max_tool_result_size = db.get_max_tool_result_size();
             cfg.max_request_size = db.get_max_request_size();
@@ -261,10 +348,12 @@ struct Server {
             next->initialize();
             next->set_remember_approvals(false);
             source = p.value("source", "user");
-            if (!source.starts_with("user:")) source = "user";
+            if (!source.starts_with("user:"))
+                source = "user";
             for (const auto &def : p.value("hostTools", json::array())) {
                 const auto name = def.at("function").at("name").get<std::string>();
-                if (name != "app_ui_control" && name != "web_fetch")
+                if (name != "app_ui_control" && name != "web_fetch" && name != "brain" && name != "vault" &&
+                    name != "web_search" && !workbench::desktop_action(name))
                     return fail("Unsupported desktop tool");
                 next->register_tool(std::make_unique<DesktopTool>(channel, def));
             }
@@ -282,9 +371,11 @@ struct Server {
                                               {"plugin", agent->active_provider_plugin()}});
             return reply({{"thread", {{"id", channel->thread_id}}},
                           {"model", cfg.model_name},
+                          {"thinking", to_string(cfg.thinking_level)},
                           {"cwd", cfg.project_root.string()}});
         }
-        if (!agent || p.value("threadId", "") != channel->thread_id) return fail("Invalid thread");
+        if (!agent || p.value("threadId", "") != channel->thread_id)
+            return fail("Invalid thread");
         if (method == "turn/interrupt" || method == "turn/steer") {
             if (!busy || p.value(method == "turn/steer" ? "expectedTurnId" : "turnId", "") !=
                              std::to_string(channel->turn.load()))
@@ -304,15 +395,19 @@ struct Server {
             if (!input.is_array() || input.size() != 1 || input[0].value("type", "") != "text")
                 return fail("Expected one text input");
             text = input[0].at("text").get<std::string>();
-            if (text.empty()) return fail("Empty input");
+            if (text.empty())
+                return fail("Empty input");
         }
         if (method == "turn/steer") {
-            if (agent->verifier_active()) return fail("Verifier active");
+            if (agent->verifier_active())
+                return fail("Verifier active");
             agent->submit_steer_message(text, source);
             return reply({{"turnId", p["expectedTurnId"]}});
         }
-        if (busy) return fail("Turn already active");
-        if (worker.joinable()) worker.join();
+        if (busy)
+            return fail("Turn already active");
+        if (worker.joinable())
+            worker.join();
         // §Router (2026-12-14): a regular send can consume a queued
         // completion before its wake arrives. An empty drain is a no-op.
 
@@ -329,10 +424,12 @@ struct Server {
 int run_app_server() {
     std::signal(SIGPIPE, SIG_IGN);
     int fd = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
-    if (fd < 0 || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 1;
+    if (fd < 0 || dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
+        return 1;
     Server server(fd);
     for (std::string line; std::getline(std::cin, line);) {
-        if (line.size() > 32 * 1024 * 1024) return 1;
+        if (line.size() > 32 * 1024 * 1024)
+            return 1;
         auto msg = json::parse(line, nullptr, false);
         try {
             if (msg.is_object()) {

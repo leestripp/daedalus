@@ -1,13 +1,13 @@
 /**
  * @file ThinkingLevel.cpp
- * @brief Implementation of daedalus::ThinkingLevel string helpers.
+ * @brief Implementation of workbench::ThinkingLevel string helpers.
  */
-#include "daedalus/types/ThinkingLevel.h"
+#include "workbench/types/ThinkingLevel.h"
 
 #include <algorithm>
 #include <cctype>
 
-namespace daedalus {
+namespace workbench {
 
 const char* to_string(ThinkingLevel level) noexcept {
     switch (level) {
@@ -36,4 +36,4 @@ ThinkingLevel thinking_level_from_string(std::string_view s) noexcept {
     return ThinkingLevel::Default;
 }
 
-}  // namespace daedalus
+}  // namespace workbench

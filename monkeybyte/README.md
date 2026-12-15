@@ -8,11 +8,10 @@ specification lives in [`docs/design.md`](docs/design.md).
 
 Pick a workspace folder, edit files in a GtkSourceView editor, and talk to
 an agent in the chat panel. The engine selector starts the matching
-`icarus app-server` or `codex app-server` child automatically. Install the
+`icarus app-server`, `codex app-server` or `kimi acp` child automatically. Install the
 matching Icarus binary beside MonkeyByte or on PATH for native providers
 including Strata. Codex is optional and uses its own CLI login, model list,
-reasoning levels and sandbox. It starts read-only. Select Workspace write
-for edits. **Full access** disables the Codex sandbox across workspaces.
+reasoning levels and sandbox. New profiles default to Workspace write. Saved access settings take precedence. **Full access** disables the Codex sandbox across workspaces.
 Use it only for trusted projects. Commands inherit the desktop user's file,
 network and display access and can use sudo if the operating system permits it.
 With **Never ask**, commands can run without approval outside the workspace.
@@ -22,25 +21,40 @@ actions requiring extra permission. This preference applies across workspaces
 from the next message. Switch engines while idle. Clearing a Codex chat starts a new
 conversation on the next send and leaves the old thread in Codex.
 
+### CLI agents and desktop access
+
+MonkeyByte is a frontend for CLI tools. **Only Icarus links Daedalus.**
+Select an idle agent in the chat header or Settings → CLI Agents.
+
+| Agent | Setup |
+|---|---|
+| Icarus | Configure Strata, LM Studio or Ollama, fetch models and choose one in Icarus Models. |
+| Codex | Install `codex` and run `codex login`. |
+| Kimi Code | Install `kimi` and run `kimi acp --login`. Kimi supplies model and thinking options. |
+
+The desktop supplies the workspace, browser and document actions, live
+selection, undoable selection replacement, Second Brain, web search and
+a vault broker. Settings → Agent controls individual tools. All three CLIs
+receive them through the session-only `monkeybyte` MCP server. Reviewing a vault request
+allows listing names and kinds or checking an API key against its stored
+HTTPS URL. The broker returns an HTTP status only. It never sends decrypted
+fields to the CLI. A CLI with unrestricted user-level filesystem access can
+still access local data independently. Choose permissions accordingly.
+
 ## Requirements
 
 - CMake ≥ 3.28, Ninja, a C++23 compiler
 - gtkmm-4.0, gtksourceview-5, webkitgtk-6.0, vte-2.91-gtk4, md4c,
   libcurl, sqlite3, nlohmann_json ≥ 3.11, libpipewire-0.3
-- Network access on first configure (fetches daedalus + OmniNet)
+- Network access on first configure (fetches OmniNet)
 
 ## Build & run (development)
 
 ```bash
-# §Monorepo (2026-09-24): PREFERRED — build everything from the repo root:
-#   (cd .. && cmake -S . -B build && cmake --build build -j$(nproc))
-# One ./build for library + hosts. The standalone build below still works
-# (dual-mode) but creates a per-component build/ you must clean up yourself.
-# (run.sh auto-detects both build trees; superbuild binaries land in
-# build/icarus/ and build/monkeybyte/).
-cmake -B build -G Ninja
+# Run from the monorepo root
+cmake -S . -B build
 cmake --build build
-./run.sh
+./monkeybyte/run.sh
 ```
 
 > **Note:** running `./build/monkeybyte` directly aborts with
@@ -137,7 +151,13 @@ is not supported (they would share its `.daedalus/` agent state).
 
 ## Chat agent
 
-The side-panel chat is a full agent session, not a one-shot prompt box:
+Dictate or type a message. Enter sends and Shift+Enter inserts a newline.
+MonkeyByte forwards slash-prefixed text to the selected CLI as ordinary input.
+Steer is available during active Icarus and Codex turns. With Kimi Code over
+ACP, use Send to queue a follow-up. Kimi’s terminal has its own Ctrl+S shortcut.
+
+The following features describe Icarus sessions. Codex and Kimi Code each control
+their own history, permissions and tools.
 
 - **Keep typing while it works** — the input is never disabled. Messages
   sent mid-turn with **Send** are queued (FIFO) and run when the current
@@ -153,10 +173,6 @@ The side-panel chat is a full agent session, not a one-shot prompt box:
   even after context compression has rewritten the middle of it. The
   transcript is virtualized for long sessions; scrolling up pauses automatic
   following, and **Jump to latest** returns to the newest activity.
-- **/commands** — via the `/` button: `/help`, `/clear`, `/init`,
-  `/compress`, `/usage`, `/tools`, `/skills`, `/mcp`. `/compress` reports
-  what actually happened (compressed, too short, deferred to the next
-  turn) instead of silently no-oping.
 - **Live feedback** — streamed replies, per-tool progress cards with live
   command output, context/token stats in the status bar, and error
   banners with actionable hints (bad API key, rate limit, …) while
@@ -164,17 +180,25 @@ The side-panel chat is a full agent session, not a one-shot prompt box:
 - **Approvals** — bash commands ask before running (Deny / Approve /
   Always for that command), with a global auto-approve toggle in
   Settings → Interface.
-- **Skills, tools & MCP** — the agent loads workspace `.agents/skills/`,
-  Daedalus core tools (shell, web search, memory, scheduling, image/PDF
-  reading), host tools (web fetch and UI/browser control), and configured MCP
-  servers; each group can be disabled in Settings → Agent.
+- **Skills and tools** — Settings → Agent controls Icarus skills, core tools
+  and additional MCP servers. Each CLI discovers its own skills.
 
-### OpenAI prompt cache
+### One skill for all three CLIs
 
-For native OpenAI Responses API-key requests, `cached 42k/50k (84%)` means 84%
-of the last request’s input tokens were served from cache. `cached 0/50k (0%)`
-is a reported miss; `cached —` means no measurement is available. Other
-providers, including Strata, keep their existing hit-only display.
+Put a shared skill at `~/.agents/skills/<name>/SKILL.md` with YAML `name`
+and `description` fields. Start a fresh session. Refer to the `monkeybyte`
+server and its advertised names. Some clients prefix them with
+`mcp__monkeybyte__` or require a tool search. Skills provide instructions.
+The server provides access and enforces the current window’s permissions.
+
+Call `workspace_info` to check the root. Use `editor_open` with a path and
+optional one-based line, then `editor_selection`. Pass the returned path,
+revision and range unchanged to `editor_replace_selection` with new `text`
+for an unsaved edit. Refresh the selection after a conflict. Use
+`browser_open` and `browser_read` for visible pages, `web_search` and
+`web_fetch` for research, `brain` for Second Brain, `vault` for brokered
+operations and `app_ui_control` for allowed UI commands. Respect missing
+tools and approval denials. The HTTP automation port is separate.
 
 ## Project types
 
@@ -228,7 +252,7 @@ application registered, MonkeyByte tells you instead of failing silently.
 MonkeyByte has a real web browser built into the editor area (WebKitGTK —
 JavaScript enabled, arbitrary local/remote URLs). Open one from the ☰
 tab-bar menu (**Open Browser**, loads the home URL from Settings →
-Interface) or let the agent open one for you — typically the dev server it
+Interface) or let Icarus open one for you — typically the dev server it
 just started.
 
 Features:
@@ -247,7 +271,7 @@ Features:
   previews alongside code tabs ("Open as …" in the Workspace tree).
   Markdown previews have a **Refresh** button in the file header that
   reloads the document and its relative images from disk.
-- **Agent integration** — the chat agent can drive and inspect browser
+- **Agent integration** — CLI agents can drive and inspect browser
   tabs (`browser.open / navigate / read / eval / links / console /
   upload / device`), e.g. open your app, read the rendered page, click
   around and report console errors. `browser.device {}` lists the stable

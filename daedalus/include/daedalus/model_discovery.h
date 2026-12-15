@@ -7,6 +7,7 @@
  * other provider that implements the OpenAI model-list contract.
  */
 #pragma once
+#include <daedalus/types/ProviderConfig.h>
 
 #include <string>
 #include <vector>
@@ -15,7 +16,6 @@
 
 namespace daedalus {
 
-struct ResolvedModelConfig;  // Defined in daedalus/settings.h
 
 /// @brief Result of a model-discovery request.
 struct ModelDiscoveryResult {

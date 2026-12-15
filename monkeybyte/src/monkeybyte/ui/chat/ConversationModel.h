@@ -1,6 +1,6 @@
 #pragma once
 
-#include <daedalus/types/HistoryEntry.h>
+#include <workbench/types/HistoryEntry.h>
 
 #include <cstdint>
 #include <giomm/liststore.h>
@@ -77,12 +77,12 @@ public:
 
     void clear();
     static PreparedConversation prepare_history(
-        const std::vector<daedalus::HistoryEntry>& history);
+        const std::vector<workbench::HistoryEntry>& history);
     void replace_history(PreparedConversation prepared);
     // Test/component convenience; production history uses prepare_history()
     // on AgentHistoryLoader before crossing to GTK.
     void replace_history(
-        const std::vector<daedalus::HistoryEntry>& history);
+        const std::vector<workbench::HistoryEntry>& history);
     void remove_welcome();
 
     std::uint64_t append_user(const std::string& text,

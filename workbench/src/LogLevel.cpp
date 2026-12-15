@@ -1,10 +1,10 @@
 /**
  * @file LogLevel.cpp
- * @brief Implementation of daedalus::to_string(LogLevel).
+ * @brief Implementation of workbench::to_string(LogLevel).
  */
-#include "daedalus/types/LogLevel.h"
+#include "workbench/types/LogLevel.h"
 
-namespace daedalus {
+namespace workbench {
 
 const char* to_string(LogLevel level) noexcept {
     switch (level) {
@@ -18,4 +18,4 @@ const char* to_string(LogLevel level) noexcept {
     return "Unknown";
 }
 
-}  // namespace daedalus
+}  // namespace workbench

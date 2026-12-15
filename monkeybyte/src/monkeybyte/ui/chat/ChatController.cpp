@@ -1,3 +1,6 @@
+#include <workbench/DesktopActions.h>
+#include "monkeybyte/backend/VaultBroker.h"
+#include <workbench/SharedTools.h>
 #include "monkeybyte/ui/chat/ChatController.h"
 #include "monkeybyte/ui/chat/ToolResultPolicy.h"
 
@@ -8,10 +11,10 @@
 #include "monkeybyte/ui/chat/WebFetchTool.h"
 #include "monkeybyte/ui/UiGuard.h"
 
-#include <daedalus/default_paths.h>
-#include <daedalus/paths.h>
-#include <daedalus/settings.h>
-#include <daedalus/types/ErrorKind.h>
+#include <workbench/default_paths.h>
+#include <workbench/paths.h>
+#include <workbench/settings.h>
+#include <workbench/types/ErrorKind.h>
 
 #include <glibmm/miscutils.h>
 
@@ -66,17 +69,17 @@ struct ApprovalGate {
 
 } // namespace
 
-// daedalus::AgentSink → ChatController signals (design §10.1 vocabulary).
-class PanelSink : public daedalus::AgentSink {
+// CLI events → ChatController signals (design §10.1 vocabulary).
+class PanelSink {
 public:
     explicit PanelSink(ChatController& controller) : controller_(controller) {}
 
-    void on_assistant_delta(std::string_view text) noexcept override {
+    void on_assistant_delta(std::string_view text) noexcept {
         controller_.text_delta.emit(std::string(text));
     }
 
     void on_tool_call(std::string_view name, std::string_view call_id,
-                      const json& args) noexcept override {
+                      const json& args) noexcept {
         // noexcept sink: any escape is std::terminate — catch and log.
         ui_guard("on_tool_call", [&] {
         ToolInfo t;
@@ -91,7 +94,7 @@ public:
     }
 
     void on_tool_progress(std::string_view /*name*/, std::string_view call_id,
-                          const json& progress) noexcept override {
+                          const json& progress) noexcept {
         ui_guard("on_tool_progress", [&] {
         ToolInfo t;
         t.id = call_id;
@@ -126,7 +129,7 @@ public:
     }
 
     void on_tool_result(std::string_view name, std::string_view call_id,
-                        const json& result) noexcept override {
+                        const json& result) noexcept {
         ui_guard("on_tool_result", [&] {
         ToolInfo t;
         t.id = call_id;
@@ -198,13 +201,13 @@ public:
     // before/after token counts). Surface it in the chat and refresh the
     // status-bar context figure, which just dropped.
     void on_compaction(std::size_t before_tokens,
-                       std::size_t after_tokens) noexcept override {
+                       std::size_t after_tokens) noexcept {
         controller_.compacted.emit(before_tokens, after_tokens);
         controller_.emit_stats();
     }
 
-    void on_error(daedalus::ErrorKind kind, std::string_view message,
-                  bool will_retry) noexcept override {
+    void on_error(workbench::ErrorKind kind, std::string_view message,
+                  bool will_retry) noexcept {
         // §7.2 — structured error channel. Terminal failures (will_retry
         // == false) are shown in the chat IMMEDIATELY: daedalus feeds a
         // fatal 4xx back into the conversation and loops, ending the turn
@@ -213,7 +216,7 @@ public:
         // only feed the detail capture. Everything is mirrored to the
         // error log for after-the-fact diagnosis, tagged with the
         // machine-readable ErrorKind.
-        const std::string kind_name = daedalus::to_string(kind);
+        const std::string kind_name = workbench::to_string(kind);
         Logger::instance().error("[" + kind_name + "] " +
                                  (will_retry ? "API error (transient): "
                                              : "API error (terminal): ") +
@@ -234,20 +237,20 @@ public:
             terminal_error_ = line;
         }
         // Actionable hints for the failure classes the user can fix (§7.2).
-        if (kind == daedalus::ErrorKind::Auth)
+        if (kind == workbench::ErrorKind::Auth)
             line += "\nCheck the API key in Settings → Providers.";
-        else if (kind == daedalus::ErrorKind::RateLimited)
+        else if (kind == workbench::ErrorKind::RateLimited)
             line += "\nProvider rate limit — retry shortly or switch model.";
         // New terminal error: surface it live (AgentPanel marshals the
         // signal onto the GTK main loop).
         controller_.error_message.emit(std::move(line));
     }
 
-    void on_log(daedalus::LogLevel level, std::string_view message) noexcept override {
+    void on_log(workbench::LogLevel level, std::string_view message) noexcept {
         // §7.2 — capture Error/Fatal lines so the turn-end error banner can
         // show the real cause (e.g. HTTP 404 body) instead of a generic
         // "agent reported an error". Log lines stay out of the live UI.
-        if (level != daedalus::LogLevel::Error && level != daedalus::LogLevel::Fatal)
+        if (level != workbench::LogLevel::Error && level != workbench::LogLevel::Fatal)
             return;
         Logger::instance().error(message); // untruncated mirror (§7.2)
         std::string line(message);
@@ -296,7 +299,7 @@ public:
         return terminal_error_;
     }
 
-    bool request_command_approval(std::string_view command) override {
+    bool request_command_approval(std::string_view command) {
         auto gate = std::make_shared<ApprovalGate>();
         {
             std::lock_guard lock(gates_mutex_);
@@ -324,12 +327,12 @@ public:
     // §BUG-008 — a command ran WITHOUT prompting (auto-approve mode or one
     // of daedalus's approval caches). Informational only; mirror it to the
     // error log so there is an audit trail of unprompted executions.
-    void on_command_auto_approved(
+    static void on_command_auto_approved(
         std::string_view command,
-        daedalus::ApprovalSource source) noexcept override {
-        const char* why = source == daedalus::ApprovalSource::AutoApprove
+        workbench::ApprovalSource source) noexcept {
+        const char* why = source == workbench::ApprovalSource::AutoApprove
             ? "auto-approve"
-            : source == daedalus::ApprovalSource::SessionCache
+            : source == workbench::ApprovalSource::SessionCache
                 ? "session-approved cache"
                 : "persisted approvals cache";
         Logger::instance().error("Command ran without approval prompt (" +
@@ -338,7 +341,7 @@ public:
     }
 
     void on_background_process_completed(
-        std::string_view process_id, const json& result) noexcept override {
+        std::string_view process_id, const json& result) noexcept {
         ui_guard("on_background_process_completed", [&] {
         auto call_id = background_calls_.take_call_id(process_id);
         if (!call_id) return;
@@ -359,7 +362,7 @@ public:
         });
     }
 
-    void on_turn_requested(std::string_view source) noexcept override {
+    void on_turn_requested(std::string_view source) noexcept {
         (void)source;
         // Do not start a jthread from the process monitor. AgentPanel
         // marshals this signal to the GTK main thread first.
@@ -418,13 +421,13 @@ void ChatController::set_context_provider(std::function<std::string()> provider)
     context_provider_ = std::move(provider);
 }
 
-void ChatController::set_thinking_level(daedalus::ThinkingLevel level) {
+void ChatController::set_thinking_level(workbench::ThinkingLevel level) {
     thinking_level_ = level;
 }
 
 bool ChatController::approve_terminal(const std::string& input) {
     if (terminal_auto_approve) {
-        sink_->on_command_auto_approved(input, daedalus::ApprovalSource::AutoApprove);
+        PanelSink::on_command_auto_approved(input, workbench::ApprovalSource::AutoApprove);
         return true;
     }
     return sink_->request_command_approval("Terminal input\n" + input);
@@ -435,15 +438,30 @@ void ChatController::ensure_remote(const std::string& display) {
     if (services_.files.workspace().empty()) throw std::runtime_error("Open a workspace before starting chat");
     auto workspace = std::filesystem::canonical(services_.files.workspace()).string();
     json params = {{"cwd", workspace}};
-    if (codex) {
+    const auto disabled = services_.store.load_disabled_tools();
+    json catalog = json::array();
+    for (auto &def : {AppUiTool::get_definition(), WebFetchTool::get_definition(),
+                      workbench::brain_definition(),workbench::search_definition(),VaultBroker::definition()}) {
+        auto name = def.at("function").at("name").get<std::string>();
+        if (std::ranges::find(disabled,name)==disabled.end()) catalog.push_back(def);
+    }
+    if (std::ranges::find(disabled,"app_ui_control")==disabled.end())
+        for (auto &action : workbench::desktop_actions()) {
+            if (std::ranges::find(disabled,action.name)!=disabled.end()) continue;
+            catalog.push_back(action.definition());
+        }
+    if (engine_ == "kimi") {
+        if (display != "Kimi Code default") params["model"] = display;
+        params["thinking"] = services_.store.get("kimi.effort."+display).value_or("");
+    } else if (codex) {
         const auto sandbox = services_.store.get("codex.sandbox");
         params["sandbox"] = sandbox == "danger-full-access" || sandbox == "workspace-write"
-                                ? *sandbox : "read-only";
+                                ? *sandbox : sandbox ? "read-only" : "workspace-write";
         params["approvalPolicy"] = services_.store.get("codex.approval_policy") == "never" ?
                                    "never" : "on-request";
         if (display != "Codex default") params["model"] = display;
     } else {
-        auto& db = daedalus::SettingsStore::instance();
+        auto& db = workbench::SettingsStore::instance();
         auto models = model_bridge::list_models(db, services_.store);
         auto selected = std::find_if(models.begin(), models.end(), [&](const auto& m) {
             return model_bridge::display_name(m) == display;
@@ -451,9 +469,8 @@ void ChatController::ensure_remote(const std::string& display) {
         if (selected == models.end()) throw std::runtime_error("Unknown Icarus model");
         params["model"] = selected->name;
         params["source"] = interactive_source();
-        params["hostTools"] = json::array({AppUiTool().get_definition(), WebFetchTool().get_definition()});
         params["autoApprove"] = services_.store.get("agent.auto_approve").value_or("0") == "1";
-        params["thinking"] = daedalus::to_string(thinking_level_.load());
+        params["thinking"] = workbench::to_string(thinking_level_.load());
         params["mcp"] = services_.store.get("agent.mcp_enabled").value_or("1") == "1";
         params["disabledSkills"] = services_.store.load_disabled_skills();
         params["disabledTools"] = services_.store.load_disabled_tools();
@@ -465,14 +482,19 @@ void ChatController::ensure_remote(const std::string& display) {
             params["systemPrompt"] = type->system_prompt;
         }
     }
+    if (codex && params["sandbox"]=="read-only")
+        std::erase_if(catalog.get_ref<json::array_t&>(),[](const json &def){
+            return def.at("function").at("name")=="editor_replace_selection";
+        });
+    params["desktopMcpTools"] = catalog;
     if (remote_.load() && remote_config_ == params) return;
     remote_.store(nullptr);
     remote_config_ = params;
-    if (codex) {
-        codex_thread_ = services_.store.get("codex.thread." + workspace).value_or("");
-        if (!codex_thread_.empty()) params["threadId"] = codex_thread_;
+    if (engine_ != "icarus") {
+        external_thread_ = services_.store.get(engine_+".thread." + workspace).value_or("");
+        if (!external_thread_.empty()) params["threadId"] = external_thread_;
     }
-    auto session = std::make_shared<daedalus::AppSession>(daedalus::AppSession::Callbacks{
+    auto session = std::make_shared<workbench::AppSession>(workbench::AppSession::Callbacks{
         .event = [this](const std::string& name, const json& p) {
             if (name == "item/agentMessage/delta") {
                 streamed_ = true;
@@ -504,7 +526,7 @@ void ChatController::ensure_remote(const std::string& display) {
                 for (const auto& t : p.at("skills"))
                     skills_.push_back({t.value("name",""),t.value("description",""),{},{}});
             } else if (name == "icarus/stats") {
-                daedalus::AgentStats st;
+                workbench::AgentStats st;
                 st.iteration = p.at("iteration").get<decltype(st.iteration)>();
                 st.max_iterations = p.at("max_iterations").get<decltype(st.max_iterations)>();
                 st.prompt_tokens = p.at("prompt_tokens").get<decltype(st.prompt_tokens)>();
@@ -523,14 +545,14 @@ void ChatController::ensure_remote(const std::string& display) {
             } else if (name == "icarus/background") {
                 sink_->on_background_process_completed(p.value("process",""),p.at("result"));
             } else if (name == "icarus/approved") {
-                sink_->on_command_auto_approved(p.value("command",""),p.at("source").get<daedalus::ApprovalSource>());
+                PanelSink::on_command_auto_approved(p.value("command",""),p.at("source").get<workbench::ApprovalSource>());
             } else if (name == "icarus/progress") {
                 sink_->on_tool_progress(p.value("name",""), p.value("itemId",""), p.at("progress"));
             } else if (name == "icarus/compacted") {
                 sink_->on_compaction(p.value("before",0),p.value("after",0));
             } else if (name == "error" || name == "control/error") {
                 if (p.contains("error") && p["error"].is_object())
-                    sink_->on_error(daedalus::ErrorKind::ApiError,p["error"].value("message","Agent error"),
+                    sink_->on_error(workbench::ErrorKind::ApiError,p["error"].value("message","Agent error"),
                                     p.value("willRetry",false));
             }
         },
@@ -543,31 +565,82 @@ void ChatController::ensure_remote(const std::string& display) {
             turn_request_received.emit();
         },
         .interrupted = [this] { return state() == ChatState::Cancelling; },
-        .host_tool = [this,codex](const std::string& name, const json& args) -> json {
-            if (!codex && state() == ChatState::Processing && args.is_object()) {
+        .host_tool = [this,codex,workspace](const std::string& name, const json& args) -> json {
+            if (state() == ChatState::Processing && args.is_object()) {
+                auto blocked = services_.store.load_disabled_tools();
+                if (std::ranges::find(blocked,name)!=blocked.end()) return {{"error","Tool disabled"}};
+                const bool read_only = codex && remote_config_.value("sandbox","read-only")=="read-only";
+                if (name=="vault") return VaultBroker::run(args,[&](const std::string &question){
+                    return sink_->request_command_approval(question) && state()==ChatState::Processing;
+                });
+                if (name=="web_search") return workbench::run_search(args);
+                if (name=="brain") {
+                    auto action = args.value("action","");
+                    if (read_only && action!="list" && action!="read" && action!="search" && action!="backlinks")
+                        return {{"error","Read-only access"}};
+                    return workbench::run_brain(args);
+                }
                 if (name == "web_fetch") return WebFetchTool::run(args);
-                if (name == "app_ui_control") {
-                    const auto cmd = args.value("command","");
-                    if (!cmd.starts_with("chat.") && !cmd.starts_with("workspace.")) {
+                auto action = workbench::desktop_action(name);
+                if (name == "app_ui_control" || action) {
+                    if (std::ranges::find(blocked,"app_ui_control")!=blocked.end())
+                        return {{"error","Desktop control disabled"}};
+                    if (name=="workspace_info") return {{"cwd",workspace}};
+                    const auto cmd = action ? std::string(action->command) : args.value("command","");
+                    json values = action ? args : args.value("args",json::object());
+                    if (!values.is_object()) return {{"error","Expected an argument object"}};
+                    for (const auto &alias : workbench::desktop_actions())
+                        if (cmd==alias.command && std::ranges::find(blocked,alias.name)!=blocked.end())
+                            return {{"error","Tool disabled"}};
+                    if (cmd=="editor.open" || cmd=="editor.open_as" || cmd=="browser.upload") {
+                        namespace fs=std::filesystem;
+                        std::error_code ec;
+                        auto path = fs::canonical(fs::path(workspace)/values.value("path",""),ec);
+                        auto relative = path.lexically_relative(workspace);
+                        if (ec || relative.empty() || *relative.begin()==".." || !fs::is_regular_file(path,ec))
+                            return {{"error","Choose an existing file in this workspace"}};
+                        values["path"]=path.string();
+                    }
+                    if (cmd=="browser.open" || cmd=="browser.navigate") {
+                        auto url = values.value("url","");
+                        if (!url.starts_with("http://") && !url.starts_with("https://"))
+                            return {{"error","Expected an HTTP or HTTPS URL"}};
+                    }
+                    if (engine_!="icarus" && cmd.starts_with("terminal."))
+                        return {{"error","Use the CLI's own terminal permissions"}};
+                    if (read_only && (cmd=="editor.replace_selection" || cmd=="browser.eval" || cmd=="browser.upload"))
+                        return {{"error","Read-only access"}};
+                    if (cmd.starts_with("editor.") || cmd.starts_with("browser.") || cmd.starts_with("panel.") ||
+                        cmd.starts_with("sizer.") || cmd.starts_with("terminal.") || cmd=="app.geometry" ||
+                        cmd=="app.commands") {
                         struct Reset {
                             ~Reset() { terminal_auto_approve = false; }
                         } reset;
                         terminal_auto_approve = cmd == "terminal.send" &&
                             remote_config_.value("autoApprove",false) &&
                             services_.store.get("agent.auto_approve").value_or("0") == "1";
-                        return AppUiTool::run(args,tool_stop_.get_token());
+                        return AppUiTool::run({{"command",cmd},{"args",values}},tool_stop_.get_token());
                     }
                 }
             }
             return {{"status","error"},{"error","Host operation unavailable"}};
         }
     });
+    if (engine_!="icarus") {
+        std::lock_guard lock(snapshot_mutex_);
+        servers_ = {"monkeybyte"};
+        tools_.clear();
+        for (const auto &def : catalog) {
+            auto &f=def.at("function");
+            tools_.push_back({f.at("name"),f.at("description"),{}});
+        }
+    }
     remote_.store(session);
-    auto opened = session->open(codex,params);
+    auto opened = session->open_cli(engine_,params);
     if (!opened) throw std::runtime_error(opened.error());
-    if (codex) {
-        codex_thread_ = opened->at("thread").at("id").get<std::string>();
-        services_.store.set("codex.thread." + workspace,codex_thread_);
+    if (engine_ != "icarus") {
+        external_thread_ = opened->at("thread").at("id").get<std::string>();
+        services_.store.set(engine_+".thread." + workspace,external_thread_);
     }
     active_model_display_ = display;
     active_workspace_ = workspace;
@@ -584,7 +657,7 @@ std::string ChatController::remote_turn(const std::string& text, bool compress) 
     if (status == "interrupted") return "cancelled";
     if (sink_->terminal_error_text().empty()) {
         auto& error = (*result)["error"];
-        sink_->on_error(daedalus::ErrorKind::ApiError,
+        sink_->on_error(workbench::ErrorKind::ApiError,
             error.is_object() ? error.value("message","Turn failed") : "Turn failed",false);
     }
     return "error";
@@ -719,7 +792,7 @@ void ChatController::send_message(const std::string& text,
                 turn_requested_ = false;
             }
             Logger::instance().error(std::string("Turn failed with exception: ") + e.what());
-            if (reason == "error") sink_->on_error(daedalus::ErrorKind::Internal,e.what(),false);
+            if (reason == "error") sink_->on_error(workbench::ErrorKind::Internal,e.what(),false);
         }
         // §7.3 — the stop-tool summary closes the turn: emit it after every
         // tool/text event so its bubble appends below all tool cards.
@@ -760,7 +833,7 @@ bool ChatController::compress_context() {
     return true;
 }
 
-std::optional<daedalus::AgentStats> ChatController::stats() const {
+std::optional<workbench::AgentStats> ChatController::stats() const {
     std::lock_guard lock(snapshot_mutex_);
     return stats_;
 }
@@ -779,19 +852,19 @@ void ChatController::emit_stats() {
 
 std::string ChatController::active_plugin() const {
     std::lock_guard lock(snapshot_mutex_);
-    return engine_ == "codex" ? "codex" : plugin_;
+    return engine_ == "icarus" ? plugin_ : engine_;
 }
 
 std::string ChatController::last_terminal_error() const {
     return sink_->terminal_error_text();
 }
 
-std::vector<daedalus::ToolInfo> ChatController::tools() const {
+std::vector<workbench::ToolInfo> ChatController::tools() const {
     std::lock_guard lock(snapshot_mutex_);
     return tools_;
 }
 
-std::vector<daedalus::SkillInfo> ChatController::skills() const {
+std::vector<workbench::SkillInfo> ChatController::skills() const {
     std::lock_guard lock(snapshot_mutex_);
     return skills_;
 }
@@ -819,11 +892,11 @@ void ChatController::cancel() {
 
 void ChatController::restore_history(AgentHistoryLoader::Callback callback) {
     const auto& workspace = services_.files.workspace();
-    if (engine_ == "codex") {
-        auto key = "codex.thread." + std::filesystem::weakly_canonical(workspace).string();
+    if (engine_ != "icarus") {
+        auto key = engine_ + ".thread." + std::filesystem::weakly_canonical(workspace).string();
         auto id = services_.store.get(key).value_or("");
         if (id.empty()) { callback({},{}); return; }
-        history_loader_.restore(workspace,std::move(callback),id);
+        history_loader_.restore(workspace,std::move(callback),id,engine_);
         return;
     }
     history_loader_.restore(workspace, std::move(callback));
@@ -838,15 +911,7 @@ void ChatController::clear(bool wipe_session) {
     if (turn_thread_.joinable()) turn_thread_.join();
     remote_.store(nullptr);
     remote_pending_ = false;
-    codex_thread_.clear();
-    // daedalus restores the persisted message chain on every agent build
-    // (LLMClient init -> Messages::load, SQLite mirror first then
-    // <workspace>/.daedalus/daedalus/messages.json), so a UI-side clear
-    // must also wipe that store or the next session silently resumes the
-    // cleared conversation (design §7.8 /clear). daedalus 0.9.7 (§CRASH-6)
-    // made Messages::clear() persist properly, but no public
-    // Agent::clear_messages() exists yet, so wipe via the public
-    // resolve_agent_dir + SettingsStore::delete_messages_json instead.
+    external_thread_.clear();
     // Resolve the target root before active_workspace_ is reset below.
     const std::filesystem::path wipe_root =
         !active_workspace_.empty() ? std::filesystem::path(active_workspace_)
@@ -863,8 +928,8 @@ void ChatController::clear(bool wipe_session) {
     compress_pending_ = turn_requested_ = false;
     // After teardown, so no daedalus flush worker can re-save the chain.
     if (wipe_session && services_.files.workspace().empty() && active_workspace_.empty()) wipe_session = false;
-    if (wipe_session && engine_ == "codex")
-        services_.store.set("codex.thread." + std::filesystem::weakly_canonical(wipe_root).string(),"");
+    if (wipe_session && engine_ != "icarus")
+        services_.store.set(engine_+".thread." + std::filesystem::weakly_canonical(wipe_root).string(),"");
     else if (wipe_session) wipe_agent_session(wipe_root);
     active_model_display_.clear();
     active_workspace_.clear();
@@ -875,30 +940,13 @@ void ChatController::clear(bool wipe_session) {
         queued_messages_.clear();
     }
     set_state(ChatState::Idle);
-    stats_changed.emit(daedalus::AgentStats{}); // §8 — drop the stat segments
+    stats_changed.emit(workbench::AgentStats{}); // §8 — drop the stat segments
 }
 
 void ChatController::wipe_agent_session(const std::filesystem::path& root) {
-    ui_guard("wipe_agent_session", [&] {
-        std::error_code ec;
-        // Current layout plus the legacy read-fallback layout daedalus
-        // still honors (default_paths.h).
-        for (const auto& dir : {daedalus::resolve_agent_dir(root, ""),
-                                root / ".daedalus"}) {
-            const std::string base = (dir / "messages.json").string();
-            for (const char* suffix : {"", ".tmp", ".crash"}) {
-                std::filesystem::remove(base + suffix, ec);
-                ec.clear();
-            }
-            // The SQLite mirror (<dir>/daedalus.db, key "default") is
-            // consulted FIRST on load; only open the store when the db
-            // file already exists so a clear doesn't create one.
-            if (std::filesystem::exists(dir / "daedalus.db", ec)) {
-                daedalus::SettingsStore::for_home(dir).delete_messages_json("default");
-            }
-            ec.clear();
-        }
-    });
+    if (root.empty()) return;
+    auto result = workbench::AppSession::icarus_request("icarus/clear",{{"cwd",root.string()}});
+    if (!result) error_message.emit(result.error());
 }
 
 } // namespace monkeybyte

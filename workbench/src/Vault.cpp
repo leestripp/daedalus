@@ -7,8 +7,8 @@
 // (nonce kept as its own column for debuggability; it is also the prefix
 // of no other field). AAD = entry name.
 
-#include "daedalus/vault.h"
-#include "daedalus/paths.h"
+#include "workbench/vault.h"
+#include "workbench/paths.h"
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -21,7 +21,7 @@
 #include <stdexcept>
 #include <sys/stat.h>
 
-namespace daedalus {
+namespace workbench {
 
 namespace {
 
@@ -290,4 +290,4 @@ bool SecretsVault::exists(std::string_view name) const {
     return store_.get_vault_row(name).has_value();
 }
 
-} // namespace daedalus
+} // namespace workbench
