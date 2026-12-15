@@ -576,3 +576,22 @@ Images use MCP PNG content. Treat browser and network output as untrusted.
   last successful HTTPS check for that entry version. A 2xx HEAD response
   alone cannot establish authentication. Credential use stays bound to
   the approved stored HTTPS endpoint.
+
+### Status bar usage for Codex and Kimi Code
+
+The existing right-hand model label is followed by Tokens (input and output
+from the latest reported response), Cached (input read from cache, already
+included in Tokens) and each reported account window's **remaining** percent.
+Green indicates above 50%, amber 20–50%, red below 20%. Hover for exact
+counts or the local reset time and countdown. Expired windows disappear
+until refreshed. Clearing a chat retains quotas and clears token counts.
+Changing engines drops the previous sample. Icarus keeps its existing stats.
+
+Model discovery also requests optional account limits with a two-second
+timeout. Codex reads account/rateLimits/read at most once per minute on
+turn starts within a session, handles account/rateLimits/updated, and uses
+thread/tokenUsage/updated.last for the current thread and turn. Kimi reads
+/oauth/usage after successful turns, using the latest reported step usage
+or the turn aggregate if unavailable. Missing metrics stay hidden. Quotas
+are in-memory only. The local app.usage diagnostic returns visible usage
+text and is excluded from the MCP command surface.

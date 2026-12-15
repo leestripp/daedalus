@@ -25,6 +25,7 @@ class KimiServer {
     ~KimiServer();
     Result start(const std::string &command, const std::string &relay = {});
     Result catalog();
+    Json limits();
     Result open(const Json &params);
     Result turn(const Json &input, std::mutex &mutex, bool &cancel, std::deque<std::string> &steers);
 };

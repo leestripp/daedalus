@@ -1,3 +1,4 @@
+#include <climits>
 #include "DesktopContext.h"
 #include <workbench/DesktopActions.h>
 #include "monkeybyte/backend/VaultBroker.h"
@@ -501,7 +502,10 @@ void ChatController::ensure_remote(const std::string& display) {
     }
     auto session = std::make_shared<workbench::AppSession>(workbench::AppSession::Callbacks{
         .event = [this](const std::string& name, const json& p) {
-            if (name == "item/agentMessage/delta") {
+            if (name == "thread/tokenUsage/updated" || name == "account/rateLimits/updated" ||
+                name == "kimi/usage" || name == "kimi/limits") {
+                usage_event(name, p);
+            } else if (name == "item/agentMessage/delta") {
                 streamed_ = true;
                 sink_->on_assistant_delta(p.value("delta",""));
             } else if (name == "item/started" || name == "item/completed") {
@@ -1017,6 +1021,90 @@ bool ChatController::compress_context() {
     return true;
 }
 
+// §Usage 2026-12-15. Quotas describe the account, not context occupancy.
+// Keep a new token sample independent of the last valid quota snapshot.
+void ChatController::usage_event(std::string_view event, const json& data) {
+    if (!data.is_object()) return;
+    const bool kimi = event.starts_with("kimi/");
+    const std::string driver = kimi ? "kimi" : "codex";
+    if (engine_ != driver) return;
+    auto count = [](const json& object, const char* key) -> std::optional<int> {
+        auto it = object.find(key);
+        if (it == object.end() || !it->is_number_integer()) return {};
+        auto value = it->get<std::int64_t>();
+        if (value < 0 || value > INT_MAX) return {};
+        return static_cast<int>(value);
+    };
+    try {
+        std::lock_guard lock(snapshot_mutex_);
+        workbench::AgentStats next;
+        if (stats_ && stats_->cli == driver) next = *stats_;
+        next.cli = driver;
+        if (event == "thread/tokenUsage/updated") {
+            const auto& last = data.at("tokenUsage").at("last");
+            next.response_tokens = count(last, "totalTokens");
+            next.cache_read = count(last, "cachedInputTokens");
+        } else if (event == "kimi/usage") {
+            auto input = count(data, "input_other");
+            auto output = count(data, "output");
+            next.cache_read = count(data, "input_cache_read");
+            if (!input || !output) return;
+            std::int64_t total = std::int64_t(*input) + *output + next.cache_read.value_or(0)
+                               + count(data, "input_cache_creation").value_or(0);
+            if (total > INT_MAX) return;
+            next.response_tokens = static_cast<int>(total);
+        } else {
+            std::vector<workbench::AgentStats::Allowance> limits;
+            const auto& windows = kimi ? data : data.at("rateLimits");
+            if (!windows.is_object()) return;
+            if (!kimi && windows.contains("limitId") && windows["limitId"].is_string() &&
+                windows["limitId"] != "codex") return;
+            for (auto key : {"primary", "secondary", "limit5h", "limit7d", "monthCode", "monthTotal"}) {
+                auto it = windows.find(key);
+                if (it == windows.end() || !it->is_object()) continue;
+                const auto& window = *it;
+                auto used = window.find(kimi ? "usedRatio" : "usedPercent");
+                if (used == window.end() || !used->is_number()) continue;
+                double percent = used->get<double>() * (kimi ? 100.0 : 1.0);
+                if (percent < 0 || percent > 100) continue;
+                std::string label;
+                std::int64_t reset = 0;
+                if (kimi) {
+                    const std::string_view kind = key;
+                    if (kind == "limit5h") label = "5h";
+                    else if (kind == "limit7d") label = "Weekly";
+                    else if (kind == "monthCode") label = "Code/mo";
+                    else if (kind == "monthTotal") label = "Monthly";
+                    else continue;
+                    if (window.contains("resetAt") && window["resetAt"].is_string()) {
+                        auto stamp = window.at("resetAt").get<std::string>();
+                        if (auto* date = g_date_time_new_from_iso8601(stamp.c_str(), nullptr)) {
+                            reset = g_date_time_to_unix(date);
+                            g_date_time_unref(date);
+                        }
+                    }
+                } else {
+                    auto mins = count(window, "windowDurationMins");
+                    if (!mins || !*mins) continue;
+                    if (*mins == 10080) label = "Weekly";
+                    else if (*mins % 1440 == 0) label = std::to_string(*mins / 1440) + "d";
+                    else if (*mins % 60 == 0) label = std::to_string(*mins / 60) + "h";
+                    else label = std::to_string(*mins) + "m";
+                    if (window.contains("resetsAt") && window["resetsAt"].is_number_integer())
+                        reset = window["resetsAt"].get<std::int64_t>();
+                }
+                limits.push_back({label, 100.0 - percent, reset});
+            }
+            if (limits.empty() && !windows.empty()) return;
+            next.allowances = std::move(limits);
+        }
+        stats_ = std::move(next);
+    } catch (const json::exception&) {
+        return; // Optional CLI telemetry may be missing or version-dependent.
+    }
+    emit_stats();
+}
+
 std::optional<workbench::AgentStats> ChatController::stats() const {
     std::lock_guard lock(snapshot_mutex_);
     return stats_;
@@ -1103,7 +1191,14 @@ void ChatController::clear(bool wipe_session) {
                                               : services_.files.workspace();
     {
         std::lock_guard lock(snapshot_mutex_);
-        stats_.reset();
+        // Clearing a conversation does not reset the subscription. Switching
+        // engines or workspaces uses clear(false) and drops the entire sample.
+        if (wipe_session && stats_ && !stats_->cli.empty()) {
+            stats_->response_tokens.reset();
+            stats_->cache_read.reset();
+        } else {
+            stats_.reset();
+        }
         tools_.clear();
         skills_.clear();
         servers_.clear();
@@ -1124,7 +1219,7 @@ void ChatController::clear(bool wipe_session) {
         queued_messages_.clear();
     }
     set_state(ChatState::Idle);
-    stats_changed.emit(workbench::AgentStats{}); // §8 — drop the stat segments
+    stats_changed.emit(stats().value_or(workbench::AgentStats{}));
 }
 
 void ChatController::wipe_agent_session(const std::filesystem::path& root) {

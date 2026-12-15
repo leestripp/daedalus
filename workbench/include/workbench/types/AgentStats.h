@@ -5,12 +5,23 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace workbench {
 
 struct AgentStats {
+    struct Allowance {
+        std::string label;
+        double remaining;
+        std::int64_t reset_epoch;
+    };
+    std::string cli;
+    std::vector<Allowance> allowances;
+    std::optional<int> response_tokens;
+    std::optional<int> cache_read;
     int  iteration = 0;
     int  max_iterations = 0;
     int  prompt_tokens = 0;

@@ -174,12 +174,20 @@ class Kap(http.server.BaseHTTPRequestHandler):
         assert self.headers['Authorization'] == 'Bearer fixture'
         if self.path == '/api/v1/models':
             self.reply(dict(items=[dict(model='fixture', support_efforts=['low'])]))
+        elif self.path == '/api/v1/oauth/usage':
+            quota = dict(limit5h=dict(usedRatio=.0122, resetAt='2099-01-01T04:00:00Z'),
+                         limit7d=dict(usedRatio=.6, resetAt='2099-01-03T04:00:00Z'),
+                         monthCode=dict(usedRatio=.95), monthTotal=dict(usedRatio=.25))
+            self.reply(dict(kind='ok', quota=dict(usages=quota)))
         elif self.path == '/api/v1/config':
             self.reply(dict(default_model='fixture'))
         elif self.path == '/api/v1/sessions/x':
             self.reply(self.session())
         elif self.path.startswith('/api/v1/sessions/x/agents/main/turns?'):
-            turns = [] if not Kap.text else [dict(ordinal=0, status='ended', items=[
+            turns = [] if not Kap.text else [dict(ordinal=0, status='ended',
+                usage=dict(input_other=40000, output=5000),
+                steps=[dict(index=2, usage=dict(input_other=200, input_cache_read=400,
+                                               input_cache_creation=20, output=100))], items=[
                 dict(type='assistant_message', item_id='item', text=Kap.text)])]
             self.reply(dict(turns=turns, has_more=False))
         else:
@@ -236,6 +244,9 @@ for line in sys.stdin:
     elif method == 'model/list':
         emit(id=number, result=dict(data=[dict(model='fixture', isDefault=True,
              supportedReasoningEfforts=[dict(reasoningEffort='low')])]))
+    elif method == 'account/rateLimits/read':
+        window = dict(usedPercent=20, windowDurationMins=10080, resetsAt=4070908800)
+        emit(id=number, result=dict(rateLimits=dict(limitId='codex', primary=window, secondary=None)))
     elif method == 'thread/start':
         workspace = args['cwd']
         connect(tomllib.loads(sys.argv[-1])['mcp_servers']['monkeybyte'], False)
@@ -243,6 +254,12 @@ for line in sys.stdin:
     elif method == 'turn/start':
         emit(id=number, result=dict(turn=dict(id='turn')))
         exercise(workspace, False)
+        emit(method='account/rateLimits/updated', params=dict(rateLimits=dict(
+            limitId='codex', primary=dict(usedPercent=22, windowDurationMins=10080, resetsAt=4070908800))))
+        emit(method='thread/tokenUsage/updated', params=dict(threadId='x', turnId='turn',
+             tokenUsage=dict(total=dict(totalTokens=999999), last=dict(totalTokens=48000, cachedInputTokens=42000))))
+        emit(method='thread/tokenUsage/updated', params=dict(threadId='another', turnId='turn',
+             tokenUsage=dict(last=dict(totalTokens=1, cachedInputTokens=0))))
         emit(method='item/agentMessage/delta', params=dict(threadId='x', turnId='turn', delta='WORKS'))
         emit(method='turn/completed', params=dict(threadId='x', turn=dict(id='turn', status='completed')))
     else:

@@ -926,6 +926,11 @@ void MainWindow::register_ui_commands() {
                 return nlohmann::json{{"error","Selection changed or not editable"}};
             return nlohmann::json{{"ok",true}};
         });
+    // Local diagnostics only. Do not expose subscription data via desktop MCP.
+    ctl.register_command("app.usage", "Visible status bar usage text",
+        [this](const nlohmann::json&) {
+            return nlohmann::json{{"text", status_bar_->usage_text()}};
+        });
     ctl.register_command("app.geometry", "Current window/panel geometry {}",
         [this](const nlohmann::json&) {
             return geometry_json();

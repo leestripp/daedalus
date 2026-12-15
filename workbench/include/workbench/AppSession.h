@@ -27,9 +27,9 @@ class AppSession {
     Result turn(std::string text, bool compress = false, const std::string &effort = {});
     void interrupt();
     bool steer(std::string text);
-    static Result models(bool codex);
+    static Result models(bool codex, Json* limits = nullptr);
     static Result icarus_request(std::string method, Json params);
-    static Result catalog(std::string_view id, const std::string &workspace);
+    static Result catalog(std::string_view id, const std::string &workspace, Json* limits = nullptr);
     static Result read_codex_thread(const std::string &id, const std::string &workspace);
 
   private:

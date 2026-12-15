@@ -35,6 +35,8 @@ struct AppSession::Impl {
     pid_t child = -1;
     int fd = -1;
     int sequence = 0;
+    int limits_request = 0;
+    std::chrono::steady_clock::time_point next_limits{};
     std::jthread reader;
     std::mutex mutex;
     std::condition_variable ready;
@@ -123,12 +125,20 @@ struct AppSession::Impl {
             if (cancel)
                 return std::unexpected("Cancelled before sending request");
         }
+        // §Usage 2026-12-15. Multiplex the optional quota read on the same
+        // connection. A missing response must never hold up a turn.
+        if (running && !native && !relay.empty() && std::chrono::steady_clock::now() >= next_limits) {
+            limits_request = ++sequence;
+            next_limits = std::chrono::steady_clock::now() + 60s;
+            send_frame({{"id", limits_request}, {"method", "account/rateLimits/read"},
+                        {"params", {{"excludeResetCreditDetails", true}}}});
+        }
         int id = ++sequence;
         if (!send_frame({{"id", id}, {"method", method}, {"params", params}}))
             return std::unexpected("Cannot write to agent");
         std::string turn;
         bool interrupted = false;
-        auto deadline = std::chrono::steady_clock::now() + 40s;
+        auto deadline = std::chrono::steady_clock::now() + (method == "account/rateLimits/read" ? 2s : 40s);
         for (;;) {
             if (cb.interrupted && cb.interrupted()) {
                 std::lock_guard lock(mutex);
@@ -174,6 +184,11 @@ struct AppSession::Impl {
             lock.unlock();
             auto name = field(f, "method");
             if (name.empty()) {
+                if (limits_request && f["id"] == limits_request) {
+                    if (cb.event && f["result"].is_object())
+                        cb.event("account/rateLimits/updated", f["result"]);
+                    continue;
+                }
                 if (f.contains("error") && !f["error"].is_null()) {
                     auto message = field(f["error"], "message");
                     if (f["id"] == id)
@@ -238,6 +253,10 @@ struct AppSession::Impl {
             if (name == "icarus/catalog" || name == "icarus/background" || name == "icarus/approved") {
                 if (cb.event)
                     cb.event(name, p);
+                continue;
+            }
+            if (!native && name == "account/rateLimits/updated") {
+                if (cb.event) cb.event(name, p);
                 continue;
             }
             if (!matches)
@@ -354,7 +373,7 @@ AppSession::Result AppSession::icarus_request(std::string method, Json params) {
 
 // Normalize discovery for the desktop. "id" is the CLI selection key,
 // "label" is presentation only. Never infer capabilities from a model name.
-AppSession::Result AppSession::catalog(std::string_view id, const std::string &workspace) {
+AppSession::Result AppSession::catalog(std::string_view id, const std::string &workspace, Json* limits) {
     const auto *driver = cli_agent(id);
     if (!driver)
         return std::unexpected("Unknown CLI agent");
@@ -366,9 +385,11 @@ AppSession::Result AppSession::catalog(std::string_view id, const std::string &w
         auto started = session.impl_->launch(*driver);
         if (!started)
             return started;
-        return session.impl_->kimi->catalog();
+        auto result = session.impl_->kimi->catalog();
+        if (result && limits) *limits = session.impl_->kimi->limits();
+        return result;
     }
-    auto list = models(driver->protocol == Protocol::Codex);
+    auto list = models(driver->protocol == Protocol::Codex, limits);
     if (!list)
         return list;
     for (const auto &model : *list) {
@@ -392,7 +413,7 @@ AppSession::Result AppSession::catalog(std::string_view id, const std::string &w
     return rows;
 }
 
-AppSession::Result AppSession::models(bool codex) {
+AppSession::Result AppSession::models(bool codex, Json* limits) {
     AppSession session({});
     auto r = session.impl_->launch(*cli_agent(codex ? "codex" : "icarus"));
     if (!r)
@@ -407,8 +428,13 @@ AppSession::Result AppSession::models(bool codex) {
         for (auto &m : (*page)["data"])
             models.push_back(m);
         auto cursor = field(*page, "nextCursor");
-        if (cursor.empty())
+        if (cursor.empty()) {
+            if (codex && limits) {
+                auto result = session.impl_->exchange("account/rateLimits/read", {{"excludeResetCreditDetails", true}});
+                if (result) *limits = std::move(*result);
+            }
             return models;
+        }
         params["cursor"] = cursor;
     }
     return std::unexpected("Too many model pages");

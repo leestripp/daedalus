@@ -5,6 +5,7 @@
 #include <workbench/types/AgentStats.h>
 
 #include <gtkmm.h>
+#include <array>
 #include <string>
 
 namespace monkeybyte {
@@ -17,6 +18,8 @@ std::string format_git_tooltip(const GitService::Status& status);
 class StatusBar : public Gtk::Box {
 public:
     StatusBar();
+    ~StatusBar() override;
+    std::string usage_text() const;
 
     void set_branch_info(const std::string& text); // "" hides the left label
     void set_git_info(const GitService::Status& status);
@@ -29,6 +32,10 @@ private:
 
     Gtk::Label branch_label_;
     Gtk::Label model_label_;
+    Gtk::Label tokens_;
+    std::array<Gtk::Label, 4> quotas_;
+    sigc::connection clock_;
+    void refresh_allowances();
     std::string model_;
     workbench::AgentStats stats_;
 };

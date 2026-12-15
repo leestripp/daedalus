@@ -105,6 +105,13 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
             assert call('chat.engine', engine=engine)['ok']
             state = ready(engine)
             assert state['thinking_levels'] == ['low'], state
+            expected_usage = ('Weekly 80%' if engine == 'codex' else '5h 99% · Weekly 40% · Code/mo 5% · Monthly 75%')
+            for _ in range(30):
+                usage = call('app.usage')['text']
+                if expected_usage in usage:
+                    break
+                time.sleep(.05)
+            assert expected_usage in usage and 'Tokens' not in usage, usage
             if engine == 'kimi':
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     pending = pool.submit(call, 'chat.send', text='test', timeout_s=15)
@@ -124,6 +131,11 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 time.sleep(.1)
             else:
                 raise AssertionError("No streamed response")
+            usage = call('app.usage')['text']
+            if engine == 'codex':
+                assert usage == ' · Tokens 48k · Cached 42k · Weekly 78%', usage
+            else:
+                assert usage == ' · Tokens 720 · Cached 400 · ' + expected_usage, usage
             if engine == 'kimi':
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     pending = pool.submit(call, 'chat.send', text='interrupt test', timeout_s=15)
@@ -146,6 +158,12 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                     raise AssertionError("No Kimi session replay")
             assert profile.read_text() == '{"mcpServers":{}}'
             assert call('chat.clear')['ok']
+            for _ in range(30):
+                usage = call('app.usage')['text']
+                if 'Tokens' not in usage:
+                    break
+                time.sleep(.05)
+            assert 'Weekly' in usage and 'Tokens' not in usage, usage
             assert (ws / 'hello.txt').read_text() == 'Héllo'
         assert call('chat.engine', engine='icarus')['ok']
         ready('icarus')

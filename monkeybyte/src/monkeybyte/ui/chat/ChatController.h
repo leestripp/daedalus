@@ -71,6 +71,7 @@ public:
     // empty/nullopt when no agent session exists yet.
     bool has_agent() const { return remote_.load() != nullptr; }
     std::optional<workbench::AgentStats> stats() const;
+    void usage_event(std::string_view event, const nlohmann::json& payload);
     // §7.2 — last terminal on_error text of the current/last turn (""
     // when none): the same string the error banner shows. Exposed for the
     // UiControl chat.send hook so a headless caller gets the real cause.

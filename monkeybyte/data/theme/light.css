@@ -311,6 +311,9 @@ scrollbar slider:hover { background-color: #8c8fa1; }
   min-height: 24px;
   padding: 0 12px;
 }
+.status-bar .quota-high { color: #b7ffcb; font-weight: bold; }
+.status-bar .quota-mid { color: #ffea99; font-weight: bold; }
+.status-bar .quota-low { color: #ffd3df; font-weight: bold; }
 
 .resizer { background-color: #ccd0da; min-width: 4px; }
 .resizer:hover, .resizer.resizing { background-color: #1e66f5; }

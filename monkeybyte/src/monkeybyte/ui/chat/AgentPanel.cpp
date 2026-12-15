@@ -139,18 +139,20 @@ void AgentPanel::populate_models() {
     const auto generation = ++catalog_generation_;
     const auto cwd = services_.files.workspace();
     std::thread([this,alive=alive_,generation,driver=engine_,cwd] {
-        json rows = json::array();
+        json rows = json::array(), limits;
         std::string error;
         try {
-            auto result = workbench::AppSession::catalog(driver,cwd);
+            auto result = workbench::AppSession::catalog(driver,cwd,&limits);
             if (result) rows = std::move(*result);
             else error = result.error();
         } catch (const std::exception &e) { error=e.what(); }
-        Glib::signal_idle().connect_once([this,alive,generation,driver,rows=std::move(rows),error] {
+        Glib::signal_idle().connect_once([this,alive,generation,driver,rows=std::move(rows),limits=std::move(limits),error] {
             if (!*alive) return;
             ui_guard("CLI discovery",[&] {
                 if (generation != catalog_generation_ || engine_ != driver) return;
                 discovering_ = false;
+                if (limits.is_object() && controller_)
+                    controller_->usage_event(driver == "kimi" ? "kimi/limits" : "account/rateLimits/updated", limits);
                 auto names = Gtk::StringList::create({});
                 efforts_ = json::object();
                 model_keys_ = json::object();

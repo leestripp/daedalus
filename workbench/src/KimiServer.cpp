@@ -184,7 +184,7 @@ AppSession::Result KimiServer::request(const std::string &path, const Json &body
     curl_easy_setopt(h, CURLOPT_PROXY, "");
     curl_easy_setopt(h, CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(h, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(h, CURLOPT_TIMEOUT, path == "/oauth/usage" ? 2L : 30L);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, receive);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &response);
     if (!body.is_null()) {
@@ -215,6 +215,17 @@ AppSession::Result KimiServer::request(const std::string &path, const Json &body
         return std::unexpected("Kimi: " + message.substr(0, 300));
     }
     return std::move(result["data"]);
+}
+
+KimiServer::Json KimiServer::limits() {
+    try {
+        auto result = request("/oauth/usage");
+        if (result && result->value("kind", "") == "ok")
+            return result->at("quota").at("usages");
+    } catch (const Json::exception&) {
+        // Optional provider data must never prevent discovery or completion.
+    }
+    return nullptr;
 }
 
 AppSession::Result KimiServer::catalog() {
@@ -353,6 +364,7 @@ AppSession::Result KimiServer::answer(const Json &interaction) {
 
 AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &cancel,
                                     std::deque<std::string> &steers) {
+    Json reported;
     auto last = request(base + "/agents/main/turns?page_size=1");
     if (!last)
         return last;
@@ -425,6 +437,20 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
             return progress;
         bool continuation = false;
         for (const auto &t : *progress) {
+            // Step usage is the latest model response. The turn aggregate
+            // includes repeated inputs, so use it only for older KAP servers.
+            const Json* usage = nullptr;
+            if (t.contains("steps") && t.at("steps").is_array()) {
+                for (const auto& step : t.at("steps"))
+                    if (step.contains("usage") && step.at("usage").is_object())
+                        usage = &step.at("usage");
+            }
+            if (!usage && t.contains("usage") && t.at("usage").is_object())
+                usage = &t.at("usage");
+            if (usage && *usage != reported && cb.event) {
+                reported = *usage;
+                cb.event("kimi/usage", reported);
+            }
             continuation = t.value("continuation", "") == "turn" || t.value("status", "") == "running";
             for (const auto &item : t.at("items")) {
                 if (!cb.event)
@@ -470,6 +496,10 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
             return Json{{"status", "interrupted"}};
         if (outcome != "completed")
             return std::unexpected("Kimi turn failed. Check kimi login and the selected model.");
+        if (cb.event) {
+            auto quota = limits();
+            if (quota.is_object()) cb.event("kimi/limits", quota);
+        }
         return Json{{"status", "completed"}};
     }
 }

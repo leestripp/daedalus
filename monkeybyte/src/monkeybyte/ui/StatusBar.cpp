@@ -1,6 +1,10 @@
 #include "monkeybyte/ui/StatusBar.h"
 
+#include "monkeybyte/ui/UiGuard.h"
+#include <cmath>
 #include <cstdio>
+#include <format>
+#include <ctime>
 
 namespace monkeybyte {
 
@@ -14,7 +18,7 @@ std::string kformat(int n) {
     } else if (n < 10000) {
         std::snprintf(buf, sizeof(buf), "%.1fk", n / 1000.0);
     } else {
-        std::snprintf(buf, sizeof(buf), "%dk", (n + 500) / 1000);
+        std::snprintf(buf, sizeof(buf), "%dk", n / 1000 + (n % 1000 >= 500));
     }
     return buf;
 }
@@ -91,7 +95,61 @@ StatusBar::StatusBar() : Gtk::Box(Gtk::Orientation::HORIZONTAL) {
     model_label_.set_halign(Gtk::Align::END);
 
     append(branch_label_);
+    model_label_.set_ellipsize(Pango::EllipsizeMode::MIDDLE);
     append(model_label_);
+    tokens_.set_visible(false);
+    append(tokens_);
+    for (auto& label : quotas_) {
+        label.set_visible(false);
+        append(label);
+    }
+    clock_ = Glib::signal_timeout().connect_seconds([this] {
+        ui_guard("quota countdown", [this] { refresh_allowances(); });
+        return true;
+    }, 30);
+}
+
+StatusBar::~StatusBar() {
+    clock_.disconnect();
+}
+
+std::string StatusBar::usage_text() const {
+    std::string text;
+    if (tokens_.get_visible()) text = tokens_.get_text().raw();
+    for (const auto& label : quotas_)
+        if (label.get_visible()) text += label.get_text().raw();
+    return text;
+}
+
+void StatusBar::refresh_allowances() {
+    const auto now = std::time(nullptr);
+    std::size_t index = 0;
+    for (const auto& quota : stats_.allowances) {
+        if (index >= quotas_.size()) break;
+        if (quota.reset_epoch && quota.reset_epoch <= now) continue;
+        auto& label = quotas_[index++];
+        const double left = quota.remaining;
+        std::string percent = left > 0 && left < 1 ? "<1" :
+                              left > 99 && left < 100 ? ">99" : std::to_string(std::lround(left));
+        label.set_text(" · " + quota.label + " " + percent + "%");
+        label.set_css_classes({left < 20 ? "quota-low" : left <= 50 ? "quota-mid" : "quota-high"});
+        auto tip = std::format("{} · {:.2f}% remaining", quota.label, left);
+        if (quota.reset_epoch) {
+            if (auto* date = g_date_time_new_from_unix_local(quota.reset_epoch)) {
+                auto* local = g_date_time_format(date, "%a %d %b %Y, %H:%M:%S %Z");
+                const auto minutes = (quota.reset_epoch - now + 59) / 60;
+                tip += std::format("\nResets {}\nIn ", local);
+                if (minutes >= 1440) tip += std::format("{}d ", minutes / 1440);
+                if (minutes >= 60) tip += std::format("{}h ", minutes / 60 % 24);
+                tip += std::format("{}m", minutes % 60);
+                g_free(local);
+                g_date_time_unref(date);
+            }
+        }
+        label.set_tooltip_text(tip);
+        label.set_visible(true);
+    }
+    while (index < quotas_.size()) quotas_[index++].set_visible(false);
 }
 
 void StatusBar::set_branch_info(const std::string& text) {
@@ -120,6 +178,20 @@ void StatusBar::set_agent_stats(const workbench::AgentStats& stats) {
 // stats) only the model name shows.
 void StatusBar::refresh_model_label() {
     std::string text = model_.empty() ? "No model" : model_;
+    std::string usage, detail;
+    if (stats_.response_tokens) {
+        usage += " · Tokens " + kformat(*stats_.response_tokens);
+        detail = "Latest response including input and output · " + std::to_string(*stats_.response_tokens);
+    }
+    if (stats_.cache_read) {
+        usage += " · Cached " + kformat(*stats_.cache_read);
+        if (!detail.empty()) detail += "\n";
+        detail += "Input tokens served from cache · " + std::to_string(*stats_.cache_read);
+    }
+    tokens_.set_text(usage);
+    tokens_.set_tooltip_text(detail);
+    tokens_.set_visible(!usage.empty());
+    refresh_allowances();
     if (stats_.iteration > 0 || stats_.total_tokens > 0) {
         text += " · " + kformat(stats_.total_tokens);
         if (stats_.max_context_size > 0) {
