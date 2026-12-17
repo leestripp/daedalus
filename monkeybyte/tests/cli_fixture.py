@@ -208,6 +208,9 @@ class Kap(http.server.BaseHTTPRequestHandler):
             connect(cfg['mcpServers']['monkeybyte'], True)
             Kap.text = ''
             self.reply(self.session())
+        elif self.path.endswith('/profile'):
+            assert body['agent_config']['permission_mode'] == 'yolo'
+            self.reply(self.session())
         elif self.path.endswith('/prompts'):
             assert 'test' in body['content'][0]['text']
             if 'interrupt test' in body['content'][0]['text']:

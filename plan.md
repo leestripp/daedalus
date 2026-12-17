@@ -92,6 +92,9 @@ to microphone, input, Steer and Send. Forward slash-prefixed text unchanged.
   `:compact`. Preserve queued-turn behavior and cover all three engines in
   `cli_desktop_tests`. Live Codex and Kimi sessions also completed compaction
   with a completion notice and no command bubble.
+- [x] Allow `/compact` immediately after a MonkeyByte restart by starting or
+  resuming the saved CLI session before compaction. Regression coverage uses
+  restored Kimi history; a live close/reopen test also passed as the first command.
 
 ## Live Kimi quota refresh
 

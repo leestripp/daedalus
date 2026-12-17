@@ -277,7 +277,9 @@ Vault operations retain their separate desktop approval checks.
 Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged,
 except exact `/compact`: invoke the selected CLI's native compaction API
 (Icarus `icarus/compress`, Codex `thread/compact/start`, Kimi KAP `:compact`)
-without adding a user message. There is no general local command parser or
+without adding a user message. Starting or resuming the CLI session is allowed
+before compaction, including immediately after MonkeyByte restores history.
+There is no general local command parser or
 attachment picker. Send queues a follow-up
 during a turn. Steer targets the active CLI turn.
 

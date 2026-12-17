@@ -99,11 +99,12 @@ public:
     // identically. Static: derived from the environment only.
     static std::string interactive_source();
 
-    // §7.8 /compact — run the selected CLI's native compaction API without
-    // adding a user message. Mid-turn it's a flag consumed at the end of the
-    // current cycle; idle it runs on the turn thread. Icarus reports token
+    // §7.8 /compact — start or resume the selected CLI as needed, then run its
+    // native compaction API without adding a user message. Mid-turn it's a flag
+    // consumed at the end of the current cycle; idle it runs on the turn thread.
+    // Icarus reports token
     // counts through compacted; Codex and Kimi report completion without counts.
-    bool compress_context();
+    bool compress_context(const std::string& model_display);
 
     // The UI registers a handler that asks the user to approve a bash
     // command (daedalus auto_approve=false). Called on the GTK main loop;

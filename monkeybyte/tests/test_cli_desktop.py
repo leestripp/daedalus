@@ -224,6 +224,14 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                     time.sleep(.1)
                 else:
                     raise AssertionError("No Kimi session replay")
+                # The restored history has no live AppSession yet. /compact must
+                # resume the saved CLI thread instead of requiring a prior prompt.
+                assert call('chat.send', text='/compact', timeout_s=15)['reason'] == 'done'
+                for _ in range(30):
+                    visible = str(call('chat.state')['visible_text'])
+                    if 'Context compacted' in visible: break
+                    time.sleep(.05)
+                assert 'Context compacted' in visible and '/compact' not in visible, visible
             assert profile.read_text() == '{"mcpServers":{}}'
             assert call('chat.clear')['ok']
             for _ in range(30):

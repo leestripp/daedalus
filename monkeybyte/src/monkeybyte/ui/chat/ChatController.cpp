@@ -930,14 +930,13 @@ bool ChatController::steer_message(const std::string& text) {
 void ChatController::send_message(const std::string& text,
                                   const std::string& model_display) {
     if (text == "/compact") {
-        compress_context();
+        compress_context(model_display);
         return;
     }
-    // Empty text is reserved for run_pending_turn(): daedalus already owns
-    // the queued completion, so this path schedules work without submitting
-    // a second copy or displaying a user bubble.
+    // Empty text is reserved for run_pending_turn() and native compaction.
+    // Both schedule work without submitting a user prompt or displaying a bubble.
     const bool agent_turn = text.empty() && remote_.load();
-    if (text.empty() && !agent_turn) return; // §12.3
+    if (text.empty() && !agent_turn && !compress_pending_) return; // §12.3
     if (model_display.empty()) {
         error_message.emit("No model selected. Add one in Settings → Models.");
         set_state(ChatState::Idle);
@@ -1057,18 +1056,14 @@ void ChatController::send_message(const std::string& text,
     }
 }
 
-bool ChatController::compress_context() {
-    if (!remote_.load()) {
-        error_message.emit("Manual compaction requires an active CLI session.");
-        return false;
-    }
+bool ChatController::compress_context(const std::string& model_display) {
     {
         std::lock_guard lock(state_mutex_);
         if (state_ == ChatState::Cancelling) return false;
         compress_pending_ = true;
         if (state_ == ChatState::Processing) return true;
     }
-    send_message("",active_model_display_);
+    send_message("",model_display);
     return true;
 }
 
