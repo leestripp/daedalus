@@ -556,7 +556,9 @@ void AgentPanel::build_input() {
     input_scroll->set_max_content_height(120); // ~6 lines (§7.5)
     input_scroll->set_propagate_natural_height(true);
 
-    commands_.set_parent(input_);
+    // §Commands 2026-12-17. GtkBox's layout manager presents popover
+    // children on allocation, including when filtering changes their size.
+    commands_.set_parent(*bar);
     commands_.set_position(Gtk::PositionType::TOP);
     commands_.set_autohide(false);
     commands_.set_child(command_rows_);
@@ -938,15 +940,8 @@ void AgentPanel::filter_commands() {
         return;
     }
     matches_.front().button->add_css_class("suggested-action");
-    // GtkTextView can dismiss a previous popup while handling the same
-    // edit. Present after that handler and ignore stale Escape/Tab requests.
-    Glib::signal_idle().connect_once([this, alive = alive_, prefix] {
-        if (!*alive) return;
-        ui_guard("show commands", [&] {
-            if (!matches_.empty() && input_.has_focus() &&
-                input_.get_buffer()->get_text().raw() == prefix) commands_.popup();
-        });
-    });
+    if (!commands_.get_visible()) commands_.popup();
+    else composer_bar_->queue_allocate();
 }
 
 bool AgentPanel::command_key(guint key) {
