@@ -161,6 +161,14 @@ private:
 
     // input
     Gtk::TextView input_;
+    Gtk::Popover commands_;
+    Gtk::Box command_rows_{Gtk::Orientation::VERTICAL};
+    struct CommandRow { Gtk::Button* button; std::string name; };
+    std::vector<CommandRow> matches_;
+    std::size_t selected_command_ = 0;
+    void filter_commands();
+    bool command_key(guint key);
+    bool local_command(const std::string& text);
     Gtk::Box* composer_bar_ = nullptr;
     Gtk::ScrolledWindow* input_scroller_ = nullptr;
     Gtk::Button send_btn_;

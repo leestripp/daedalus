@@ -1,3 +1,4 @@
+#include <workbench/ChatCommands.h>
 #include <workbench/CliAgents.h>
 // SPDX-License-Identifier: BSL-1.0
 // src/main.cpp
@@ -770,7 +771,14 @@ int main(int argc, char* argv[]) {
                 std::cout << "[CLEAR] Session memory cleared\n";
                 continue;
             }
-            if (line == "/compress") {
+            if (line == "/fork") {
+                auto branch = agent.fork_history();
+                if (branch.empty()) std::cerr << "Cannot fork an empty or unsaved conversation.\n";
+                else std::cout << "Fork saved. Open in this workspace with icarus --agent-name " << branch << '\n';
+                continue;
+            }
+            if (line == "/review") line = workbench::review_prompt;
+            if (line == "/compact" || line == "/compress") {
                 // §AutoCompress (2026-08-01): daedalus compress_context() is
                 // synchronous when no turn is running — on_compaction()
                 // fires on this thread and renders the Compact box. With a
@@ -907,6 +915,7 @@ int main(int argc, char* argv[]) {
                 last_discovered_models = result.models;
                 return result;
             };
+            if (line == "/model") line = "/models --configured";
             if (line == "/models --configured" || line.rfind("/models --configured ", 0) == 0) {
                 // §Provider-scoped models (2026-08-01): optional provider
                 // filter — /models --configured <provider> lists only that
@@ -1199,8 +1208,14 @@ int main(int argc, char* argv[]) {
                 print_usage(std::cout, agent.stats());
                 continue;
             }
-            if (line == "/stats") {
+            if (line == "/status" || line == "/stats") {
                 auto st = agent.stats();
+                if (line == "/status")
+                    std::cout << agent.active_model().name << " | messages=" << st.message_count
+                              << " | tools completed=" << st.completed_tool_calls
+                              << " failed=" << st.failed_tool_calls
+                              << " | active skills=" << st.active_skill_names.size()
+                              << " | MCP servers=" << st.loaded_mcp_servers.size() << '\n';
                 std::cout << "Stats: iteration=" << st.iteration
                           << " / " << st.max_iterations
                           << " | tokens=" << st.total_tokens

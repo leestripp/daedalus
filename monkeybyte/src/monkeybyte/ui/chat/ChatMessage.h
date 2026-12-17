@@ -44,6 +44,7 @@ private:
     Gtk::Box images_; // §READ-IMAGE — thumbnails, hidden when empty
     Gtk::Label label_;
     bool streaming_ = false;
+    std::string stream_markup_;
     bool caret_on_ = false;
     sigc::connection caret_timer_;
 };

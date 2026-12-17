@@ -455,6 +455,18 @@ public:
     ///        projection of the conversation history (tool calls/results
     ///        elided). Empty when messages_ is not initialized yet.
     ///        Driving thread; do not call mid-turn.
+    // §Fork 2026-12-17. Keep tool calls and results together, including
+    // messages which are deliberately absent from the presentation snapshot.
+    bool copy_history_to(const std::filesystem::path& directory) const {
+        if (!messages_ || messages_->history_snapshot().empty()) return false;
+        MessageCompressionConfig config;
+        config.auto_flush_enabled = false;
+        Messages branch(directory, config);
+        branch.set_messages(messages_->get_messages());
+        branch.save();
+        return branch.has_saved_messages();
+    }
+
     [[nodiscard]] std::vector<daedalus::HistoryEntry> history_snapshot() const {
         if (!messages_) return {};
         return messages_->history_snapshot();

@@ -99,13 +99,6 @@ public:
     // identically. Static: derived from the environment only.
     static std::string interactive_source();
 
-    // §7.8 /compact — start or resume the selected CLI as needed, then run its
-    // native compaction API without adding a user message. Mid-turn it's a flag
-    // consumed at the end of the current cycle; idle it runs on the turn thread.
-    // Icarus reports token
-    // counts through compacted; Codex and Kimi report completion without counts.
-    bool compress_context(const std::string& model_display);
-
     // The UI registers a handler that asks the user to approve a bash
     // command (daedalus auto_approve=false). Called on the GTK main loop;
     // must invoke `respond(approved)` exactly once.
@@ -162,7 +155,7 @@ private:
     std::vector<workbench::SkillInfo> skills_;
     std::vector<std::string> servers_;
     std::string plugin_;
-    bool compress_pending_ = false;
+    struct Submission { std::string text; std::string_view command; };
     bool compaction_reported_ = false;
     std::string engine_ = "icarus";
     std::atomic<std::shared_ptr<workbench::AppSession>> remote_;
@@ -171,7 +164,7 @@ private:
     bool streamed_ = false;
     std::string external_thread_;
     void ensure_remote(const std::string& display);
-    std::string remote_turn(const std::string& text, bool compress);
+    std::string remote_turn(const std::string& text, std::string_view command);
     AgentHistoryLoader history_loader_;
     std::stop_source tool_stop_;
     std::jthread turn_thread_;
@@ -186,7 +179,7 @@ private:
     mutable std::mutex state_mutex_;
     ChatState state_ = ChatState::Idle;
     // Busy sends are joined in FIFO order by the driver under state_mutex_.
-    std::deque<std::string> queued_messages_;
+    std::deque<Submission> queued_messages_;
     std::deque<std::string> startup_steers_;
     // Set by a background-completion wake while the worker is busy. If the
     // turn thread has returned, the wake starts a fresh drain via send_message("").

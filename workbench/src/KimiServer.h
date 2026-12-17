@@ -26,6 +26,8 @@ class KimiServer {
     ~KimiServer();
     Result start(const std::string &command, const std::string &relay = {});
     Result catalog();
+    Result skills() { return request(base + "/skills"); }
+    Result fork_session() { return request(base + ":fork", Json::object()); }
     Json limits();
     Result open(const Json &params);
     Result compact(std::mutex &mutex, bool &cancel);

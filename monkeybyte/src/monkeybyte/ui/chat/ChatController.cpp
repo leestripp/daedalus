@@ -4,6 +4,7 @@
 #include "monkeybyte/backend/VaultBroker.h"
 #include <workbench/SharedTools.h>
 #include "monkeybyte/ui/chat/ChatController.h"
+#include <workbench/ChatCommands.h>
 #include "monkeybyte/ui/chat/ToolResultPolicy.h"
 
 #include "monkeybyte/AppServices.h"
@@ -474,6 +475,7 @@ void ChatController::ensure_remote(const std::string& display) {
         });
         if (selected == models.end()) throw std::runtime_error("Unknown Icarus model");
         params["model"] = selected->name;
+        params["branch"] = services_.store.get("icarus.thread." + workspace).value_or("");
         params["source"] = interactive_source();
         params["autoApprove"] = services_.store.get("agent.auto_approve").value_or("0") == "1";
         params["thinking"] = workbench::to_string(thinking_level_.load());
@@ -523,6 +525,10 @@ void ChatController::ensure_remote(const std::string& display) {
                         compaction_reported_ = true;
                         sink_->on_compaction(0, 0);
                     }
+                } else if (type == "exitedReviewMode") {
+                    if (!start) sink_->on_assistant_delta(item.value("review", ""));
+                } else if (type == "enteredReviewMode") {
+                    return;
                 } else if (type == "agentMessage") {
                     if (start) streamed_ = false;
                     else if (!streamed_) sink_->on_assistant_delta(item.value("text",""));
@@ -865,13 +871,39 @@ void ChatController::ensure_remote(const std::string& display) {
     active_workspace_ = workspace;
 }
 
-std::string ChatController::remote_turn(const std::string& text, bool compress) {
+std::string ChatController::remote_turn(const std::string& text, std::string_view command) {
+    const bool compress = command == "/compact";
+    const bool review = command == "/review";
     streamed_ = false;
     compaction_reported_ = false;
     const auto effort = engine_ == "codex" ?
         services_.store.get("codex.effort." + active_model_display_).value_or("") : "";
     auto session = remote_.load();
-    auto result = session->turn(text, compress, effort, [this, &session] {
+    if (command == "/skills") {
+        std::string report = "Available skills";
+        if (engine_ == "icarus") {
+            for (const auto& skill : skills()) report += "\n• " + skill.name + " — " + skill.description;
+        } else {
+            auto result = session->list_skills();
+            if (!result) throw std::runtime_error(result.error());
+            for (const auto& skill : result->at("skills"))
+                report += "\n• " + skill.at("name").get<std::string>() + " — " + skill.value("description", "");
+        }
+        agent_summary.emit(report == "Available skills" ? "No skills available." : report);
+        return "done";
+    }
+    if (command == "/fork") {
+        auto result = session->fork_thread();
+        if (!result) throw std::runtime_error(result.error());
+        auto branch = result->at("branch").get<std::string>();
+        services_.store.set(engine_ + ".thread." + active_workspace_, branch);
+        remote_.store(nullptr); // Reopen with normal workspace and permission checks.
+        agent_summary.emit("Continuing on fork " + branch);
+        return "done";
+    }
+    auto result = session->turn(review && engine_ == "icarus" ? workbench::review_prompt : text,
+                                compress, effort, [this, &session, compress] {
+        if (compress) return;
         // AppSession is accepting controls now, even before the CLI supplies
         // a turn id. Serialize the handoff with clicks arriving during startup.
         std::lock_guard lock(state_mutex_);
@@ -879,7 +911,7 @@ std::string ChatController::remote_turn(const std::string& text, bool compress) 
             for (auto& guidance : startup_steers_) session->steer(std::move(guidance));
         }
         startup_steers_.clear();
-    });
+    }, review && engine_ == "codex");
     if (!result) throw std::runtime_error(result.error());
     auto status = result->value("status","");
     if (status == "completed") return "done";
@@ -905,7 +937,7 @@ void ChatController::run_pending_turn() {
 }
 
 bool ChatController::steer_message(const std::string& text) {
-    if (text.empty()) return false;
+    if (text.empty() || !workbench::chat_command(text).empty()) return false;
 
     // Match normal Send's agent-only editor context, but keep the immediate
     // chat echo limited to what the user actually typed.
@@ -929,14 +961,13 @@ bool ChatController::steer_message(const std::string& text) {
 
 void ChatController::send_message(const std::string& text,
                                   const std::string& model_display) {
-    if (text == "/compact") {
-        compress_context(model_display);
+    const auto command = workbench::chat_command(text);
+    if (command == "/review" && engine_ == "kimi") {
+        error_message.emit("Review is unavailable in Kimi Code.");
+        finished.emit("error");
         return;
     }
-    // Empty text is reserved for run_pending_turn() and native compaction.
-    // Both schedule work without submitting a user prompt or displaying a bubble.
-    const bool agent_turn = text.empty() && remote_.load();
-    if (text.empty() && !agent_turn && !compress_pending_) return; // §12.3
+    if (text.empty() && !remote_.load()) return;
     if (model_display.empty()) {
         error_message.emit("No model selected. Add one in Settings → Models.");
         set_state(ChatState::Idle);
@@ -947,7 +978,7 @@ void ChatController::send_message(const std::string& text,
     // the chat bubble still shows just what the user typed. Evaluated on
     // the GTK main thread, before anything is queued.
     std::string full = text;
-    if (!text.empty() && context_provider_) {
+    if (command.empty() && !text.empty() && context_provider_) {
         std::string ctx;
         ui_guard("context_provider", [&] { ctx = context_provider_(); });
         if (!ctx.empty()) full = ctx + "\n\n" + text;
@@ -966,11 +997,11 @@ void ChatController::send_message(const std::string& text,
         std::lock_guard lock(state_mutex_);
         mid_turn = state_ == ChatState::Processing ||
                    state_ == ChatState::Cancelling;
-        if (text.empty()) { if (!compress_pending_) turn_requested_ = true; }
-        else queued_messages_.push_back(std::move(full));
+        if (text.empty()) turn_requested_ = true;
+        else queued_messages_.push_back({command.empty() ? std::move(full) : std::string{}, command});
         if (!mid_turn) state_ = ChatState::Processing;
     }
-    if (!text.empty()) user_message_sent.emit(text); // immediate user echo
+    if (!text.empty() && (command.empty() || command == "/review")) user_message_sent.emit(text); // immediate user echo
     if (mid_turn) return;
     state_changed.emit(ChatState::Processing);
 
@@ -985,26 +1016,26 @@ void ChatController::send_message(const std::string& text,
             // Per-turn capture — errors from a previous turn must not
             // leak into this turn's banner.
             sink_->clear_errors();
-            ensure_remote(model_display);
             for (;;) {
                 std::string next;
-                bool compress = false;
+                std::string_view action;
                 {
                     std::lock_guard lock(state_mutex_);
                     if (state_ == ChatState::Cancelling || reason != "done") {
                         queued_messages_.clear();
                         startup_steers_.clear();
-                        compress_pending_ = turn_requested_ = false;
+                        turn_requested_ = false;
                         if (state_ == ChatState::Cancelling) reason = "cancelled";
                     } else if (!queued_messages_.empty()) {
-                        while (!queued_messages_.empty()) {
+                        // §Commands 2026-12-17. Merge adjacent prompts only.
+                        // A command separates the prompts before and after it.
+                        action = queued_messages_.front().command;
+                        do {
                             if (!next.empty()) next += "\n\n";
-                            next += std::move(queued_messages_.front());
+                            next += queued_messages_.front().text;
                             queued_messages_.pop_front();
-                        }
-                    } else if (compress_pending_) {
-                        compress = true;
-                        compress_pending_ = false;
+                        } while (action.empty() && !queued_messages_.empty() &&
+                                 queued_messages_.front().command.empty());
                     } else if (turn_requested_) {
                         turn_requested_ = false;
                     } else if (!startup_steers_.empty()) {
@@ -1017,8 +1048,9 @@ void ChatController::send_message(const std::string& text,
                     }
                 }
                 if (transitioned || reason != "done") break;
-                if (compress) compacting.emit();
-                reason = remote_turn(next,compress);
+                ensure_remote(model_display);
+                if (action == "/compact") compacting.emit();
+                reason = remote_turn(next, action);
             }
         } catch (const std::exception& e) {
             remote_.store(nullptr);
@@ -1042,7 +1074,6 @@ void ChatController::send_message(const std::string& text,
         if (!transitioned) {
             // Exception path: the loop's atomic transition never ran.
             std::lock_guard lock(state_mutex_);
-            compress_pending_ = false;
             state_ = rest;
         }
         state_changed.emit(rest);
@@ -1054,17 +1085,6 @@ void ChatController::send_message(const std::string& text,
         set_state(ChatState::Error);
         finished.emit("error");
     }
-}
-
-bool ChatController::compress_context(const std::string& model_display) {
-    {
-        std::lock_guard lock(state_mutex_);
-        if (state_ == ChatState::Cancelling) return false;
-        compress_pending_ = true;
-        if (state_ == ChatState::Processing) return true;
-    }
-    send_message("",model_display);
-    return true;
 }
 
 // §Usage 2026-12-15. Quotas describe the account, not context occupancy.
@@ -1217,7 +1237,8 @@ void ChatController::restore_history(AgentHistoryLoader::Callback callback) {
         history_loader_.restore(workspace,std::move(callback),id,engine_);
         return;
     }
-    history_loader_.restore(workspace, std::move(callback));
+    auto key = "icarus.thread." + std::filesystem::weakly_canonical(workspace).string();
+    history_loader_.restore(workspace, std::move(callback), services_.store.get(key).value_or(""), engine_);
 }
 
 void ChatController::clear(bool wipe_session) {
@@ -1250,7 +1271,7 @@ void ChatController::clear(bool wipe_session) {
         servers_.clear();
         plugin_.clear();
     }
-    compress_pending_ = turn_requested_ = false;
+    turn_requested_ = false;
     // After teardown, so no daedalus flush worker can re-save the chain.
     if (wipe_session && services_.files.workspace().empty() && active_workspace_.empty()) wipe_session = false;
     if (wipe_session && engine_ != "icarus")
@@ -1271,7 +1292,9 @@ void ChatController::clear(bool wipe_session) {
 
 void ChatController::wipe_agent_session(const std::filesystem::path& root) {
     if (root.empty()) return;
-    auto result = workbench::AppSession::icarus_request("icarus/clear",{{"cwd",root.string()}});
+    auto key = "icarus.thread." + std::filesystem::weakly_canonical(root).string();
+    auto result = workbench::AppSession::icarus_request("icarus/clear",
+        {{"cwd",root.string()}, {"branch", services_.store.get(key).value_or("")}});
     if (!result) error_message.emit(result.error());
 }
 

@@ -23,6 +23,10 @@ the returned thread.id as threadId and turn.id for controls.
 - Match replies by ID. Check initialize.result.protocolVersion. Skip unknown
   notifications. The dialect shares core method names with Codex but is a
   separate, narrower contract.
+- `icarus/fork` takes the idle threadId and returns a new `branch` name. It
+  copies conversation messages including tool results into a fresh namespace.
+  To continue there, open a new server with that branch on `thread/start`.
+  Pass the same optional branch to `icarus/history` and `icarus/clear`.
 - thread/start restores the workspace's native Daedalus session. Optional
   settings include thinking, mcp, disabledTools, disabledSkills, systemPrompt,
   source and `desktopMcpSocket`. Credentials stay in the local Daedalus settings store.
@@ -67,7 +71,7 @@ icarus --engine codex /absolute/project
 icarus --engine codex --model MODEL_ID --resume THREAD_ID /absolute/project
 ```
 
-This is a text REPL. It supports Ctrl+C during a turn and /quit or /exit.
+This is a text REPL. It supports Ctrl+C, /quit, /exit and the [shared commands](cli.md#shared-chat-commands).
 It requests workspace-write and on-request approvals. Noninteractive stdin
 denies approvals. The native Icarus REPL and A2A server retain their own
 commands and policies. See the [Codex integration notes](../../daedalus/docs/codex-app-server.md).

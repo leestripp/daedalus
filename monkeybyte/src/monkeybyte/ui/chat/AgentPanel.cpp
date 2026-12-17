@@ -10,6 +10,8 @@
 #include <cctype>
 #include <cmath>
 #include <workbench/CliAgents.h>
+#include <workbench/ChatCommands.h>
+#include <sstream>
 
 #include <workbench/settings.h>
 #include <nlohmann/json.hpp>
@@ -121,6 +123,7 @@ AgentPanel::AgentPanel(AppServices& services)
 }
 
 AgentPanel::~AgentPanel() {
+    commands_.unparent();
     state_cache_timer_.disconnect();
     ++history_generation_;
     *alive_ = false;
@@ -553,15 +556,53 @@ void AgentPanel::build_input() {
     input_scroll->set_max_content_height(120); // ~6 lines (§7.5)
     input_scroll->set_propagate_natural_height(true);
 
+    commands_.set_parent(input_);
+    commands_.set_position(Gtk::PositionType::TOP);
+    commands_.set_autohide(false);
+    commands_.set_child(command_rows_);
+    for (const auto& cmd : workbench::chat_commands) {
+        auto* row = Gtk::make_managed<Gtk::Button>();
+        auto* content = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+        auto* name = Gtk::make_managed<Gtk::Label>(std::string(cmd.name));
+        name->set_width_chars(9);
+        name->set_xalign(0);
+        name->add_css_class("monospace");
+        content->append(*name);
+        content->append(*Gtk::make_managed<Gtk::Label>(std::string(cmd.description)));
+        row->set_child(*content);
+        row->set_focusable(false);
+        row->add_css_class("flat");
+        row->signal_clicked().connect([this, name = std::string(cmd.name)] {
+            ui_guard("chat command", [&] {
+                input_.get_buffer()->set_text(name);
+                input_.grab_focus();
+                on_send();
+            });
+        });
+        command_rows_.append(*row);
+    }
+    input_.get_buffer()->signal_changed().connect([this] {
+        ui_guard("filter commands", [this] { filter_commands(); });
+    });
+    input_.property_has_focus().signal_changed().connect([this] {
+        ui_guard("command focus", [this] {
+            if (!input_.has_focus()) commands_.popdown();
+            else filter_commands();
+        });
+    });
+
     // Enter sends, Shift+Enter newline
     auto keys = Gtk::EventControllerKey::create();
+    keys->set_propagation_phase(Gtk::PropagationPhase::CAPTURE);
     keys->signal_key_pressed().connect(
         [this](guint keyval, guint, Gdk::ModifierType state) {
+            if (static_cast<bool>(state & Gdk::ModifierType::SHIFT_MASK)) return false;
+            bool handled = false;
+            ui_guard("command key", [&] { handled = command_key(keyval); });
+            if (handled) return true;
             if (keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter)
                 return false;
-            const bool shift = static_cast<bool>(state & Gdk::ModifierType::SHIFT_MASK);
-            if (shift) return false; // let TextView insert the newline
-            on_send();
+            ui_guard("chat send", [this] { on_send(); });
             return true;
         },
         false);
@@ -571,7 +612,7 @@ void AgentPanel::build_input() {
     send_btn_.set_valign(Gtk::Align::END);
     send_btn_.set_label("Send");
     send_btn_.add_css_class("suggested-action");
-    send_btn_.signal_clicked().connect([this] { on_send(); });
+    send_btn_.signal_clicked().connect([this] { ui_guard("send", [this] { on_send(); }); });
 
     steer_btn_.set_name("agent-steer");
     steer_btn_.set_valign(Gtk::Align::END);
@@ -871,6 +912,94 @@ void AgentPanel::show_error(const std::string& message) {
     error_banner_.set_visible(true);
 }
 
+void AgentPanel::filter_commands() {
+    const auto buffer = input_.get_buffer();
+    constexpr auto longest = std::ranges::max(workbench::chat_commands, {},
+        [](const auto& cmd) { return cmd.name.size(); }).name.size();
+    if (buffer->get_char_count() > static_cast<int>(longest) || buffer->get_char_count() == 0) {
+        matches_.clear();
+        commands_.popdown();
+        return;
+    }
+    const auto prefix = buffer->get_text().raw();
+    matches_.clear();
+    selected_command_ = 0;
+    auto* widget = command_rows_.get_first_child();
+    for (const auto& cmd : workbench::chat_commands) {
+        auto* row = static_cast<Gtk::Button*>(widget);
+        widget = row->get_next_sibling();
+        const bool match = prefix.starts_with('/') && cmd.available(engine_) && cmd.name.starts_with(prefix);
+        row->set_visible(match);
+        row->remove_css_class("suggested-action");
+        if (match) matches_.push_back({row, std::string(cmd.name)});
+    }
+    if (matches_.empty() || !input_.has_focus()) {
+        commands_.popdown();
+        return;
+    }
+    matches_.front().button->add_css_class("suggested-action");
+    // GtkTextView can dismiss a previous popup while handling the same
+    // edit. Present after that handler and ignore stale Escape/Tab requests.
+    Glib::signal_idle().connect_once([this, alive = alive_, prefix] {
+        if (!*alive) return;
+        ui_guard("show commands", [&] {
+            if (!matches_.empty() && input_.has_focus() &&
+                input_.get_buffer()->get_text().raw() == prefix) commands_.popup();
+        });
+    });
+}
+
+bool AgentPanel::command_key(guint key) {
+    if (!commands_.get_visible() || matches_.empty()) return false;
+    if (key == GDK_KEY_Escape) {
+        matches_.clear();
+        commands_.popdown();
+    } else if (key == GDK_KEY_Up || key == GDK_KEY_Down) {
+        matches_[selected_command_].button->remove_css_class("suggested-action");
+        selected_command_ = (selected_command_ + (key == GDK_KEY_Up ? matches_.size()-1 : 1)) % matches_.size();
+        matches_[selected_command_].button->add_css_class("suggested-action");
+    } else if (key == GDK_KEY_Tab || key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) {
+        auto name = matches_[selected_command_].name;
+        input_.get_buffer()->set_text(name);
+        matches_.clear();
+        commands_.popdown();
+        if (key != GDK_KEY_Tab) on_send();
+    } else return false;
+    return true;
+}
+
+bool AgentPanel::local_command(const std::string& text) {
+    auto command = workbench::chat_command(text);
+    std::ostringstream out;
+    if (command == "/help") {
+        out << "Commands for " << engine_;
+        for (auto& cmd : workbench::chat_commands)
+            if (cmd.available(engine_)) out << '\n' << cmd.name << "  " << cmd.description;
+    } else if (command == "/model") {
+        out << "Current model: " << current_model_display();
+        if (auto list = std::dynamic_pointer_cast<Gtk::StringList>(model_dropdown_.get_model()))
+            for (guint i = 0; i < list->get_n_items(); ++i) out << "\n• " << list->get_string(i);
+        if (!processing_) model_dropdown_.activate();
+    } else if (command == "/status") {
+        out << engine_ << " · " << current_model_display() << "\nUser turns: " << conversation_model_.user_turns()
+            << " · Messages: " << conversation_model_.message_count();
+        if (auto s = controller_->stats()) {
+            if (s->response_tokens) out << "\nLast response tokens: " << *s->response_tokens;
+            if (s->cache_read) out << " · Cached: " << *s->cache_read;
+            if (engine_ == "icarus")
+                out << "\nPrompt: " << s->prompt_tokens << " · Completion: " << s->completion_tokens
+                    << " · Context limit: " << s->max_context_size << "\nIteration: " << s->iteration
+                    << "/" << s->max_iterations << " · Tools completed: " << s->completed_tool_calls
+                    << " · Failed: " << s->failed_tool_calls << "\nActive skills: " << s->active_skill_names.size()
+                    << " · MCP servers: " << s->loaded_mcp_servers.size();
+            for (const auto& limit : s->allowances)
+                out << '\n' << limit.label << " remaining: " << limit.remaining << "%";
+        }
+    } else return false;
+    add_info_bubble(out.str());
+    return true;
+}
+
 void AgentPanel::on_send() {
     const auto text = input_.get_buffer()->get_text();
     if (text.empty()) return; // §7.5 — mid-turn sends queue, never block
@@ -887,6 +1016,7 @@ void AgentPanel::on_send() {
 
     error_banner_.set_visible(false);
     input_.get_buffer()->set_text("");
+    if (local_command(text)) return;
     controller_->send_message(text, current_model_display());
     // Activate in the Send handler, before GTK dispatches the next click.
     set_processing(controller_->state());
@@ -944,6 +1074,8 @@ nlohmann::json AgentPanel::send_message_sync(const std::string& text,
                 "no model selected - configure one in Settings > Models"}};
 
     error_banner_.set_visible(false);
+
+    if (local_command(text)) return {{"reason","done"}, {"ok",true}};
 
     // finished fires on the turn thread; capture under a mutex.
     std::mutex m;
@@ -1037,6 +1169,7 @@ nlohmann::json AgentPanel::conversation_state() const {
     const auto adjustment = conversation_view_->scroller().get_vadjustment();
     return {
         {"engine",engine_},
+        {"command_matches",commands_.get_mapped() ? matches_.size() : 0},
         {"model",current_model_display()},
         {"access_visible", access_dropdown_.get_visible()},
         {"approval_visible", approval_dropdown_.get_visible()},
@@ -1158,6 +1291,7 @@ bool AgentPanel::select_engine(const std::string& engine) {
     efforts_ = json::object();
     discovering_ = false;
     engine_ = engine;
+    filter_commands();
     controller_->set_engine(engine_);
     services_.store.set("agent.engine",engine_);
     engine_changed_.emit();

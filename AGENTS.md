@@ -669,7 +669,7 @@ removed; `--acp-agent` remains only as a deprecated alias for `--a2a-agent`.
 
 Other notable features:
 
-- 31 in-session slash commands (models, providers, skills, tools, todos,
+- In-session slash commands (models, providers, skills, tools, todos,
   settings, history, MCP servers, usage stats — see `docs/cli.md`).
 - MCP support — connects to MCP servers for additional tool access.
 - Configure Strata, LM Studio and Ollama in Icarus. Use the separate Kimi Code
@@ -1755,8 +1755,10 @@ re-configure (`CONFIGURE_DEPENDS`).
   tool-call batch. Never inject inside the per-tool loop or between a
   multi-call assistant and all of its results. The worker's final drain check
   includes `pending_steer_count()`; cancel/error clears uninjected steers.
-- Keep the desktop composer CLI-neutral. Forward slash-prefixed text unchanged,
-  except exact `/compact`, which invokes the selected CLI's native compaction
+- Use `workbench/ChatCommands.h` for the desktop command list. Keep unrecognised
+  slash-prefixed text unchanged. Preserve the app-server/KAP transports and
+  Steer. Queue commands in order between prompts. Hide and reject `/review` on
+  Kimi. `/compact` invokes the selected CLI's native compaction
   API (Icarus `icarus/compress`, Codex `thread/compact/start`, Kimi `:compact`).
   After a Kimi prompt is acknowledged, wait for its new turn ordinal before
   reporting `done`; immediately after compaction, KAP can still expose the idle

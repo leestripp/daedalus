@@ -255,14 +255,19 @@ struct Server {
             auto root = fs::canonical(p.at("cwd").get<std::string>());
             if (!fs::is_directory(root))
                 return fail("Invalid workspace");
+            const auto branch = p.value("branch", "");
+            if (!branch.empty() && (!branch.starts_with("fork-") || !is_valid_agent_name(branch)))
+                return fail("Invalid branch");
             json rows = json::array();
             if (method == "icarus/history") {
-                std::ranges::transform(Agent::read_history_snapshot(root),std::back_inserter(rows),[](const auto &entry){
+                std::ranges::transform(Agent::read_history_snapshot(root, branch),std::back_inserter(rows),[](const auto &entry){
                     return json{{"role", entry.role},{"content", entry.content},
                                 {"source", entry.source},{"received_at", entry.received_at}};
                 });
             } else {
-                for (const auto &dir : {resolve_agent_dir(root, ""), root / ".daedalus"}) {
+                std::vector<fs::path> dirs{resolve_agent_dir(root, branch)};
+                if (branch.empty()) dirs.push_back(root / ".daedalus");
+                for (const auto &dir : dirs) {
                     for (auto suffix : {"", ".tmp", ".crash"})
                         fs::remove(dir / (std::string("messages.json") + suffix));
                     if (fs::exists(dir / "daedalus.db"))
@@ -312,6 +317,11 @@ struct Server {
             cfg.project_root = fs::canonical(p.at("cwd").get<std::string>());
             if (!fs::is_directory(cfg.project_root))
                 return fail("Invalid workspace");
+            cfg.agent_name = p.value("branch", "");
+            if (!cfg.agent_name.empty() && (!cfg.agent_name.starts_with("fork-") ||
+                !is_valid_agent_name(cfg.agent_name) ||
+                !fs::is_directory(resolve_agent_dir(cfg.project_root, cfg.agent_name))))
+                return fail("Invalid Icarus fork");
             cfg.model_name = p.value("model", db.get_default_model_name());
             auto model = db.resolve_model(cfg.model_name);
             if (!model || !icarus_provider(model->provider, model->host, model->plugin))
@@ -319,7 +329,7 @@ struct Server {
             cfg.max_context_size = model->max_context_size;
             cfg.temperature = model->temperature;
             cfg.session_id =
-                "icarus-" + std::to_string(std::hash<std::string>{}(cfg.project_root.string()));
+                "icarus-" + std::to_string(std::hash<std::string>{}(cfg.project_root.string())) + cfg.agent_name;
             cfg.user_agent = "daedalus-icarus/" ICARUS_VERSION;
             cfg.auto_approve = p.value("autoApprove", false);
             cfg.verification_enabled = db.get_bool("verification_enabled", false);
@@ -386,6 +396,13 @@ struct Server {
         }
         if (!agent || p.value("threadId", "") != channel->thread_id)
             return fail("Invalid thread");
+        if (method == "icarus/fork") {
+            if (busy) return fail("Wait for the turn to finish");
+            if (worker.joinable()) worker.join();
+            auto branch = agent->fork_history();
+            if (branch.empty()) return fail("Cannot fork an empty or unsaved conversation");
+            return reply({{"branch", branch}});
+        }
         if (method == "turn/interrupt" || method == "turn/steer") {
             if (!busy || p.value(method == "turn/steer" ? "expectedTurnId" : "turnId", "") !=
                              std::to_string(channel->turn.load()))

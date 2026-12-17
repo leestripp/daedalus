@@ -161,6 +161,9 @@ public:
 
     // §HISTORY-SNAPSHOT (2026-09-10, MonkeyByte REQ-2). Driving thread.
     [[nodiscard]] std::vector<daedalus::HistoryEntry> history_snapshot() const;
+    /// While idle, copy the full conversation into a new agent namespace.
+    /// Returns its name, or an empty string if there is no conversation or saving failed.
+    [[nodiscard]] std::string fork_history() const;
 
     /// @brief Names of MCP servers currently configured (loaded from the
     ///        SQLite SettingsStore during initialize(), with the legacy

@@ -185,6 +185,10 @@ class Kap(http.server.BaseHTTPRequestHandler):
             self.reply(dict(kind='ok', quota=dict(usages=quota)))
         elif self.path == '/api/v1/config':
             self.reply(dict(default_model='fixture'))
+        elif self.path in ('/api/v1/sessions/x/skills', '/api/v1/sessions/branch/skills'):
+            self.reply(dict(skills=[dict(name='fixture-skill', description='Kimi skill')]))
+        elif self.path == '/api/v1/sessions/branch':
+            self.reply({**self.session(), 'id': 'branch'})
         elif self.path == '/api/v1/sessions/x':
             self.reply(self.session())
         elif self.path.startswith('/api/v1/sessions/x/agents/main/turns?'):
@@ -228,6 +232,9 @@ class Kap(http.server.BaseHTTPRequestHandler):
             assert Kap.active and 'correct' in body['content'][0]['text']
             Kap.steering = True
             self.reply(dict(status='running'))
+        elif self.path.endswith(':fork'):
+            assert self.path == '/api/v1/sessions/x:fork'
+            self.reply({**self.session(), 'id': 'branch'})
         elif self.path.endswith(':compact'):
             assert body == {}
             Kap.active = True
@@ -284,16 +291,46 @@ for line in sys.stdin:
         workspace = args['cwd']
         connect(tomllib.loads(sys.argv[-1])['mcp_servers']['monkeybyte'], False)
         emit(id=number, result=dict(thread=dict(id='x'), sandbox=dict(type='readOnly'), cwd=workspace))
+    elif method == 'skills/list':
+        assert args['cwds'] == [workspace]
+        emit(id=number, result=dict(data=[dict(skills=[dict(name='fixture-skill', description='Codex skill')])]))
+    elif method == 'thread/fork':
+        assert args['threadId'] == 'x'
+        emit(id=number, result=dict(thread=dict(id='branch'), cwd=workspace))
+    elif method == 'thread/read':
+        assert args['threadId'] == 'branch'
+        emit(id=number, result=dict(thread=dict(id='branch', cwd=str(Path.home()/'project'), turns=[])))
+    elif method == 'thread/resume':
+        assert args['threadId'] == 'branch'
+        workspace = args['cwd']
+        emit(id=number, result=dict(thread=dict(id='branch'), sandbox=dict(type='readOnly'), cwd=workspace))
+    elif method == 'review/start':
+        assert args == dict(threadId='x', target=dict(type='uncommittedChanges'))
+        emit(id=number, result=dict(turn=dict(id='review'), reviewThreadId='x'))
+        emit(method='item/completed', params=dict(threadId='x', turnId='review',
+             item=dict(type='exitedReviewMode', review='Review completed')))
+        emit(method='item/completed', params=dict(threadId='x', turnId='review',
+             item=dict(type='agentMessage', text='Review completed')))
+        emit(method='turn/completed', params=dict(threadId='x', turn=dict(id='review', status='completed')))
     elif method == 'thread/compact/start':
         assert args == dict(threadId='x')
         emit(id=number, result={})
         emit(method='turn/started', params=dict(threadId='x', turn=dict(id='compact', status='inProgress')))
+        if os.getenv('TEST_COMMANDS'):
+            (Path.home() / 'compacting').touch()
+            for _ in range(100):
+                if (Path.home() / 'continue').exists():
+                    break
+                time.sleep(.05)
         item = dict(id='compact-item', type='contextCompaction')
         emit(method='item/started', params=dict(threadId='x', turnId='compact', item=item))
         emit(method='item/completed', params=dict(threadId='x', turnId='compact', item=item))
         emit(method='turn/completed', params=dict(threadId='x', turn=dict(id='compact', status='completed')))
     elif method == 'turn/start':
         assert args['input'][0]['text'] != '/compact'
+        if os.getenv('TEST_COMMANDS'):
+            with (Path.home() / 'corrections').open('a') as log:
+                log.write(args['input'][0]['text'])
         emit(id=number, result=dict(turn=dict(id='turn')))
         exercise(workspace, False)
         emit(method='account/rateLimits/updated', params=dict(rateLimits=dict(

@@ -240,6 +240,9 @@ public:
     ///        results are elided. Empty when no model is configured.
     ///        Driving thread; do not call mid-turn.
     [[nodiscard]] std::vector<HistoryEntry> history_snapshot() const;
+    /// While idle, copy the full conversation into a new agent namespace.
+    /// Returns its name, or an empty string if there is no conversation or saving failed.
+    [[nodiscard]] std::string fork_history() const;
 
     /// @brief Read a persisted conversation without constructing an Agent.
     ///

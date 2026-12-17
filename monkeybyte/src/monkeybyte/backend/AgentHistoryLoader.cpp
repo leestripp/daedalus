@@ -27,8 +27,8 @@ void AgentHistoryLoader::restore(const std::filesystem::path& workspace,
                 Snapshot snapshot;
                 std::string error;
                 try {
-                    if (thread_id.empty()) {
-                        auto history = workbench::AppSession::icarus_request("icarus/history",{{"cwd",workspace.string()}});
+                    if (engine == "icarus" || thread_id.empty()) {
+                        auto history = workbench::AppSession::icarus_request("icarus/history",{{"cwd",workspace.string()}, {"branch", thread_id}});
                         if (!history) error = history.error();
                         else for (auto &row : history->at("entries"))
                             snapshot.push_back({row.at("role"),row.at("content"),row.at("source"),row.at("received_at")});

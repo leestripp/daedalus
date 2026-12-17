@@ -14,7 +14,8 @@ icarus --engine codex [--model MODEL_ID] [--resume THREAD_ID] [directory]
 ```
 
 `--engine icarus` is the default. The native REPL commands below apply to
-that engine. Codex accepts text, Ctrl+C during a turn, `/quit` and `/exit`.
+that engine. Codex mode supports text, Ctrl+C, `/quit`, `/exit` and the seven
+shared commands below. Use `--model` at startup to change the Codex model.
 Use the thread ID printed at startup to resume in the same workspace.
 MonkeyByte launches `icarus app-server` automatically for native chat.
 See [protocol and approval rules](app-server.md).
@@ -340,6 +341,17 @@ with `fs::weakly_canonical`; if it cannot be resolved, icarus falls back to
 These are typed at the `> ` prompt inside the interactive REPL. They are not
 shell commands and do not invoke a subshell. Slash commands have ghost-text
 hints and tab-completion as you type them.
+
+### Shared chat commands
+
+- `/help` lists commands, `/model` lists models and `/skills` lists skills.
+- `/status` shows model and usage. Native mode includes tool and iteration counters.
+- `/compact` summarises the conversation. Native mode also accepts `/compress`.
+- `/review` asks the local model to inspect uncommitted changes without editing.
+  Codex runs its native inline review. Existing tool permissions still apply.
+- `/fork` creates an independent copy of the conversation. The terminal stays on
+  the original and prints the command to open the copy in the same workspace
+  with `--agent-name` (native) or `--engine codex --resume`. Files are shared.
 
 ### Session control
 

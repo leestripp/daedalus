@@ -157,7 +157,10 @@ if(XVFB_EXECUTABLE)
     add_test(NAME cli_desktop_tests COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
         ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_desktop.py
         $<TARGET_FILE:monkeybyte> ${CMAKE_BINARY_DIR}/gschemas $<TARGET_FILE:icarus>)
-    set_tests_properties(cli_desktop_tests PROPERTIES LABELS app TIMEOUT 75)
+    add_test(NAME cli_command_tests COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_with_xvfb.sh
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_desktop.py
+        $<TARGET_FILE:monkeybyte> ${CMAKE_BINARY_DIR}/gschemas $<TARGET_FILE:icarus> --commands)
+    set_tests_properties(cli_desktop_tests cli_command_tests PROPERTIES LABELS app TIMEOUT 75)
   endif()
 
   add_executable(terminal_tests tests/terminal_tests.cpp)

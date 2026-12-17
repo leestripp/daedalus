@@ -1,4 +1,5 @@
 #include "util.h"
+#include <workbench/ChatCommands.h>
 #include <daedalus/AppSession.h>
 #include <unistd.h>
 
@@ -30,9 +31,13 @@ int run_codex_repl(const CliArgs &args) {
     }
     std::signal(SIGINT, [](int) { stopped = 1; });
     bool streamed = false;
+    json usage;
     AppSession session({.event =
                             [&](const std::string &name, const json &p) {
-                                if (name == "item/agentMessage/delta") {
+                                if (name == "thread/tokenUsage/updated") usage = p.at("tokenUsage");
+                                else if (name == "item/completed" && p.at("item").value("type","") == "exitedReviewMode")
+                                    std::cout << text_field(p.at("item"), "review");
+                                else if (name == "item/agentMessage/delta") {
                                     streamed = true;
                                     std::cout << text_field(p, "delta", "") << std::flush;
                                 } else if (name == "item/started" && p.contains("item")) {
@@ -75,12 +80,45 @@ int run_codex_repl(const CliArgs &args) {
     for (std::string line; std::getline(std::cin, line);) {
         if (line == "/quit" || line == "/exit") break;
         if (line.empty()) continue;
-        if (line.starts_with("/")) {
-            std::cerr << "Only /quit and /exit are available in Codex mode.\n";
+        stopped = 0;
+        auto command = workbench::chat_command(line);
+        if (command == "/help") {
+            for (auto& cmd : workbench::chat_commands)
+                std::cout << cmd.name << "  " << cmd.description << '\n';
             continue;
         }
-        stopped = 0;
-        auto turn = session.turn(line);
+        if (command == "/status") {
+            std::cout << text_field(*result, "model", "default") << " · thread "
+                      << result->at("thread").at("id") << '\n';
+            if (!usage.is_null()) std::cout << usage.dump(2) << '\n';
+            continue;
+        }
+        if (command == "/model") {
+            auto models = AppSession::models(true);
+            if (!models) std::cerr << models.error() << '\n';
+            else for (auto& model : *models) std::cout << text_field(model, "model") << '\n';
+            continue;
+        }
+        if (command == "/skills") {
+            auto skills = session.list_skills();
+            if (!skills) std::cerr << skills.error() << '\n';
+            else for (auto& skill : skills->at("skills"))
+                std::cout << text_field(skill, "name") << " · " << text_field(skill, "description") << '\n';
+            continue;
+        }
+        if (command == "/fork") {
+            auto fork = session.fork_thread();
+            if (!fork) std::cerr << fork.error() << '\n';
+            else std::cout << "Fork saved. Open with icarus --engine codex --resume "
+                           << text_field(*fork, "branch") << '\n';
+            continue;
+        }
+        if (command.empty() && line.starts_with("/")) {
+            std::cerr << "Unknown command. Use /help.\n";
+            continue;
+        }
+        auto turn = session.turn(command.empty() ? line : "", command == "/compact", {}, {},
+                                 command == "/review");
         std::cout << '\n';
         if (!turn) {
             std::cerr << turn.error() << '\n';

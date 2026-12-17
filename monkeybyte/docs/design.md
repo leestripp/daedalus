@@ -274,14 +274,27 @@ across workspaces and applies it on the next message. Icarus uses Ask for
 approval or Auto-approve for commands and terminal input (`agent.auto_approve`).
 Vault operations retain their separate desktop approval checks.
 
-Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged,
-except exact `/compact`: invoke the selected CLI's native compaction API
-(Icarus `icarus/compress`, Codex `thread/compact/start`, Kimi KAP `:compact`)
-without adding a user message. Starting or resuming the CLI session is allowed
-before compaction, including immediately after MonkeyByte restores history.
-There is no general local command parser or
-attachment picker. Send queues a follow-up
-during a turn. Steer targets the active CLI turn.
+Type `/` at the start of the composer to filter commands for the active CLI.
+Use Up/Down to select, Tab to complete, Enter or a click to run, and Escape
+to dismiss. Shift+Enter inserts a newline. Send recognises whole commands
+with optional trailing whitespace. Paths and unknown slash text pass through.
+The catalog lives in `workbench/ChatCommands.h`.
+
+| Command | Behaviour |
+| --- | --- |
+| `/help` | Show commands for this engine |
+| `/status` | Show model, conversation counts and available token, quota or Icarus tool statistics |
+| `/model` | List models and open the idle model picker |
+| `/skills` | Read the Icarus catalog, Codex `skills/list` or Kimi session skills |
+| `/compact` | Run `icarus/compress`, Codex `thread/compact/start` or Kimi `:compact` |
+| `/fork` | Copy the conversation and continue on the new CLI branch. Files stay shared |
+| `/review` | Inspect uncommitted changes using Codex inline review or an Icarus review prompt. Unavailable on Kimi |
+
+Commands can open or resume the CLI after a restart. Only branch identifiers
+are saved in desktop settings. Send preserves command order between queued
+prompts. Steer targets the active turn. Guidance arriving during manual
+compaction waits for the following turn. Dictation edits the composer only.
+Streaming bubbles keep the same caret glyph during both blink phases.
 
 ### Kimi Agent Protocol
 

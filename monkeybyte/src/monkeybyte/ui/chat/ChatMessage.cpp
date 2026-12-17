@@ -172,6 +172,7 @@ void ChatMessage::set_text(const std::string& text) {
     // ListView recycles rows: clear all state belonging to the previous item.
     caret_timer_.disconnect();
     streaming_ = false;
+    stream_markup_.clear();
     caret_on_ = false;
     label_.set_selectable(true);
     raw_ = text;
@@ -264,17 +265,22 @@ void ChatMessage::append_text(const std::string& delta) {
         caret_timer_ = Glib::signal_timeout().connect(
             [this] {
                 caret_on_ = !caret_on_;
-                render(safe_pango(raw_) + (caret_on_ ? " ▌" : ""));
+                // §Caret 2026-12-17. Only change opacity. Removing the glyph
+                // at a wrap boundary resized the whole conversation twice a second.
+                render(stream_markup_ + (caret_on_ ? " ▌" : " <span alpha=\"1\">▌</span>"));
                 return streaming_; // stop when finalized
             },
             500);
     }
-    render(safe_pango(raw_) + " ▌");
+    caret_on_ = true;
+    stream_markup_ = safe_pango(raw_);
+    render(stream_markup_ + " ▌");
 }
 
 void ChatMessage::finalize() {
     streaming_ = false;
     caret_timer_.disconnect();
+    stream_markup_.clear();
     render(safe_pango(raw_));
     label_.set_selectable(true); // layout is stable again — see append_text()
 }

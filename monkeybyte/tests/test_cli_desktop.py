@@ -24,6 +24,12 @@ class LocalModel(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.requests.append(body)
         self.send_response(200)
+        if body.get('stream') is False:
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            msg = dict(role='assistant', content='Workspace checked successfully. Continue with the next task.')
+            self.wfile.write(json.dumps(dict(choices=[dict(message=msg, finish_reason='stop')])).encode())
+            return
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         if len(self.requests) == 1:
@@ -72,6 +78,67 @@ def ready(engine):
     raise AssertionError(f'{engine} not ready')
 
 
+def check_commands():
+    def send(command, *expected):
+        result = call('chat.send', text=command, timeout_s=15)
+        assert result.get('reason') == 'done', (command, result, call('chat.state')['visible_text'])
+        for _ in range(60):
+            visible = str(call('chat.state')['visible_text'])
+            if any(word in visible for word in expected):
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError((engine, command, visible))
+        print(engine, command.strip(), 'OK', flush=True)
+        return visible
+
+    for engine in ('icarus', 'codex', 'kimi'):
+        if engine != 'icarus':
+            assert call('chat.engine', engine=engine)['ok']
+        ready(engine)
+        if engine == 'icarus':
+            send('test workspace', 'WORKS')
+            send('test without cache metrics', 'WORKS')
+        visible = send('/help', 'Commands for ' + engine)
+        assert ('/review' in visible) == (engine != 'kimi')
+        send('/status', 'User turns')
+        send('/model', 'Current model')
+        send('/skills', *(['Available skills', 'No skills available.'] if engine == 'icarus' else ['fixture-skill']))
+        if engine == 'codex':
+            # Hold the native compaction open while the user steers. The
+            # correction must survive as the next prompt, exactly once.
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                pending = pool.submit(send, '/compact  ', 'Context compacted')
+                for _ in range(100):
+                    if (root / 'compacting').exists():
+                        break
+                    time.sleep(.05)
+                assert (root / 'compacting').exists()
+                assert call('chat.steer', text='test correction')['ok']
+                (root / 'continue').touch()
+                pending.result()
+                assert (root / 'corrections').read_text() == 'test correction'
+        else:
+            send('/compact  ', 'Context compacted')
+        if engine == 'kimi':
+            assert call('chat.send', text='/review', timeout_s=5)['reason'] == 'error'
+        elif engine == 'codex':
+            assert send('/review', 'Review completed').count('Review completed') == 1
+        else:
+            send('/review', 'WORKS')
+            assert 'Review the uncommitted changes' in str(LocalModel.requests[-1]['messages'])
+            assert 'Workspace checked successfully' in str(LocalModel.requests[-1]['messages'])
+        send('/fork', 'Continuing on fork')
+        if engine == 'icarus':
+            send('test after fork', 'WORKS')
+            assert 'Review the uncommitted changes' in str(LocalModel.requests[-1]['messages'])
+        else:
+            send('/skills', 'fixture-skill')
+    # Close the KAP child before terminating the GTK process.
+    assert call('chat.engine', engine='icarus')['ok']
+    ready('icarus')
+
+
 with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     root = Path(home)
     (root / '.kimi-code').mkdir()
@@ -98,6 +165,8 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                GSETTINGS_BACKEND='memory', MONKEYBYTE_CONTROL_PORT=str(port),
                GSK_RENDERER='cairo', GTK_A11Y='none', PATH=home+':'+os.environ['PATH'],
                DISPLAY=os.environ['DISPLAY'], LANG='C.UTF-8')
+    if '--commands' in sys.argv:
+        env['TEST_COMMANDS'] = '1'
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), LocalModel)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     subprocess.run([sys.argv[3], 'app-server'], cwd=home, env=env, check=True,
@@ -108,6 +177,9 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         db.execute("insert into models values('fixture','strata','generic-local',128000,0)")
     child = subprocess.Popen([sys.argv[1], ws], env=env, cwd=home)
     try:
+        if '--commands' in sys.argv:
+            check_commands()
+            sys.exit(0)
         state = ready('icarus')
         assert state['approval_visible'] and not state['access_visible']
         assert (state['approval_choices'], state['approval_index']) == (2, 0)

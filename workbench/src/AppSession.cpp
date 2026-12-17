@@ -43,6 +43,8 @@ struct AppSession::Impl {
     std::deque<std::pair<Json, size_t>> frames;
     std::deque<std::string> steers;
     std::string thread, failure;
+    Json options;
+    bool accepting_steers = false;
     bool active = false, cancel = false, native = false;
     size_t buffered = 0;
     static constexpr size_t limit = 32 * 1024 * 1024;
@@ -137,7 +139,8 @@ struct AppSession::Impl {
         int id = ++sequence;
         if (!send_frame({{"id", id}, {"method", method}, {"params", params}}))
             return std::unexpected("Cannot write to agent");
-        std::string turn;
+        std::string turn, review_text;
+        Json review_exit;
         bool interrupted = false;
         auto deadline = std::chrono::steady_clock::now() + (method == "account/rateLimits/read" ? 2s : 40s);
         for (;;) {
@@ -266,11 +269,30 @@ struct AppSession::Impl {
             }
             if (!matches)
                 continue;
+            // §Review 2026-12-17. Codex can deliver the same review as
+            // streamed assistant text and again when leaving review mode.
+            if (method == "review/start") {
+                if (name == "item/agentMessage/delta")
+                    review_text += field(p, "delta");
+                if (name == "item/completed" && p.contains("item")) {
+                    const auto& item = p.at("item");
+                    const auto type = field(item, "type");
+                    if (type == "agentMessage" && !field(item, "text").empty())
+                        review_text = field(item, "text");
+                    if (type == "exitedReviewMode") {
+                        review_exit = std::move(p);
+                        continue;
+                    }
+                }
+            }
             if (!turn.empty() && name == "turn/completed") {
                 if (current.empty())
                     return std::unexpected("Missing completed turn ID");
                 if (field(p["turn"], "status").empty())
                     return std::unexpected("Missing final status");
+                if (cb.event && !review_exit.is_null() &&
+                    field(review_exit.at("item"), "review") != review_text)
+                    cb.event("item/completed", review_exit);
                 return p["turn"];
             }
             if (cb.event)
@@ -477,6 +499,7 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
     auto r = impl_->launch(*driver);
     if (!r)
         return r;
+    impl_->options = params;
     auto resume = params.contains("threadId");
     if (impl_->kimi) {
         auto result = impl_->kimi->open(params);
@@ -513,30 +536,62 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
     return result;
 }
 
+AppSession::Result AppSession::list_skills() {
+    if (impl_->kimi) return impl_->kimi->skills();
+    if (impl_->native) return std::unexpected("Use the Icarus session catalog");
+    auto result = impl_->exchange("skills/list", {{"cwds", Json::array({impl_->options.at("cwd")})}});
+    if (!result) return result;
+    Json skills = Json::array();
+    for (const auto& group : result->at("data"))
+        for (const auto& skill : group.at("skills"))
+            if (skill.value("enabled", true)) skills.push_back(skill);
+    return Json{{"skills", std::move(skills)}};
+}
+
+AppSession::Result AppSession::fork_thread() {
+    if (impl_->native)
+        return impl_->exchange("icarus/fork", {{"threadId", impl_->thread}});
+    Json params = impl_->options;
+    params["threadId"] = impl_->thread;
+    auto reply = impl_->kimi ? impl_->kimi->fork_session() : impl_->exchange("thread/fork", params);
+    if (!reply) return reply;
+    auto id = impl_->kimi ? field(*reply, "id") : field(reply->at("thread"), "id");
+    std::error_code ec;
+    if (id.empty() || id == impl_->thread ||
+        !std::filesystem::equivalent(field(*reply, "cwd"), field(params, "cwd"), ec))
+        return std::unexpected("Invalid fork or workspace mismatch");
+    return Json{{"branch", id}};
+}
+
 AppSession::Result AppSession::turn(std::string text, bool compress, const std::string &effort,
-                                    std::function<void()> on_active) {
+                                    std::function<void()> on_active, bool review) {
     {
         std::lock_guard lock(impl_->mutex);
         if (impl_->thread.empty())
             return std::unexpected("No open thread");
         if (impl_->active)
             return std::unexpected("Turn already active");
-        if (!impl_->native && !compress && text.empty())
+        if (review && (impl_->native || impl_->kimi || compress || !text.empty()))
+            return std::unexpected("Review requires a dedicated Codex turn");
+        if (!impl_->native && !compress && !review && text.empty())
             return std::unexpected("External CLI requires a text prompt");
         impl_->active = true;
+        impl_->accepting_steers = !compress;
     }
     if (on_active) on_active();
     Json params = {{"threadId", impl_->thread}};
     bool drain = text.empty();
     if (!drain)
         params["input"] = input(std::move(text));
-    if (!effort.empty())
+    if (review)
+        params["target"] = {{"type", "uncommittedChanges"}};
+    if (!review && !compress && !effort.empty())
         params["effort"] = effort;
     Result result = impl_->kimi
                         ? compress ? impl_->kimi->compact(impl_->mutex, impl_->cancel)
                                    : impl_->kimi->turn(params["input"], impl_->mutex, impl_->cancel,
                                                        impl_->steers)
-                        : impl_->exchange(compress ? (impl_->native ? "icarus/compress"
+                        : impl_->exchange(review ? "review/start" : compress ? (impl_->native ? "icarus/compress"
                                                                     : "thread/compact/start")
                                           : drain  ? "icarus/drain"
                                                    : "turn/start",
@@ -553,7 +608,7 @@ void AppSession::interrupt() {
 }
 bool AppSession::steer(std::string text) {
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->active || impl_->cancel)
+    if (!impl_->active || !impl_->accepting_steers || impl_->cancel)
         return false;
     impl_->steers.push_back(std::move(text));
     impl_->ready.notify_one();

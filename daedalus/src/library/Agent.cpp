@@ -135,6 +135,7 @@ bool Agent::turn_had_terminal_error() const noexcept { return impl_->turn_had_te
 std::optional<AgentError> Agent::last_error() const  { return impl_->last_error(); }
 
 // §HISTORY-SNAPSHOT (2026-09-10, MonkeyByte REQ-2)
+std::string Agent::fork_history() const { return impl_->fork_history(); }
 std::vector<HistoryEntry> Agent::history_snapshot() const { return impl_->history_snapshot(); }
 void        Agent::set_thinking_level(ThinkingLevel level) { impl_->set_thinking_level(level); }
 

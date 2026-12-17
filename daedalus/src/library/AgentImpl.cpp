@@ -1319,6 +1319,16 @@ daedalus::CompressResult AgentImpl::compress_context() noexcept
     return body_->client->compress_context();
 }
 
+std::string AgentImpl::fork_history() const
+{
+    if (!body_ || !body_->client || history_snapshot().empty()) return {};
+    const auto name = "fork-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    const auto dir = resolve_agent_dir(cfg_.project_root, name);
+    std::error_code ec;
+    if (!fs::create_directory(dir, ec) || !body_->client->copy_history_to(dir)) return {};
+    return name;
+}
+
 std::vector<daedalus::HistoryEntry> AgentImpl::history_snapshot() const
 {
     if (!body_ || !body_->client) return {};

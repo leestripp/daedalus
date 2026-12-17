@@ -286,6 +286,11 @@ inline void print_help(const char* program_name) {
     std::cout << "  /help                  Show this help\n";
     std::cout << "  /init                  Create or update AGENTS.md for this project\n";
     std::cout << "  /clear                 Clear session state\n";
+    std::cout << "  /compact               Compress conversation context\n";
+    std::cout << "  /status                Show model, usage, tools and skills\n";
+    std::cout << "  /model                 List configured models\n";
+    std::cout << "  /fork                  Save a branch for --agent-name\n";
+    std::cout << "  /review                Review uncommitted changes\n";
     std::cout << "  /compress              Compress conversation context\n";
     std::cout << "  /continue              Re-submit the last user message\n";
     std::cout << "  /last                  Print the last assistant response\n";
