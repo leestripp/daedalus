@@ -128,7 +128,7 @@ void StatusBar::refresh_allowances() {
         const double left = quota.remaining;
         std::string percent = left > 0 && left < 1 ? "<1" :
                               left > 99 && left < 100 ? ">99" : std::to_string(std::lround(left));
-        label.set_text(" · " + quota.label + " " + percent + "%");
+        label.set_text(" · " + quota.label + " " + percent + "% left");
         label.set_css_classes({left < 20 ? "quota-low" : left <= 50 ? "quota-mid" : "quota-high"});
         auto tip = std::format("{} · {:.2f}% remaining", quota.label, left);
         if (quota.reset_epoch) {

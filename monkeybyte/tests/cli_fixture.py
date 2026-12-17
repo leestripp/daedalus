@@ -187,8 +187,11 @@ class Kap(http.server.BaseHTTPRequestHandler):
             turns = [] if not Kap.text else [dict(ordinal=0, status='ended',
                 usage=dict(input_other=40000, output=5000),
                 steps=[dict(index=2, usage=dict(input_other=200, input_cache_read=400,
-                                               input_cache_creation=20, output=100))], items=[
-                dict(type='assistant_message', item_id='item', text=Kap.text)])]
+                                               input_cache_creation=20, output=100))], items=(
+                [dict(type='assistant_message', item_id='item', text=Kap.text)] +
+                ([dict(type='tool_call', item_id='tool-kimi', name='fixture_tool', status='ended',
+                       outcome='completed', input=dict(query='fixture'), output='fixture output')]
+                 if Kap.text == 'WORKS' else [])))]
             self.reply(dict(turns=turns, has_more=False))
         else:
             raise AssertionError(self.path)

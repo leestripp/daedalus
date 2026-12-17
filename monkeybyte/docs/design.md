@@ -607,6 +607,7 @@ timeout. Codex reads account/rateLimits/read at most once per minute on
 turn starts within a session, handles account/rateLimits/updated, and uses
 thread/tokenUsage/updated.last for the current thread and turn. Kimi reads
 /oauth/usage after successful turns, using the latest reported step usage
-or the turn aggregate if unavailable. Missing metrics stay hidden. Quotas
+or the turn aggregate if unavailable. Missing metrics stay hidden. Quota
+percentages are labelled as remaining allowance with a `left` suffix. Quotas
 are in-memory only. The local app.usage diagnostic returns visible usage
 text and is excluded from the MCP command surface.

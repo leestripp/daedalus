@@ -475,7 +475,13 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
                         seen[id] = "active";
                     }
                     if (item.value("status", "") == "ended" && seen[id] != "done") {
-                        tool["result"] = item.value("output", item.value("error", Json::object()));
+                        // §KAP-TOOL-RESULT (2026-12-17): KAP returns output/error
+                        // strings; every CLI reaches PanelSink with an object result.
+                        const auto outcome = item.value("outcome", "completed");
+                        tool["result"] = {{"status", outcome == "failed" ? "error"
+                                                       : outcome == "interrupted" ? "cancelled" : "success"}};
+                        if (item.contains("output")) tool["result"]["output"] = item.at("output");
+                        if (item.contains("error")) tool["result"]["error"] = item.at("error");
                         cb.event("item/completed", {{"item", tool}});
                         seen[id] = "done";
                     }

@@ -143,7 +143,8 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
             regions = state['regions']
             assert regions['microphone']['height'] == regions['input']['height'] > 0
             assert state['thinking_levels'] == ['low'], state
-            expected_usage = ('Weekly 80%' if engine == 'codex' else '5h 99% · Weekly 40% · Code/mo 5% · Monthly 75%')
+            expected_usage = ('Weekly 80% left' if engine == 'codex' else
+                              '5h 99% left · Weekly 40% left · Code/mo 5% left · Monthly 75% left')
             for _ in range(30):
                 usage = call('app.usage')['text']
                 if expected_usage in usage:
@@ -174,9 +175,13 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 time.sleep(.1)
             else:
                 raise AssertionError("No streamed response")
+            state = call('chat.state')
+            if engine == 'kimi':
+                visible = str(state['visible_text'])
+                assert 'fixture_tool' in visible and 'done' in visible and 'running' not in visible, visible
             usage = call('app.usage')['text']
             if engine == 'codex':
-                assert usage == ' · Tokens 48k · Cached 42k · Weekly 78%', usage
+                assert usage == ' · Tokens 48k · Cached 42k · Weekly 78% left', usage
             else:
                 assert usage == ' · Tokens 720 · Cached 400 · ' + expected_usage, usage
             if engine == 'kimi':
