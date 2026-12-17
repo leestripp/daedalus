@@ -728,7 +728,8 @@ void AgentPanel::wire_controller() {
                 add_info_bubble(before && after
                                     ? "🗜 Context compacted: " + kformat(static_cast<int>(before)) + " → " +
                                           kformat(static_cast<int>(after)) + " tokens"
-                                    : "🗜 Context compacted");
+                                    : "🗜 Context compacted successfully — conversation history summarized. "
+                                      "You can continue chatting.");
                 show_activity("Thinking…"); // the turn continues
             });
         });

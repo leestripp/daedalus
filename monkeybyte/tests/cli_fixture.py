@@ -162,6 +162,8 @@ class Kap(http.server.BaseHTTPRequestHandler):
     compacting = False
     outcome = 'completed'
     limit5h = .0122
+    ordinal = 0
+    post_compact = 0
 
     def reply(self, data):
         self.send_response(200)
@@ -186,7 +188,7 @@ class Kap(http.server.BaseHTTPRequestHandler):
         elif self.path == '/api/v1/sessions/x':
             self.reply(self.session())
         elif self.path.startswith('/api/v1/sessions/x/agents/main/turns?'):
-            turns = [] if not Kap.text else [dict(ordinal=0, status='ended',
+            turns = [] if not Kap.text else [dict(ordinal=Kap.ordinal, status='ended',
                 usage=dict(input_other=40000, output=5000),
                 steps=[dict(index=2, usage=dict(input_other=200, input_cache_read=400,
                                                input_cache_creation=20, output=100))], items=(
@@ -215,7 +217,11 @@ class Kap(http.server.BaseHTTPRequestHandler):
             assert 'test' in body['content'][0]['text']
             if 'interrupt test' in body['content'][0]['text']:
                 Kap.limit5h = .25
-            Kap.active = True
+            if body['content'][0]['text'] == 'test after compact':
+                Kap.post_compact = 2
+                Kap.active = False
+            else:
+                Kap.active = True
             Kap.steering = False
             self.reply(dict(status='running'))
         elif self.path.endswith('/steer'):
@@ -228,7 +234,12 @@ class Kap(http.server.BaseHTTPRequestHandler):
             Kap.compacting = True
             self.reply(dict(accepted_as='compact'))
         elif self.path.endswith(':wait'):
-            if Kap.compacting:
+            if Kap.post_compact:
+                Kap.post_compact -= 1
+                if not Kap.post_compact:
+                    Kap.ordinal += 1
+                    Kap.text = 'AFTER COMPACT'
+            elif Kap.compacting:
                 Kap.active = False
                 Kap.compacting = False
                 Kap.outcome = 'completed'

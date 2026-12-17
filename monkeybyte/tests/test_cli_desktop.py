@@ -196,7 +196,13 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 if 'Context compacted' in visible: break
                 time.sleep(.05)
             assert 'Context compacted' in visible and '/compact' not in visible, (engine, visible)
+            assert call('chat.send', text='test after compact', timeout_s=15)['reason'] == 'done'
             if engine == 'kimi':
+                for _ in range(30):
+                    visible = str(call('chat.state')['visible_text'])
+                    if 'AFTER COMPACT' in visible: break
+                    time.sleep(.05)
+                assert 'AFTER COMPACT' in visible, visible
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     pending = pool.submit(call, 'chat.send', text='interrupt test', timeout_s=15)
                     for _ in range(50):

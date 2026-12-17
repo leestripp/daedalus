@@ -449,6 +449,7 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
     report_limits();
     auto next_limits = std::chrono::steady_clock::now() + 60s;
     std::map<std::string, std::string> seen;
+    bool observed_turn = false;
     bool stopping = false;
     auto deadline = std::chrono::steady_clock::time_point::max();
     for (;;) {
@@ -501,6 +502,7 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
         auto progress = turns(cursor);
         if (!progress)
             return progress;
+        observed_turn = observed_turn || !progress->empty();
         bool continuation = false;
         for (const auto &t : *progress) {
             // Step usage is the latest model response. The turn aggregate
@@ -568,6 +570,11 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
             return Json{{"status", "interrupted"}};
         if (outcome != "completed")
             return std::unexpected("Kimi turn failed. Check kimi login and the selected model.");
+        // §KAP-COMPACT-TURN (2026-12-17): /prompts can return before KAP has
+        // published the new turn. The idle session and completed outcome still
+        // describe the preceding compaction until that new ordinal appears.
+        if (!observed_turn)
+            continue;
         report_limits();
         return Json{{"status", "completed"}};
     }

@@ -297,9 +297,13 @@ are Always ask (`manual`, default), Ask when needed (`yolo`, routine actions
 approved) and Never ask (`auto`, unattended tool approvals). Forward any
 remaining decisions to the user.
 Poll `:wait` and read in-flight turn snapshots for text and tool progress.
-Run manual compaction through `:compact` and report completion without token
-counts. Deliver corrections through `/steer`, including continuation turns, and Stop
-through `:cancel`. Cancel or dismiss unsupported interactions. The desktop
+After `/prompts` acknowledges a request, wait for its new turn ordinal before
+reporting completion: immediately after compaction, the idle session and last
+completed outcome can still describe the compaction itself. Run manual compaction
+through `:compact` and report that history was summarized and the conversation can
+continue, without token counts. Deliver corrections through `/steer`, including
+continuation turns, and Stop through `:cancel`. Cancel or dismiss unsupported
+interactions. The desktop
 MCP relay remains private and active only during an authorized turn.
 
 ### Icarus tool policy and safety

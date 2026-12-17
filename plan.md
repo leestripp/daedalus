@@ -95,6 +95,12 @@ to microphone, input, Steer and Send. Forward slash-prefixed text unchanged.
 - [x] Allow `/compact` immediately after a MonkeyByte restart by starting or
   resuming the saved CLI session before compaction. Regression coverage uses
   restored Kimi history; a live close/reopen test also passed as the first command.
+- [x] Keep a prompt submitted immediately after Kimi compaction active until KAP
+  publishes that new turn. The prompt acknowledgement can precede the turn while
+  the session still reports the completed compaction; waiting for the new ordinal
+  prevents an instant false `done`. Regression coverage follows compaction with a
+  normal prompt for Kimi and Codex, and the completion notice explains that the
+  conversation was summarized and is ready to continue.
 
 ## Live Kimi quota refresh
 

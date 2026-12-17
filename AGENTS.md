@@ -1758,6 +1758,9 @@ re-configure (`CONFIGURE_DEPENDS`).
 - Keep the desktop composer CLI-neutral. Forward slash-prefixed text unchanged,
   except exact `/compact`, which invokes the selected CLI's native compaction
   API (Icarus `icarus/compress`, Codex `thread/compact/start`, Kimi `:compact`).
+  After a Kimi prompt is acknowledged, wait for its new turn ordinal before
+  reporting `done`; immediately after compaction, KAP can still expose the idle
+  session and completed outcome of the compaction itself (§KAP-COMPACT-TURN).
   Retain dictation, input, Steer and Send. Kimi uses authenticated
   loopback KAP. Keep session tokens out of logs and MCP settings private to
   the child. Use `/steer` for corrections and `:cancel` for Stop.
