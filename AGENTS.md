@@ -1755,7 +1755,9 @@ re-configure (`CONFIGURE_DEPENDS`).
   tool-call batch. Never inject inside the per-tool loop or between a
   multi-call assistant and all of its results. The worker's final drain check
   includes `pending_steer_count()`; cancel/error clears uninjected steers.
-- Keep the desktop composer CLI-neutral. Forward slash-prefixed text unchanged.
+- Keep the desktop composer CLI-neutral. Forward slash-prefixed text unchanged,
+  except exact `/compact`, which invokes the selected CLI's native compaction
+  API (Icarus `icarus/compress`, Codex `thread/compact/start`, Kimi `:compact`).
   Retain dictation, input, Steer and Send. Kimi uses authenticated
   loopback KAP. Keep session tokens out of logs and MCP settings private to
   the child. Use `/steer` for corrections and `:cancel` for Stop.

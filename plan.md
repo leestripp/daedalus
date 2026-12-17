@@ -84,6 +84,22 @@ Live LM Studio and Ollama inference require their respective servers.
 Settings and the chat header share the three CLI choices. Keep the composer
 to microphone, input, Steer and Send. Forward slash-prefixed text unchanged.
 
+## Manual context compaction
+
+- [x] Route exact `/compact` through the selected CLI's native compaction API
+  rather than submitting it as a user prompt: Icarus `icarus/compress`, Codex
+  `thread/compact/start` (verified against the 0.177.4 schema), and Kimi KAP
+  `:compact`. Preserve queued-turn behavior and cover all three engines in
+  `cli_desktop_tests`. Live Codex and Kimi sessions also completed compaction
+  with a completion notice and no command bubble.
+
+## Live Kimi quota refresh
+
+- [x] Refresh `/oauth/usage` at Kimi turn start, once per minute while active,
+  and after successful turns and compaction so the status bar does not remain
+  stale throughout a long turn. `cli_desktop_tests` verifies a five-hour quota
+  change is visible before an active turn ends.
+
 ## Kimi app-server migration
 
 Launch a private `kimi web --json --host 127.0.0.1 --port 0`

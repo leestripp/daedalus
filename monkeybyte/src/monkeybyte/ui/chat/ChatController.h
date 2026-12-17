@@ -99,16 +99,10 @@ public:
     // identically. Static: derived from the environment only.
     static std::string interactive_source();
 
-    // §7.8 /compress — ask daedalus to compress the live session's history
-    // (Agent::compress_context, daedalus §AutoCompress; no user message is
-    // sent). Mid-turn it's a flag consumed at the end of the current cycle
-    // (honored even on cancel); idle it compresses IMMEDIATELY and
-    // synchronously on the caller's thread, so the idle case runs on the
-    // turn thread here. Feedback: the before/after bubble arrives via
-    // compacted (on_compaction) on success; every other outcome is known
-    // from the CompressResult return (§COMPRESS-RESULT, daedalus 2b25f27)
-    // and reported via error_message. Returns false only when there is no
-    // session, so the caller skips its own "requested" bubble.
+    // §7.8 /compact — run the selected CLI's native compaction API without
+    // adding a user message. Mid-turn it's a flag consumed at the end of the
+    // current cycle; idle it runs on the turn thread. Icarus reports token
+    // counts through compacted; Codex and Kimi report completion without counts.
     bool compress_context();
 
     // The UI registers a handler that asks the user to approve a bash
@@ -140,11 +134,9 @@ public:
     // Worker thread: a library-originated pending message needs a turn.
     // AgentPanel marshals this to run_pending_turn() on the GTK main loop.
     sigc::signal<void()> turn_request_received;
-    // §7.6/§7.3/§7.8 — context compression (daedalus does it — the 90%
-    // auto-compress loop or a host-triggered Agent::compress(), §7.8):
-    // compacting fires when it starts (AgentState::Compressing), compacted
-    // when history was rebuilt (AgentSink::on_compaction, before/after
-    // token counts).
+    // §7.6/§7.3/§7.8 — compacting fires when a manual or automatic compaction
+    // starts; compacted fires after the selected CLI rebuilds its history.
+    // Token counts are optional because only Icarus reports them.
     sigc::signal<void()> compacting;
     sigc::signal<void(std::size_t, std::size_t)> compacted;
     // §8 — live agent stats for the status bar: emitted from sink callbacks
@@ -170,6 +162,7 @@ private:
     std::vector<std::string> servers_;
     std::string plugin_;
     bool compress_pending_ = false;
+    bool compaction_reported_ = false;
     std::string engine_ = "icarus";
     std::atomic<std::shared_ptr<workbench::AppSession>> remote_;
     std::atomic<bool> remote_pending_{false};

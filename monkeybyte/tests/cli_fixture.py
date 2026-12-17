@@ -159,7 +159,9 @@ class Kap(http.server.BaseHTTPRequestHandler):
     active = False
     text = 'RESTORED'
     steering = False
+    compacting = False
     outcome = 'completed'
+    limit5h = .0122
 
     def reply(self, data):
         self.send_response(200)
@@ -175,7 +177,7 @@ class Kap(http.server.BaseHTTPRequestHandler):
         if self.path == '/api/v1/models':
             self.reply(dict(items=[dict(model='fixture', support_efforts=['low'])]))
         elif self.path == '/api/v1/oauth/usage':
-            quota = dict(limit5h=dict(usedRatio=.0122, resetAt='2099-01-01T04:00:00Z'),
+            quota = dict(limit5h=dict(usedRatio=Kap.limit5h, resetAt='2099-01-01T04:00:00Z'),
                          limit7d=dict(usedRatio=.6, resetAt='2099-01-03T04:00:00Z'),
                          monthCode=dict(usedRatio=.95), monthTotal=dict(usedRatio=.25))
             self.reply(dict(kind='ok', quota=dict(usages=quota)))
@@ -208,6 +210,8 @@ class Kap(http.server.BaseHTTPRequestHandler):
             self.reply(self.session())
         elif self.path.endswith('/prompts'):
             assert 'test' in body['content'][0]['text']
+            if 'interrupt test' in body['content'][0]['text']:
+                Kap.limit5h = .25
             Kap.active = True
             Kap.steering = False
             self.reply(dict(status='running'))
@@ -215,8 +219,17 @@ class Kap(http.server.BaseHTTPRequestHandler):
             assert Kap.active and 'correct' in body['content'][0]['text']
             Kap.steering = True
             self.reply(dict(status='running'))
+        elif self.path.endswith(':compact'):
+            assert body == {}
+            Kap.active = True
+            Kap.compacting = True
+            self.reply(dict(accepted_as='compact'))
         elif self.path.endswith(':wait'):
-            if Kap.steering:
+            if Kap.compacting:
+                Kap.active = False
+                Kap.compacting = False
+                Kap.outcome = 'completed'
+            elif Kap.steering:
                 exercise(self.session()['cwd'], True)
                 Kap.text = 'WORKS'
                 Kap.active = False
@@ -227,6 +240,7 @@ class Kap(http.server.BaseHTTPRequestHandler):
         elif self.path.endswith(':cancel'):
             Kap.active = False
             Kap.outcome = 'interrupted'
+            Kap.limit5h = .0122
             self.reply({})
         else:
             raise AssertionError(self.path)
@@ -256,7 +270,16 @@ for line in sys.stdin:
         workspace = args['cwd']
         connect(tomllib.loads(sys.argv[-1])['mcp_servers']['monkeybyte'], False)
         emit(id=number, result=dict(thread=dict(id='x'), sandbox=dict(type='readOnly'), cwd=workspace))
+    elif method == 'thread/compact/start':
+        assert args == dict(threadId='x')
+        emit(id=number, result={})
+        emit(method='turn/started', params=dict(threadId='x', turn=dict(id='compact', status='inProgress')))
+        item = dict(id='compact-item', type='contextCompaction')
+        emit(method='item/started', params=dict(threadId='x', turnId='compact', item=item))
+        emit(method='item/completed', params=dict(threadId='x', turnId='compact', item=item))
+        emit(method='turn/completed', params=dict(threadId='x', turn=dict(id='compact', status='completed')))
     elif method == 'turn/start':
+        assert args['input'][0]['text'] != '/compact'
         emit(id=number, result=dict(turn=dict(id='turn')))
         exercise(workspace, False)
         emit(method='account/rateLimits/updated', params=dict(rateLimits=dict(

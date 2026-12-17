@@ -228,6 +228,12 @@ KimiServer::Json KimiServer::limits() {
     return nullptr;
 }
 
+void KimiServer::report_limits() {
+    if (!cb.event) return;
+    auto quota = limits();
+    if (quota.is_object()) cb.event("kimi/limits", quota);
+}
+
 AppSession::Result KimiServer::catalog() {
     auto models = request("/models");
     if (!models)
@@ -363,6 +369,59 @@ AppSession::Result KimiServer::answer(const Json &interaction) {
     return request(base + "/interactions/" + id, reply);
 }
 
+AppSession::Result KimiServer::compact(std::mutex &mutex, bool &cancel) {
+    auto accepted = request(base + ":compact", Json::object());
+    if (!accepted)
+        return accepted;
+    const auto kind = accepted->value("accepted_as", "");
+    if (kind != "compact" && kind != "queue")
+        return std::unexpected("Kimi did not accept context compaction");
+    running = true;
+    struct Reset {
+        bool &value;
+        ~Reset() { value = false; }
+    } reset{running};
+    bool stopping = false;
+    auto deadline = std::chrono::steady_clock::time_point::max();
+    for (;;) {
+        bool stop;
+        {
+            std::lock_guard lock(mutex);
+            stop = cancel;
+        }
+        if (stop && !stopping) {
+            stopping = true;
+            running = false;
+            auto ack = request(base + ":cancel", {{"include_background", false}});
+            if (!ack)
+                return ack;
+            deadline = std::chrono::steady_clock::now() + 5s;
+        }
+        if (std::chrono::steady_clock::now() > deadline)
+            return std::unexpected("Kimi cancellation timed out");
+        auto state = request(base + ":wait", {{"timeout_ms", 200}});
+        if (!state)
+            return state;
+        auto &pending = state->at("pending_interactions");
+        if (!pending.empty() && !stopping) {
+            auto answered = answer(pending.front());
+            if (!answered)
+                return answered;
+            continue;
+        }
+        const auto &info = state->at("session");
+        if (info.value("activity", "") == "turn")
+            continue;
+        if (stopping || info.value("last_turn_outcome", "") == "interrupted")
+            return Json{{"status", "interrupted"}};
+        if (info.value("last_turn_outcome", "") != "completed")
+            return std::unexpected("Kimi context compaction failed");
+        if (cb.event) cb.event("kimi/compacted", Json::object());
+        report_limits();
+        return Json{{"status", "completed"}};
+    }
+}
+
 AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &cancel,
                                     std::deque<std::string> &steers) {
     Json reported;
@@ -387,10 +446,16 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
         bool &value;
         ~Reset() { value = false; }
     } reset{running};
+    report_limits();
+    auto next_limits = std::chrono::steady_clock::now() + 60s;
     std::map<std::string, std::string> seen;
     bool stopping = false;
     auto deadline = std::chrono::steady_clock::time_point::max();
     for (;;) {
+        if (std::chrono::steady_clock::now() >= next_limits) {
+            report_limits();
+            next_limits = std::chrono::steady_clock::now() + 60s;
+        }
         std::string guidance;
         bool stop;
         {
@@ -503,10 +568,7 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
             return Json{{"status", "interrupted"}};
         if (outcome != "completed")
             return std::unexpected("Kimi turn failed. Check kimi login and the selected model.");
-        if (cb.event) {
-            auto quota = limits();
-            if (quota.is_object()) cb.event("kimi/limits", quota);
-        }
+        report_limits();
         return Json{{"status", "completed"}};
     }
 }

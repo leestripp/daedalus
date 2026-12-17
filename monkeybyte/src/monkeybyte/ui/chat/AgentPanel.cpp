@@ -712,11 +712,9 @@ void AgentPanel::wire_controller() {
         conversation_view_->follow_tail();
     });
 
-    // §7.6/§7.3/§7.8 — context compression feedback (daedalus 90% loop and
-    // manual /compress both come through these signals): the strip explains
-    // the silent summary stretch; the done event leaves a permanent note
-    // with the before/after token counts (§8 status bar refreshes itself
-    // via the stats signal). marshal<> only fits single-arg signals, so
+    // §7.6/§7.3/§7.8 — automatic and manual /compact feedback comes through
+    // these signals. Icarus includes before/after token counts; Codex and Kimi
+    // report completion without counts. marshal<> only fits single-arg signals, so
     // these two are idle-dispatched by hand.
     controller_->compacting.connect([this, alive = alive_] {
         Glib::signal_idle().connect_once([this, alive] {
@@ -727,9 +725,10 @@ void AgentPanel::wire_controller() {
         [this, alive = alive_](std::size_t before, std::size_t after) {
             Glib::signal_idle().connect_once([this, alive, before, after] {
                 if (!*alive) return;
-                add_info_bubble("🗜 Context compressed: " +
-                                kformat(static_cast<int>(before)) + " → " +
-                                kformat(static_cast<int>(after)) + " tokens");
+                add_info_bubble(before && after
+                                    ? "🗜 Context compacted: " + kformat(static_cast<int>(before)) + " → " +
+                                          kformat(static_cast<int>(after)) + " tokens"
+                                    : "🗜 Context compacted");
                 show_activity("Thinking…"); // the turn continues
             });
         });

@@ -17,6 +17,7 @@ class KimiServer {
     std::string origin, token, session, base;
     bool running = false;
     Result request(const std::string &path, const Json &body = nullptr);
+    void report_limits();
     Result turns(long long after);
     Result answer(const Json &interaction);
 
@@ -27,6 +28,7 @@ class KimiServer {
     Result catalog();
     Json limits();
     Result open(const Json &params);
+    Result compact(std::mutex &mutex, bool &cancel);
     Result turn(const Json &input, std::mutex &mutex, bool &cancel, std::deque<std::string> &steers);
 };
 } // namespace workbench

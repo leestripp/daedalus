@@ -503,7 +503,12 @@ void ChatController::ensure_remote(const std::string& display) {
     }
     auto session = std::make_shared<workbench::AppSession>(workbench::AppSession::Callbacks{
         .event = [this](const std::string& name, const json& p) {
-            if (name == "thread/tokenUsage/updated" || name == "account/rateLimits/updated" ||
+            if (name == "thread/compacted" || name == "kimi/compacted") {
+                if (!compaction_reported_) {
+                    compaction_reported_ = true;
+                    sink_->on_compaction(0, 0);
+                }
+            } else if (name == "thread/tokenUsage/updated" || name == "account/rateLimits/updated" ||
                 name == "kimi/usage" || name == "kimi/limits") {
                 usage_event(name, p);
             } else if (name == "item/agentMessage/delta") {
@@ -513,7 +518,12 @@ void ChatController::ensure_remote(const std::string& display) {
                 const auto& item = p.at("item");
                 auto type = item.value("type","");
                 bool start = name == "item/started";
-                if (type == "agentMessage") {
+                if (type == "contextCompaction") {
+                    if (!start && !compaction_reported_) {
+                        compaction_reported_ = true;
+                        sink_->on_compaction(0, 0);
+                    }
+                } else if (type == "agentMessage") {
                     if (start) streamed_ = false;
                     else if (!streamed_) sink_->on_assistant_delta(item.value("text",""));
                 } else if (type != "userMessage" && type != "reasoning") {
@@ -857,6 +867,7 @@ void ChatController::ensure_remote(const std::string& display) {
 
 std::string ChatController::remote_turn(const std::string& text, bool compress) {
     streamed_ = false;
+    compaction_reported_ = false;
     const auto effort = engine_ == "codex" ?
         services_.store.get("codex.effort." + active_model_display_).value_or("") : "";
     auto session = remote_.load();
@@ -918,6 +929,10 @@ bool ChatController::steer_message(const std::string& text) {
 
 void ChatController::send_message(const std::string& text,
                                   const std::string& model_display) {
+    if (text == "/compact") {
+        compress_context();
+        return;
+    }
     // Empty text is reserved for run_pending_turn(): daedalus already owns
     // the queued completion, so this path schedules work without submitting
     // a second copy or displaying a user bubble.
@@ -1043,8 +1058,8 @@ void ChatController::send_message(const std::string& text,
 }
 
 bool ChatController::compress_context() {
-    if (!remote_.load() || engine_ != "icarus") {
-        error_message.emit("Manual compression requires an active Icarus session.");
+    if (!remote_.load()) {
+        error_message.emit("Manual compaction requires an active CLI session.");
         return false;
     }
     {

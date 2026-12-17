@@ -274,8 +274,11 @@ across workspaces and applies it on the next message. Icarus uses Ask for
 approval or Auto-approve for commands and terminal input (`agent.auto_approve`).
 Vault operations retain their separate desktop approval checks.
 
-Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged.
-There is no local command parser or attachment picker. Send queues a follow-up
+Keep dictation, input, Steer and Send. Forward slash-prefixed text unchanged,
+except exact `/compact`: invoke the selected CLI's native compaction API
+(Icarus `icarus/compress`, Codex `thread/compact/start`, Kimi KAP `:compact`)
+without adding a user message. There is no general local command parser or
+attachment picker. Send queues a follow-up
 during a turn. Steer targets the active CLI turn.
 
 ### Kimi Agent Protocol
@@ -292,7 +295,8 @@ are Always ask (`manual`, default), Ask when needed (`yolo`, routine actions
 approved) and Never ask (`auto`, unattended tool approvals). Forward any
 remaining decisions to the user.
 Poll `:wait` and read in-flight turn snapshots for text and tool progress.
-Deliver corrections through `/steer`, including continuation turns, and Stop
+Run manual compaction through `:compact` and report completion without token
+counts. Deliver corrections through `/steer`, including continuation turns, and Stop
 through `:cancel`. Cancel or dismiss unsupported interactions. The desktop
 MCP relay remains private and active only during an authorized turn.
 
@@ -606,8 +610,9 @@ Model discovery also requests optional account limits with a two-second
 timeout. Codex reads account/rateLimits/read at most once per minute on
 turn starts within a session, handles account/rateLimits/updated, and uses
 thread/tokenUsage/updated.last for the current thread and turn. Kimi reads
-/oauth/usage after successful turns, using the latest reported step usage
-or the turn aggregate if unavailable. Missing metrics stay hidden. Quota
+/oauth/usage at turn start, once per minute during active turns, and after
+successful turns and compaction, using the latest reported step usage or the
+turn aggregate if unavailable. Missing metrics stay hidden. Quota
 percentages are labelled as remaining allowance with a `left` suffix. Quotas
 are in-memory only. The local app.usage diagnostic returns visible usage
 text and is excluded from the MCP command surface.

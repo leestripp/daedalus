@@ -133,6 +133,12 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 break
             time.sleep(.05)
         assert usage == ' · Tokens 64k · Context 50%', usage
+        assert call('chat.send', text='/compact', timeout_s=15)['reason'] == 'done'
+        for _ in range(30):
+            visible = str(call('chat.state')['visible_text'])
+            if 'Context compacted' in visible: break
+            time.sleep(.05)
+        assert 'Context compacted' in visible and '/compact' not in visible, visible
         for engine in ('codex', 'kimi'):
             assert call('chat.engine', engine=engine)['ok']
             state = ready(engine)
@@ -184,6 +190,12 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 assert usage == ' · Tokens 48k · Cached 42k · Weekly 78% left', usage
             else:
                 assert usage == ' · Tokens 720 · Cached 400 · ' + expected_usage, usage
+            assert call('chat.send', text='/compact', timeout_s=15)['reason'] == 'done'
+            for _ in range(30):
+                visible = str(call('chat.state')['visible_text'])
+                if 'Context compacted' in visible: break
+                time.sleep(.05)
+            assert 'Context compacted' in visible and '/compact' not in visible, (engine, visible)
             if engine == 'kimi':
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     pending = pool.submit(call, 'chat.send', text='interrupt test', timeout_s=15)
@@ -195,6 +207,11 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                         time.sleep(.08)
                         state = call('chat.state')
                         assert state['steer_enabled'] and state['steer_highlighted']
+                    for _ in range(30):
+                        usage = call('app.usage')['text']
+                        if '5h 75% left' in usage: break
+                        time.sleep(.05)
+                    assert '5h 75% left' in usage, usage
                     assert call('chat.cancel')['cancelled']
                     assert pending.result()['reason'] == 'cancelled'
                 assert call('chat.engine', engine='codex')['ok']

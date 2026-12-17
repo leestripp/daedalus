@@ -120,6 +120,7 @@ struct AppSession::Impl {
         return true;
     }
     Result exchange(std::string method, Json params, bool running = false) {
+        const bool compact = method == "thread/compact/start";
         {
             std::lock_guard lock(mutex);
             if (cancel)
@@ -160,7 +161,7 @@ struct AppSession::Impl {
             }
             if ((turn.empty() || interrupted) && std::chrono::steady_clock::now() > deadline)
                 return std::unexpected("Agent response timed out");
-            if (!steers.empty() && !turn.empty() && !interrupted) {
+            if (!compact && !steers.empty() && !turn.empty() && !interrupted) {
                 auto text = std::move(steers.front());
                 steers.pop_front();
                 lock.unlock();
@@ -203,6 +204,8 @@ struct AppSession::Impl {
                     return std::unexpected("Malformed agent reply");
                 if (!running)
                     return f["result"];
+                if (compact)
+                    continue; // Codex announces the compaction turn separately.
                 turn = field(f["result"]["turn"], "id");
                 if (turn.empty())
                     return std::unexpected("Missing turn ID");
@@ -215,6 +218,8 @@ struct AppSession::Impl {
             auto current = field(p, "turnId");
             if (current.empty() && p.contains("turn"))
                 current = field(p["turn"], "id");
+            if (compact && turn.empty() && name == "turn/started" && tid == thread)
+                turn = current;
             bool matches = running && tid == thread && (current.empty() || current == turn);
             if (f.contains("id")) {
                 // §Router (2026-12-14): reverse requests require an acknowledged turn.
@@ -516,7 +521,7 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
             return std::unexpected("No open thread");
         if (impl_->active)
             return std::unexpected("Turn already active");
-        if (!impl_->native && (compress || text.empty()))
+        if (!impl_->native && !compress && text.empty())
             return std::unexpected("External CLI requires a text prompt");
         impl_->active = true;
     }
@@ -527,12 +532,15 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
         params["input"] = input(std::move(text));
     if (!effort.empty())
         params["effort"] = effort;
-    auto result = impl_->kimi
-                      ? impl_->kimi->turn(params["input"], impl_->mutex, impl_->cancel, impl_->steers)
-                      : impl_->exchange(compress ? "icarus/compress"
-                                        : drain  ? "icarus/drain"
-                                                 : "turn/start",
-                                        params, true);
+    Result result = impl_->kimi
+                        ? compress ? impl_->kimi->compact(impl_->mutex, impl_->cancel)
+                                   : impl_->kimi->turn(params["input"], impl_->mutex, impl_->cancel,
+                                                       impl_->steers)
+                        : impl_->exchange(compress ? (impl_->native ? "icarus/compress"
+                                                                    : "thread/compact/start")
+                                          : drain  ? "icarus/drain"
+                                                   : "turn/start",
+                                          params, true);
     std::lock_guard lock(impl_->mutex);
     impl_->active = impl_->cancel = false;
     impl_->steers.clear();
