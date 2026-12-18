@@ -3,6 +3,7 @@
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/audio/raw.h>
+#include <spa/param/props.h>
 #include <spa/pod/builder.h>
 
 #include <algorithm>
@@ -159,12 +160,14 @@ public:
         drained_pending_.store(false, std::memory_order_release);
 
         try {
+            initial_gain_set_ = false;
             loop_ = pw_thread_loop_new("monkeybyte-playback", nullptr);
             if (!loop_) throw std::runtime_error("PipeWire playback loop creation failed");
             static const pw_stream_events events = [] {
                 pw_stream_events value{};
                 value.version = PW_VERSION_STREAM_EVENTS;
                 value.process = &Playback::on_process;
+                value.state_changed = &Playback::on_state_changed;
                 value.drained = &Playback::on_drained;
                 return value;
             }();
@@ -229,6 +232,18 @@ public:
     }
 
 private:
+    // §SpeechGain (2026-12-18) PipeWire can restore a 0.25 stream scalar
+    // (-12 dB) even when the mixer shows 100% channel volume. Set only that
+    // scalar once after routing. Leave mute, channel volumes and the sink alone.
+    static void on_state_changed(void* userdata, pw_stream_state, pw_stream_state state,
+                                 const char*) {
+        auto& self = *static_cast<Playback*>(userdata);
+        if (state != PW_STREAM_STATE_STREAMING || self.initial_gain_set_) return;
+        self.initial_gain_set_ = true;
+        float unity = 1.0F;
+        pw_stream_set_control(self.stream_, SPA_PROP_volume, 1, &unity, 0);
+    }
+
     static void on_process(void* userdata) {
         auto& self = *static_cast<Playback*>(userdata);
         while (auto* buffer = pw_stream_dequeue_buffer(self.stream_)) {
@@ -287,6 +302,7 @@ private:
     bool flush_requested_ = false;
     std::atomic<bool> drained_pending_{false};
     std::function<void()> on_drained_;
+    bool initial_gain_set_ = false; // playback loop thread only while running
     std::atomic<float> volume_{1.0F};
 };
 

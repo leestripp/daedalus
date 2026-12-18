@@ -490,7 +490,14 @@ unlocked before stopping/joining the loop. Playback completion is based on the
 ChimpFlow normalizes generated speech; MonkeyByte does not apply a second
 loudness pass. The Agent header's speaker popover controls live linear playback
 gain for both read-aloud and voice previews: 100% is unity gain and leaves the
-decoded samples unchanged. Mute sets gain to zero and unmute restores the last
+decoded samples unchanged. On first streaming, playback sets the PipeWire
+stream scalar (`SPA_PROP_volume`) to 1.0 once. This preserves mixer channel
+levels, mute and device volume. When diagnosing quiet playback, inspect
+`pw-cli enum-params <speech-node-id> Props` during speech. Check both
+`volume` and `channelVolumes`. A scalar of 0.25 costs 12 dB even when
+`wpctl get-volume` reports 1.00.
+
+Mute sets gain to zero and unmute restores the last
 audible level. `io.github.monkeybyte.chat playback-volume` is loaded at startup
 and saved by the window close handler.
 Read-aloud segments streamed assistant/tell_user sentences FIFO; restored
