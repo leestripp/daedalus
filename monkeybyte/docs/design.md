@@ -272,7 +272,8 @@ Icarus. Only Codex shows a separate sandbox selector. Every CLI has an
 approval dropdown, disabled during turns. Each CLI remembers its own choice
 across workspaces and applies it on the next message. Icarus uses Ask for
 approval or Auto-approve for commands and terminal input (`agent.auto_approve`).
-Vault operations retain their separate desktop approval checks.
+Vault calls prompt unless Icarus Auto-approve, Kimi Never ask or Codex
+Never ask is selected. Codex read-only blocks store, edit and delete.
 
 Type `/` at the start of the composer to filter commands for the active CLI.
 Use Up/Down to select, Tab to complete, Enter or a click to run, and Escape
@@ -324,9 +325,12 @@ MCP relay remains private and active only during an authorized turn.
 MonkeyByte brokers `app_ui_control`, `web_fetch`, `web_search`, `brain` and
 `vault` for all three CLIs. Icarus supplies `execute_bash` and disables
 its standalone service equivalents in desktop sessions. The vault broker
-supports approved metadata listing and approved HTTPS HEAD checks using an
-API key entry’s stored `url` and `key`. Redirects, model-supplied destinations
-and secret readback are excluded. The broker does not isolate processes
+supports list, exists, metadata, store (create or replace), edit (merge),
+get (all decrypted fields), delete and check (HTTPS HEAD with the stored
+API key and URL, no redirects, status only). Use encrypted fields for
+secrets. Names and descriptions are plaintext. Tool arguments and results
+may be retained in transcripts or sent to the model provider.
+The broker does not isolate processes
 running with the user's filesystem privileges. Configured MCP tools
 appear as `mcp__<server>__<tool>`. Settings → Agent controls disabled tools,
 skills, and MCP servers. Its **Context Compression** slider selects 50–90% of
@@ -603,7 +607,7 @@ Images use MCP PNG content. Treat browser and network output as untrusted.
   pages or complex selectors. Web search filters domains and pages within
   the first 25 provider results. Region is a query hint and before/after
   date operators depend on provider support.
-- Vault `exists` and `metadata` each require explicit consent. Metadata
+- Vault `exists` tests a name. Metadata
   includes description, timestamps, optional YYYY-MM-DD expires_at and
   last successful HTTPS check for that entry version. A 2xx HEAD response
   alone cannot establish authentication. Credential use stays bound to

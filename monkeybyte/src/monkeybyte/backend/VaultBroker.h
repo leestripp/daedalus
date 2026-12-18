@@ -1,5 +1,6 @@
 #pragma once
 #include <curl/curl.h>
+#include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <workbench/vault.h>
@@ -12,6 +13,12 @@ class VaultBroker {
     using Json = nlohmann::json;
 
   public:
+    static bool auto_approve(std::string_view engine, const Json &config) {
+        if (engine == "icarus") return config.value("autoApprove", false);
+        if (engine == "kimi") return config.value("permissionMode", "") == "auto";
+        return engine == "codex" && config.value("approvalPolicy", "") == "never";
+    }
+
     static Json definition() {
         Json schema = {
             {"type", "object"},
@@ -19,19 +26,33 @@ class VaultBroker {
             {"additionalProperties", false},
             {"properties",
              {{"action",
-               {{"type", "string"}, {"enum", Json::array({"list", "check", "metadata", "exists"})}}},
-              {"name", {{"type", "string"}}}}}};
+               {{"type", "string"}, {"enum", {"list", "check", "metadata", "exists",
+                                           "store", "edit", "get", "delete"}}}},
+              {"name", {{"type", "string"}}},
+              {"kind", {{"type", "string"}, {"enum", {"login", "note", "api_key", "custom"}}}},
+              {"description", {{"type", "string"}}},
+              {"fields", {{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}}}}};
         return {{"type", "function"},
                 {"function",
                  {{"name", "vault"},
                   {"description",
-                   "With consent list names and kinds, test existence, read named metadata or check a "
-                   "named API key "
-                   "using HTTPS HEAD at its stored URL. No secret fields or response body are returned."},
+                   "Under the active CLI approval policy, list entries or use name for exists, metadata, get "
+                   "(reveals all secrets to the model), delete, or check (HTTPS HEAD using stored "
+                   "api_key url and key, status only). Use store to create or fully replace an entry "
+                   "and edit to merge changes. Supply fields (string map, e.g. username/password, "
+                   "text or key/url), optional kind and plaintext description. Keep secrets in fields. "
+                   "Report failed writes. Never fall back to plaintext files. "
+                   "Tool inputs and results may appear in chat history."},
                   {"parameters", schema}}}};
     }
 
     static Json run(const Json &args, const std::function<bool(const std::string &)> &approve) {
+        auto vault = workbench::SecretsVault::global();
+        return run(args, approve, vault);
+    }
+
+    static Json run(const Json &args, const std::function<bool(const std::string &)> &approve,
+                    workbench::SecretsVault &vault) {
         const Json denied = {{"error", "Vault operation unavailable or denied"}};
         try {
             const auto action = args.value("action", "");
@@ -39,30 +60,78 @@ class VaultBroker {
                 if (!approve("Vault request • share entry names and kinds with this CLI?"))
                     return denied;
                 Json rows = Json::array();
-                for (auto &row : workbench::SecretsVault::global().list())
+                for (auto &row : vault.list())
                     rows.push_back({{"name", row.name}, {"kind", row.kind}});
                 return {{"entries", rows}};
             }
-            if ((action != "check" && action != "metadata" && action != "exists") || args.size() != 2 ||
+            const bool write = action == "store" || action == "edit";
+            const bool named = action == "get" || action == "delete" || action == "check" ||
+                               action == "metadata" || action == "exists";
+            if ((!write && (!named || args.size() != 2)) || !args.contains("name") ||
                 !args.at("name").is_string())
                 return denied;
             auto name = args.at("name").get<std::string>();
             if (name.empty() || name.size() > 200 ||
                 name.find_first_of("\r\n\0", 0, 3) != std::string::npos)
                 return denied;
-            if (action == "exists") {
-                if (!approve("Vault request • disclose whether " + name + " exists?"))
+            // §Vault (2026-12-18) Never include field values in approval text or write receipts.
+            const auto target = Json(name).dump(-1, ' ', true);
+            if (write) {
+                for (const auto &[key, value] : args.items())
+                    if (key != "action" && key != "name" && key != "fields" &&
+                        key != "kind" && key != "description")
+                        return denied;
+                workbench::VaultEntry item;
+                item.name = name;
+                item.kind = args.value("kind", action == "store" ? "custom" : "");
+                item.description = args.value("description", "");
+                if (args.contains("kind") && item.kind != "login" && item.kind != "note" &&
+                    item.kind != "api_key" && item.kind != "custom")
                     return denied;
-                for (const auto& row : workbench::SecretsVault::global().list())
-                    if (row.name == name)
-                        return {{"exists", true}};
-                return {{"exists", false}};
+                if (args.contains("fields")) {
+                    if (!args["fields"].is_object()) return denied;
+                    for (const auto &[key, value] : args["fields"].items()) {
+                        if (key.empty() || !value.is_string()) return denied;
+                        item.fields.emplace(key, value.get<std::string>());
+                    }
+                }
+                if (item.fields.empty() && (action == "store" ||
+                    (item.kind.empty() && item.description.empty())))
+                    return {{"error", "Provide fields or an edit to kind or description"}};
+                const auto verb = action == "store" ? "create or completely replace " : "merge changes into ";
+                if (!approve(std::string("Vault request • ") + verb + target + "?"))
+                    return denied;
+                if (action == "store")
+                    vault.store(item);
+                else if (!vault.edit(name, item.fields, item.kind, item.description))
+                    return {{"error", "Entry missing. Use store to create it."}};
+                return {{"ok", true}};
+            }
+            if (action == "delete") {
+                if (!approve("Vault request • permanently delete " + target + "?"))
+                    return denied;
+                vault.remove(name);
+                return {{"ok", true}};
+            }
+            if (action == "get") {
+                if (!approve("Vault request • reveal ALL decrypted fields of " + target +
+                             " to the CLI and model provider? Secrets may persist in chat history."))
+                    return denied;
+                auto entry = vault.get(name);
+                if (!entry) return {{"error", "Entry missing"}};
+                return {{"name", name}, {"kind", entry->kind}, {"description", entry->description},
+                        {"fields", entry->fields}};
+            }
+            if (action == "exists") {
+                if (!approve("Vault request • disclose whether " + target + " exists?"))
+                    return denied;
+                return {{"exists", vault.exists(name)}};
             }
             if (action == "metadata" && !approve("Vault request • share description, kind, timestamps, "
                                                  "expiry and last successful HTTP check for " +
-                                                 name + "?"))
+                                                 target + "?"))
                 return denied;
-            auto entry = workbench::SecretsVault::global().get(name);
+            auto entry = vault.get(name);
             if (!entry)
                 return denied;
             auto validation_key = "vault.last_http_success." + entry->updated_at + "." + name;
@@ -87,12 +156,12 @@ class VaultBroker {
                 return denied;
             const auto &url = entry->fields.at("url");
             const auto &key = entry->fields.at("key");
-            // The model cannot choose a destination, set headers or read the response.
+            // Check uses the stored destination and never returns a response body.
             if (!url.starts_with("https://") || url.size() > 1024 || key.empty() ||
                 url.find_first_of("@?#\\ \r\n\t\0", 0, 9) != std::string::npos ||
                 key.find_first_of("\r\n\0", 0, 3) != std::string::npos)
                 return denied;
-            if (!approve("Vault request • send " + name + " as Bearer token via HTTPS HEAD to\n" + url +
+            if (!approve("Vault request • send " + target + " as Bearer token via HTTPS HEAD to\n" + url +
                          "\nReturn HTTP status only?"))
                 return denied;
             std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);

@@ -35,7 +35,15 @@ class LocalModel(http.server.BaseHTTPRequestHandler):
         if len(self.requests) == 1:
             fn = dict(name='mcp__monkeybyte__workspace_info', arguments='{}')
             tool = dict(id='call_workspace', index=0, type='function', function=fn)
-            parts = [(dict(role='assistant', tool_calls=[tool]), 'tool_calls')]
+            calls = [tool]
+            if '--commands' not in sys.argv:
+                for action in ('store', 'get'):
+                    args = dict(action=action, name='fixture')
+                    if action == 'store':
+                        args.update(kind='note', fields={'text': 'fixture-private-note'})
+                    fn = dict(name='mcp__monkeybyte__vault', arguments=json.dumps(args))
+                    calls.append(dict(id='call_' + action, index=len(calls), type='function', function=fn))
+            parts = [(dict(role='assistant', tool_calls=calls), 'tool_calls')]
         else:
             # The tool round should be visible before the final reply.
             for _ in range(30):
@@ -147,6 +155,8 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     (root / 'data/monkeybyte').mkdir(parents=True)
     with sqlite3.connect(root / 'data/monkeybyte/monkeybyte.db') as db:
         db.execute("create table settings(key text primary key,value text not null)")
+        if '--commands' not in sys.argv:
+            db.execute("insert into settings values('agent.auto_approve','1')")
         db.execute("insert into settings values('codex.sandbox','read-only')")
         db.execute("insert into settings values('kimi.permission_mode','yolo')")
     ws = root / 'project'
@@ -182,7 +192,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
             sys.exit(0)
         state = ready('icarus')
         assert state['approval_visible'] and not state['access_visible']
-        assert (state['approval_choices'], state['approval_index']) == (2, 0)
+        assert (state['approval_choices'], state['approval_index']) == (2, 1)
         assert call('chat.send', text='test workspace', timeout_s=20)['reason'] == 'done'
         for _ in range(30):
             usage = call('app.usage')['text']
@@ -198,6 +208,10 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         assert {'mcp__monkeybyte__' + name for name in expected} <= names, names
         assert not expected.intersection(names), names
         assert any(m.get('role') == 'tool' and str(ws) in str(m) for m in second['messages'])
+        assert any(m.get('role') == 'tool' and 'fixture-private-note' in str(m) for m in second['messages'])
+        with sqlite3.connect(root / 'data/daedalus/daedalus.db') as db:
+            row = db.execute("select * from vault_entries where name='fixture'").fetchone()
+            assert row and 'fixture-private-note' not in str(row)
         assert call('chat.send', text='test without cache metrics', timeout_s=20)['reason'] == 'done'
         for _ in range(30):
             usage = call('app.usage')['text']

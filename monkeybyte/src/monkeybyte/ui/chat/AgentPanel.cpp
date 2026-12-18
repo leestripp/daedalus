@@ -141,7 +141,8 @@ void AgentPanel::populate_models() {
         approval_dropdown_.set_model(Gtk::StringList::create({"Ask for approval", "Auto-approve"}));
         approval_dropdown_.set_selected(services_.store.get("agent.auto_approve") == "1" ? 1 : 0);
         approval_dropdown_.set_tooltip_text(
-            "Icarus · Auto-approve runs commands and terminal input without asking. "
+            "Icarus · Auto-approve allows commands, terminal input and all vault actions "
+            "including secret disclosure and deletion without asking. "
             "Applies to all workspaces from the next message.");
     } else if (engine_ == "kimi") {
         approval_dropdown_.set_model(Gtk::StringList::create(
@@ -151,11 +152,12 @@ void AgentPanel::populate_models() {
         approval_dropdown_.set_tooltip_text(
             "Kimi Code · Ask when needed approves routine actions and asks about sensitive ones. "
             "Never ask handles even sensitive tool approvals without prompting. "
-            "Applies to all workspaces from the next message. Vault requests still require approval.");
+            "Applies to all workspaces from the next message. Never ask includes vault disclosure and deletion.");
     } else {
         approval_dropdown_.set_model(Gtk::StringList::create({"Ask when needed", "Never ask"}));
         approval_dropdown_.set_tooltip_text(
-            "Codex command approvals · Never ask blocks actions that require extra permissions. "
+            "Codex command approvals · Never ask blocks command escalation and allows vault "
+            "access including secret disclosure and, when writable, deletion. "
             "Applies to all workspaces from the next message.");
         approval_dropdown_.set_selected(services_.store.get("codex.approval_policy") == "never" ? 1 : 0);
     }

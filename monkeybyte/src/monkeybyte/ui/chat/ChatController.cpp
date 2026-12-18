@@ -616,9 +616,16 @@ void ChatController::ensure_remote(const std::string& display) {
                 auto blocked = services_.store.load_disabled_tools();
                 if (std::ranges::find(blocked,name)!=blocked.end()) return {{"error","Tool disabled"}};
                 const bool read_only = codex && remote_config_.value("sandbox","read-only")=="read-only";
-                if (name=="vault") return VaultBroker::run(args,[&](const std::string &question){
-                    return sink_->request_command_approval(question) && state()==ChatState::Processing;
-                });
+                if (name == "vault") {
+                    const auto action = args.value("action", "");
+                    if (read_only && (action == "store" || action == "edit" || action == "delete"))
+                        return {{"error", "Read-only access"}};
+                    return VaultBroker::run(args, [&](const std::string &question) {
+                        return (VaultBroker::auto_approve(engine_, remote_config_) ||
+                                sink_->request_command_approval(question)) &&
+                               state() == ChatState::Processing;
+                    });
+                }
                 if (name=="web_search") return workbench::run_search(args);
                 if (name=="brain") {
                     auto action = args.value("action","");

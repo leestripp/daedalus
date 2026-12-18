@@ -3,6 +3,7 @@
 // SettingsStore, FileService).
 
 #include "monkeybyte/Version.h"
+#include "monkeybyte/backend/VaultBroker.h"
 #include "monkeybyte/backend/FileService.h"
 #include "monkeybyte/backend/GitService.h"
 #include "monkeybyte/backend/AudioEngine.h"
@@ -2568,6 +2569,38 @@ static void test_context_status() {
     check(monkeybyte::format_context_status(stats).empty(), "External CLI keeps its own display");
 }
 
+static void test_vault_broker() {
+    using Broker = monkeybyte::VaultBroker;
+    using Json = nlohmann::json;
+    const auto dir = make_temp_dir("vault_broker");
+    workbench::SecretsVault vault(workbench::SettingsStore::for_home(dir), dir / "vault.key");
+    check(Broker::auto_approve("icarus", {{"autoApprove", true}}), "Icarus auto approval");
+    check(Broker::auto_approve("kimi", {{"permissionMode", "auto"}}), "Kimi never ask");
+    check(!Broker::auto_approve("kimi", {{"permissionMode", "yolo"}}), "Kimi sensitive approval");
+    check(Broker::auto_approve("codex", {{"approvalPolicy", "never"}}), "Codex never ask");
+    check(!Broker::auto_approve("icarus", Json::object()), "default asks");
+    Json request = {{"action", "store"}, {"name", "sample"}, {"kind", "login"},
+                    {"fields", {{"username", "alice"}, {"password", "private-value"}}}};
+    auto run = [&](bool allow) {
+        return Broker::run(request, [&](const std::string &question) {
+            check(!question.contains("private-value"), "no password in prompt");
+            return allow;
+        }, vault);
+    };
+    check(run(false).contains("error") && !vault.exists("sample"), "deny creation");
+    check(run(true) == Json{{"ok", true}}, "create without echo");
+    request = {{"action", "edit"}, {"name", "sample"}, {"fields", {{"username", "bob"}}}};
+    check(run(true).value("ok", false), "merge edit");
+    request = {{"action", "get"}, {"name", "sample"}};
+    check(run(false).contains("error"), "deny disclosure");
+    check(run(true).at("fields") == Json{{"username", "bob"}, {"password", "private-value"}},
+          "get merged fields");
+    request["action"] = "delete";
+    check(run(false).contains("error") && vault.exists("sample"), "deny deletion");
+    check(run(true).value("ok", false) && !vault.exists("sample"), "delete");
+    fs::remove_all(dir);
+}
+
 int main() {
     // giomm object wrapping (FileKind content-type queries) needs glibmm
     // initialized; in the app Gtk::Application does this for us.
@@ -2575,6 +2608,7 @@ int main() {
     Gio::init(); // giomm wrap table (GFileInfo, GAppInfo, …)
 
     test_version();
+    test_vault_broker();
     test_context_status();
     test_file_service();
     test_git_service();

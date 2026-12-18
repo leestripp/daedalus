@@ -35,10 +35,13 @@ Select an idle agent in the chat header or Settings → CLI Agents.
 The desktop supplies the workspace, browser and document actions, live
 selection, undoable selection replacement, Second Brain, web search and
 a vault broker. Settings → Agent controls individual tools. All three CLIs
-receive them through the session-only `monkeybyte` MCP server. Reviewing a vault request
-allows listing names and kinds or checking an API key against its stored
-HTTPS URL. The broker returns an HTTP status only. It never sends decrypted
-fields to the CLI. A CLI with unrestricted user-level filesystem access can
+receive them through the session-only `monkeybyte` MCP server. Agents can create or replace entries
+with `store`, merge changes with `edit`, retrieve secrets with `get` and
+remove entries with `delete`. Icarus Auto-approve and Kimi or Codex Never ask
+allow vault operations without prompting. Codex read-only blocks mutations.
+Only fields are encrypted in the shared vault. Names and descriptions are
+plaintext. Tool inputs and retrieved secrets may reach the model provider
+and remain in session history. A CLI with unrestricted user-level filesystem access can
 still access local data independently. Choose permissions accordingly.
 
 ## Requirements

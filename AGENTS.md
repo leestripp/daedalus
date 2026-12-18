@@ -1740,7 +1740,9 @@ re-configure (`CONFIGURE_DEPENDS`).
   use the same session-only `monkeybyte` MCP server. No direct desktop tool
   callbacks. Shared skills belong in `~/.agents/skills/<name>/SKILL.md`.
   Preserve saved Codex permissions. Unset means Workspace write and Ask when needed.
-  `vault` must never return decrypted fields. Keep all CLI credentials separate.
+  §Vault (2026-12-18) Agent vault access follows the active CLI approval
+  mode. Only `get` returns decrypted fields. Keep secret values out of
+  approval prompts and write receipts. Keep all CLI credentials separate.
 - Clear detaches the Codex or Kimi workspace binding. Icarus handles history
   and clear through `icarus/history` and `icarus/clear`. Workspace changes
   preserve history. The following queue invariants apply **inside Icarus**.

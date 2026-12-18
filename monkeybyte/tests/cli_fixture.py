@@ -31,7 +31,10 @@ def connect(cfg, writable):
     global relay
     relay = subprocess.Popen([cfg['command']] + cfg['args'], stdin=-1, stdout=-1, text=True)
     rpc('initialize', 1, {'protocolVersion': '2025-06-18'})
-    names = {x['name'] for x in rpc('tools/list', 2, {})['tools']}
+    catalog = {x['name']: x for x in rpc('tools/list', 2, {})['tools']}
+    names = set(catalog)
+    actions = catalog['vault']['inputSchema']['properties']['action']['enum']
+    assert {'store', 'edit', 'get', 'delete'} <= set(actions)
     assert {'app_ui_control', 'brain', 'vault', 'web_fetch', 'web_search',
             'editor_open', 'browser_open', 'editor_selection', 'workspace_info'} <= names
     assert ('editor_replace_selection' in names) == writable
@@ -74,7 +77,7 @@ def exercise_page():
 
 
 def exercise(workspace, writable):
-    assert 'error' in call('vault', action='get', name='anything')
+    assert 'error' in call('vault', action='store', name='anything', fields={'bad': 42})
     assert 'error' in call('app_ui_control', command='chat.clear')
     assert 'error' in call('web_search', query='').get('status', '')
     assert 'error' not in call('brain', action='list')
