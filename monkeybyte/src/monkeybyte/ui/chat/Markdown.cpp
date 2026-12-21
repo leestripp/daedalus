@@ -1,6 +1,10 @@
 #include "monkeybyte/ui/chat/Markdown.h"
 
 #include <cctype>
+#include <glib.h>
+#include <md4c.h>
+#include <algorithm>
+#include <string_view>
 #include <unordered_set>
 
 namespace monkeybyte {
@@ -36,12 +40,12 @@ Markdown::Palette& active_palette() {
 
 Markdown::Palette Markdown::dark_palette() {
     // Catppuccin Mocha — matches data/theme/dark.css.
-    return {"#6c7086", "#a6e3a1", "#fab387", "#cba6f7", "#313244"};
+    return {"#9399b2", "#a6e3a1", "#fab387", "#cba6f7", "#1e1e2e"};
 }
 
 Markdown::Palette Markdown::light_palette() {
     // Catppuccin Latte — matches data/theme/light.css.
-    return {"#6c6f85", "#40a02b", "#fe640b", "#8839ef", "#ccd0da"};
+    return {"#60657a", "#227338", "#af4506", "#752acc", "#eff1f5"};
 }
 
 void Markdown::set_palette(const Palette& p) { active_palette() = p; }
@@ -131,88 +135,224 @@ std::string Highlighter::highlight(const std::string& code) {
     return out;
 }
 
-std::string Markdown::to_pango(const std::string& md) {
-    const auto& pal = palette();
-    const std::string code_open =
-        "<span font_family=\"monospace\" background=\"" + pal.code_bg + "\">";
-    std::string out;
-    size_t i = 0;
-    const size_t n = md.size();
-    bool first_block = true;
+namespace {
 
-    auto newline = [&] {
-        if (!first_block) out += "\n";
-        first_block = false;
-    };
+// §ChatMarkdown 2026-12-21. Only renderer-owned markup reaches GTK. MD4C
+// balances spans even for partial messages and never interprets raw HTML.
+struct ChatRenderer {
+    struct List { bool ordered; unsigned next; };
+    std::vector<List> lists;
+    std::vector<Markdown::Block> result;
+    std::string body;
+    std::optional<Markdown::Code> code;
+    bool item_start = false;
+    unsigned quotes = 0;
+    size_t cells = 0;
+    std::vector<std::string> endings;
 
-    while (i < n) {
-        // fenced code block ```lang ... ```
-        if (md.compare(i, 3, "```") == 0) {
-            size_t lang_end = md.find('\n', i + 3);
-            if (lang_end == std::string::npos) lang_end = n;
-            const size_t close = md.find("```", lang_end);
-            const size_t body_end = (close == std::string::npos) ? n : close;
-            // A fence with no newline yet (stream ends mid-```lang) has no
-            // body — lang_end + 1 would run past the end of the string.
-            const size_t body_start = lang_end < n ? lang_end + 1 : n;
-            const std::string body = md.substr(body_start,
-                body_end > body_start ? body_end - body_start : 0);
-            newline();
-            out += code_open + Highlighter::highlight(body) + "</span>";
-            i = (close == std::string::npos) ? n : close + 3;
-            continue;
-        }
-
-        // process one line at a time
-        size_t line_end = md.find('\n', i);
-        if (line_end == std::string::npos) line_end = n;
-        std::string line = md.substr(i, line_end - i);
-        i = line_end + 1;
-
-        newline();
-
-        // list item
-        std::string prefix;
-        if (line.size() > 2 && (line.compare(0, 2, "- ") == 0 ||
-                                line.compare(0, 2, "* ") == 0)) {
-            prefix = "• ";
-            line = line.substr(2);
-        }
-
-        // inline formatting: `code`, **bold**, *italic*
-        std::string rendered;
-        for (size_t k = 0; k < line.size();) {
-            if (line[k] == '`') {
-                const size_t close = line.find('`', k + 1);
-                if (close != std::string::npos) {
-                    rendered += code_open +
-                                escape(line.substr(k + 1, close - k - 1)) + "</span>";
-                    k = close + 1;
-                    continue;
-                }
-            }
-            if (line.compare(k, 2, "**") == 0) {
-                const size_t close = line.find("**", k + 2);
-                if (close != std::string::npos) {
-                    rendered += "<b>" + escape(line.substr(k + 2, close - k - 2)) + "</b>";
-                    k = close + 2;
-                    continue;
-                }
-            }
-            if (line[k] == '*' && (k + 1 >= line.size() || line[k + 1] != '*')) {
-                const size_t close = line.find('*', k + 1);
-                if (close != std::string::npos && close > k + 1) {
-                    rendered += "<i>" + escape(line.substr(k + 1, close - k - 1)) + "</i>";
-                    k = close + 1;
-                    continue;
-                }
-            }
-            rendered += escape(std::string(1, line[k]));
-            ++k;
-        }
-        out += escape(prefix) + rendered;
+    void flush() {
+        if (!body.empty()) result.push_back({std::move(body), {}});
+        body.clear();
     }
-    return out;
+
+    void line(bool compact = false) {
+        if (!body.empty()) body += compact || !lists.empty() ? "\n" : "\n\n";
+        if (quotes) body += "▎ ";
+    }
+
+    static std::string code_open() {
+        return "<span font_family=\"monospace\" background=\"" + Markdown::palette().code_bg + "\">";
+    }
+
+    void begin(MD_BLOCKTYPE type, void* detail) {
+        switch (type) {
+        case MD_BLOCK_H: {
+            line();
+            const auto level = static_cast<MD_BLOCK_H_DETAIL*>(detail)->level;
+            constexpr const char* sizes[] = {"155%", "135%", "118%", "110%", "105%", "100%"};
+            body += std::string("<span weight=\"bold\" size=\"") + sizes[level-1] + "\">";
+            break;
+        }
+        case MD_BLOCK_P:
+            if (!item_start) line();
+            item_start = false;
+            break;
+        case MD_BLOCK_HR:
+            line();
+            body += "<span alpha=\"55%\">━━━━━━━━━━━━</span>";
+            break;
+        case MD_BLOCK_QUOTE: ++quotes; break;
+        case MD_BLOCK_UL: lists.push_back({false, 0}); break;
+        case MD_BLOCK_OL:
+            lists.push_back({true, static_cast<MD_BLOCK_OL_DETAIL*>(detail)->start});
+            break;
+        case MD_BLOCK_LI: {
+            const auto& item = *static_cast<MD_BLOCK_LI_DETAIL*>(detail);
+            auto& list = lists.back();
+            line(true);
+            body.append(std::min<size_t>(lists.size()-1, 12)*3, ' ');
+            if (item.is_task) body += item.task_mark == ' ' ? "☐ " : "☑ ";
+            else if (list.ordered) body += std::to_string(list.next) + ". ";
+            else body += lists.size() == 1 ? "• " : "◦ ";
+            ++list.next;
+            item_start = true;
+            break;
+        }
+        case MD_BLOCK_CODE: {
+            flush();
+            item_start = false;
+            const auto& lang = static_cast<MD_BLOCK_CODE_DETAIL*>(detail)->lang;
+            code.emplace();
+            if (lang.size) code->language.assign(lang.text, lang.size);
+            break;
+        }
+        case MD_BLOCK_TABLE:
+            flush();
+            result.emplace_back();
+            break;
+        case MD_BLOCK_TR: result.back().rows.emplace_back(); break;
+        case MD_BLOCK_TD:
+        case MD_BLOCK_TH: {
+            auto align = static_cast<MD_BLOCK_TD_DETAIL*>(detail)->align;
+            result.back().rows.back().push_back({{}, align == MD_ALIGN_RIGHT ? 1.f :
+                                                     align == MD_ALIGN_CENTER ? .5f : 0.f});
+            ++cells;
+            break;
+        }
+        default: break;
+        }
+    }
+
+    void finish_block(MD_BLOCKTYPE type) {
+        switch (type) {
+        case MD_BLOCK_DOC: flush(); break;
+        case MD_BLOCK_H: body += "</span>"; break;
+        case MD_BLOCK_UL:
+        case MD_BLOCK_OL: lists.pop_back(); break;
+        case MD_BLOCK_LI: item_start = false; break;
+        case MD_BLOCK_QUOTE: --quotes; break;
+        case MD_BLOCK_CODE: {
+            // Keep the literal source separate from GTK markup. MD4C adds
+            // one line ending before the closing fence.
+            if (code->source.ends_with('\n')) code->source.pop_back();
+            auto markup = "<span font_family=\"monospace\">" +
+                          Highlighter::highlight(code->source) + "</span>";
+            result.push_back({std::move(markup), {}, std::move(code)});
+            code.reset();
+            break;
+        }
+        case MD_BLOCK_TD:
+        case MD_BLOCK_TH:
+            result.back().rows.back().back().markup = std::move(body);
+            body.clear();
+            break;
+        default: break;
+        }
+    }
+
+    void span(MD_SPANTYPE type, void* detail) {
+        std::string end;
+        switch (type) {
+        case MD_SPAN_STRONG: body += "<b>"; end = "</b>"; break;
+        case MD_SPAN_EM: body += "<i>"; end = "</i>"; break;
+        case MD_SPAN_DEL: body += "<s>"; end = "</s>"; break;
+        case MD_SPAN_CODE: body += code_open(); end = "</span>"; break;
+        case MD_SPAN_A:
+        case MD_SPAN_IMG: {
+            auto attr = type == MD_SPAN_A ? static_cast<MD_SPAN_A_DETAIL*>(detail)->href
+                                          : static_cast<MD_SPAN_IMG_DETAIL*>(detail)->src;
+            std::string url(attr.text ? attr.text : "", attr.size);
+            if ((url.starts_with("https://") || url.starts_with("http://") ||
+                 url.starts_with("mailto:")) && std::ranges::find(endings, "</a>") == endings.end()) {
+                auto* escaped = g_markup_escape_text(url.data(), url.size());
+                body += std::string("<a href=\"") + escaped + "\">";
+                g_free(escaped);
+                end = "</a>";
+            } else {
+                // Preserve unhandled targets without launching arbitrary URI schemes.
+                body += type == MD_SPAN_IMG ? "![" : "[";
+                end = "](" + escape(url) + ")";
+            }
+            break;
+        }
+        default: break;
+        }
+        endings.push_back(std::move(end));
+    }
+
+    void text(MD_TEXTTYPE type, const char* data, MD_SIZE length) {
+        if (type == MD_TEXT_BR || type == MD_TEXT_SOFTBR) {
+            body += quotes ? "\n▎ " : "\n";
+        } else if (code) {
+            code->source.append(data, length);
+        } else {
+            const std::string value(data, length);
+            if (type == MD_TEXT_ENTITY && (value == "&amp;" || value == "&lt;" ||
+                value == "&gt;" || value == "&quot;" || value == "&apos;")) body += value;
+            else body += escape(value);
+        }
+    }
+};
+
+} // namespace
+
+std::vector<Markdown::Block> Markdown::blocks(const std::string& md) {
+    ChatRenderer renderer;
+    MD_PARSER parser{};
+    parser.flags = MD_FLAG_NOHTML | MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH |
+                   MD_FLAG_TASKLISTS | MD_FLAG_PERMISSIVEURLAUTOLINKS;
+    parser.enter_block = [](MD_BLOCKTYPE t, void* d, void* p) {
+        auto& r = *static_cast<ChatRenderer*>(p);
+        r.begin(t, d);
+        return r.cells > 1024 ? 1 : 0; // Bound widget counts for generated tables.
+    };
+    parser.leave_block = [](MD_BLOCKTYPE t, void*, void* p) {
+        static_cast<ChatRenderer*>(p)->finish_block(t);
+        return 0;
+    };
+    parser.enter_span = [](MD_SPANTYPE t, void* d, void* p) {
+        static_cast<ChatRenderer*>(p)->span(t, d);
+        return 0;
+    };
+    parser.leave_span = [](MD_SPANTYPE, void*, void* p) {
+        auto& r = *static_cast<ChatRenderer*>(p);
+        r.body += r.endings.back();
+        r.endings.pop_back();
+        return 0;
+    };
+    parser.text = [](MD_TEXTTYPE t, const char* s, MD_SIZE n, void* p) {
+        static_cast<ChatRenderer*>(p)->text(t, s, n);
+        return 0;
+    };
+    auto* valid = g_utf8_make_valid(md.data(), md.size());
+    std::string input(valid);
+    g_free(valid);
+    for (auto& c : input)
+        if (static_cast<unsigned char>(c) < 32 && c != '\n' && c != '\t' && c != '\r') c = ' ';
+    if (md_parse(input.data(), input.size(), &parser, &renderer) != 0)
+        return {{escape(input), {}}};
+    return std::move(renderer.result);
+}
+
+// During streaming use one stable label. Build table and code widgets once
+// the message is complete, avoiding a grid rebuild on each token.
+std::string Markdown::to_pango(const std::string& md) {
+    std::string output;
+    for (const auto& block : blocks(md)) {
+        if (!output.empty()) output += "\n\n";
+        output += block.markup;
+        for (size_t i = 0; i < block.rows.size(); ++i) {
+            if (i) output += '\n';
+            else output += "<b>";
+            const auto& row = block.rows[i];
+            for (size_t j = 0; j < row.size(); ++j) {
+                if (j) output += "  │  ";
+                output += row[j].markup;
+            }
+            if (!i) output += "</b>";
+        }
+    }
+    return output;
 }
 
 } // namespace monkeybyte

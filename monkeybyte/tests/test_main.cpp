@@ -1551,8 +1551,39 @@ void test_markdown() {
     const auto fenced = Markdown::to_pango("```cpp\nint x = 1;\n```");
     check(fenced.find("monospace") != std::string::npos, "fenced code block");
     check(fenced.find("#cba6f7") != std::string::npos, "keyword highlighted");
+    const auto snippets = Markdown::blocks(
+        "Before\n\n```cpp example\nif (a < b) {\n    run();\n}\n```\nAfter\n\n~~~\nx & y\n~~~");
+    check(snippets.size() == 4 && snippets[1].code && snippets[1].code->language == "cpp" &&
+          snippets[1].code->source == "if (a < b) {\n    run();\n}" &&
+          snippets[1].markup.contains("&lt;") && !snippets[1].markup.contains("background=") &&
+          snippets[3].code && snippets[3].code->language.empty() &&
+          snippets[3].code->source == "x & y", "code panels preserve raw copy text and language");
+    const auto partial = Markdown::blocks("```python\nprint(1)");
+    check(partial.size() == 1 && partial.front().code && partial.front().code->source == "print(1)",
+          "unfinished code fence preserves the last line");
     check(Markdown::to_pango("- one\n- two").find("• one") != std::string::npos,
           "list bullet");
+    const auto rich = Markdown::to_pango(
+        "# Heading\n\n3. **Bold _and italic_**\n4. ~~Removed~~\n\n"
+        "- [x] Done\n- [ ] Later\n  - Detail\n\n> Quoted\n\n---");
+    check(rich.contains("155%") && rich.contains("3. <b>Bold <i>and italic</i></b>") &&
+          rich.contains("4. <s>Removed</s>") && rich.contains("☑ Done") &&
+          rich.contains("☐ Later") && rich.contains("◦ Detail") && rich.contains("▎ Quoted"),
+          "headings, numbered lists, nested emphasis, task lists, quotes and strike");
+    const auto table = Markdown::blocks(
+        "Intro\n\n| Left | Center | Right |\n|:---|:---:|---:|\n"
+        "| a\\|b | **two** | `3` |\n\nAfter");
+    check(table.size() == 3 && table[1].rows.size() == 2 && table[1].rows[1].size() == 3 &&
+          table[1].rows[1][0].markup == "a|b" && table[1].rows[1][1].markup == "<b>two</b>" &&
+          table[1].rows[1][1].alignment == .5f && table[1].rows[1][2].alignment == 1.f &&
+          table[1].rows[1][2].markup.contains("monospace") && table[2].markup == "After",
+          "tables retain escaped pipes, inline formatting, column alignment and surrounding text");
+    const auto links = Markdown::to_pango(
+        "<span foreground='red'>raw</span> [web](https://example.org/?a=1&b=2) [bad](javascript:alert)");
+    check(links.contains("&lt;span") && links.contains("href=\"https://example.org/?a=1&amp;b=2") &&
+          !links.contains("href=\"javascript:"), "escape agent markup and restrict active link schemes");
+    check(Markdown::blocks("~~~text\nA | B\n---|---\n1 | 2\n~~~").front().rows.empty(),
+          "table examples inside fences stay code");
     // Streaming deltas can end mid-fence, before the language line's
     // newline arrives — must not throw (std::out_of_range → GLib abort).
     bool threw = false;
@@ -2433,6 +2464,26 @@ void test_chat_media() {
         "![first](a%20%281%29.png)\n[second](a (1).png)",seen);
     check(refs.size() == 2 && refs[0].caption == "first" && !refs[0].duplicate &&
           refs[1].duplicate, "media parses balanced local links outside code and deduplicates");
+    char shared[] = "/workspace/mb-shared-XXXXXX";
+    if (g_mkdtemp(shared)) {
+        const fs::path projects(shared);
+        const auto first = projects / "first";
+        const auto other = projects / "other" / "build" / "review" / "Colour.png";
+        fs::create_directory(first);
+        fs::create_directories(other.parent_path());
+        fs::copy_file(image, other);
+        media::Seen shared_seen;
+        const auto links = media::references(first,
+            "![absolute](" + other.string() + ") [file](file://" + other.string() +
+            ") [sandbox](sandbox:" + other.string() + ") [relative](../other/build/review/Colour.png)",
+            shared_seen);
+        check(links.size() == 4 && links.front().file.path == other && shared_seen.size() == 1 &&
+              !media::presentation(first, {{"path",other.string()}}).empty(),
+              "Markdown and show_media resolve sibling projects across the shared workspace");
+        fs::create_symlink(dir / "outside.png", first / "escape.png");
+        check(!media::resolve(first, "escape.png"), "ordinary workspace links check canonical targets");
+        fs::remove_all(projects);
+    }
     json args = {{"path",image.string()},{"title","Demo"},{"caption","Preview"}};
     const auto display = media::presentation(root,args);
     check(display.starts_with("![Demo — Preview]") && media::completed(root,

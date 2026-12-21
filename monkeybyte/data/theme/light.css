@@ -305,13 +305,40 @@ scrollbar slider:hover { background-color: #8c8fa1; }
 .tool-card.success .tool-status { color: #40a02b; }
 .tool-card.error .tool-status { color: #d20f39; }
 
-/* Media fills the transcript. The colored header and transport stay visible
-   even while another row owns playback. */
-.message-assistant.has-media {
-  background: transparent;
-  margin-right: 0;
-  padding: 0;
+.message-assistant .chat-code {
+  background: #fafaff;
+  color: #303446;
+  border: 1px solid #a5afc7;
+  border-radius: 10px;
 }
+.chat-code .code-header {
+  background: #e3e8f6;
+  border-bottom: 1px solid #a5afc7;
+  padding: 3px 6px 3px 13px;
+}
+.chat-code .code-language { color: #194fbb; font-weight: bold; font-size: 0.95em; }
+.chat-code button.copy-code { color: #303446; padding: 3px 8px; font-size: 0.9em; }
+.chat-code .code-body { padding: 12px 14px; line-height: 1.4; }
+
+.message-assistant .chat-table { background: #a5adbe; padding: 1px; }
+.message-assistant .chat-table > label { padding: 6px 7px; }
+.message-assistant .chat-table > label.heading { background: #bcccf3; font-weight: bold; }
+.message-assistant .chat-table > label.odd { background: #eff1f5; }
+.message-assistant .chat-table > label.even { background: #e4e8f1; }
+
+/* §ChatHistory 2026-12-21. Rows arriving under a stationary pointer
+   must not paint a second, square bubble behind the message. */
+#agent-conversation-list > row,
+#agent-conversation-list > row:hover,
+#agent-conversation-list > row:selected { background: transparent; }
+
+/* Keep media edge-to-edge and give the surrounding words the same inset
+   and bubble color as ordinary replies, including restored origin labels. */
+.message-assistant.has-media { margin-right: 0; padding: 0; }
+.message-assistant.has-media > .message-origin { padding: 8px 12px 0; }
+.message-assistant.has-media .media-prose { padding: 0 12px; }
+.message-assistant.has-media .media-prose:first-child { padding-top: 8px; }
+.message-assistant.has-media .media-prose:last-child { padding-bottom: 8px; }
 .chat-media {
   background-color: #d8f1ed;
   border: 1px solid #74b3ad;

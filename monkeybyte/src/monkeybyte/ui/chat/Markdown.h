@@ -1,12 +1,12 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace monkeybyte {
 
-// §7.4 — lightweight markdown → Pango markup (no dependencies).
-// Handles: fenced code blocks (with highlighting), inline `code`, **bold**,
-// *italic*, - / * list items, line breaks. All input is Pango-escaped first.
+// Agent Chat uses MD4C for structure and GTK label markup for inline styles.
 class Markdown {
 public:
     // Span colors used by the renderer. Pango span colors always beat CSS,
@@ -31,6 +31,20 @@ public:
     static void set_palette(const Palette& p);
     static const Palette& palette();
 
+    struct Cell {
+        std::string markup;
+        float alignment = 0;
+    };
+    struct Code {
+        std::string language;
+        std::string source;
+    };
+    struct Block {
+        std::string markup;
+        std::vector<std::vector<Cell>> rows;
+        std::optional<Code> code = std::nullopt;
+    };
+    static std::vector<Block> blocks(const std::string& md);
     static std::string to_pango(const std::string& md);
 };
 

@@ -99,20 +99,32 @@ std::string link(const File& file, std::string title) {
     g_free(escaped);
     return result;
 }
-} // namespace
 
-std::optional<File> resolve(const fs::path& workspace, const std::string& path) {
+std::optional<File> resolve_local(const fs::path& workspace, const std::string& path,
+                                  bool sandbox) {
     if (workspace.empty() || path.empty() || path.size() > 8192 ||
         path.find('\0') != std::string::npos || path.find("://") != std::string::npos) return {};
     std::error_code ec;
-    auto root = fs::canonical(workspace, ec);
-    if (ec) return {};
-    auto local = fs::canonical(root / path, ec);
-    if (ec) return {};
-    const auto* home = g_getenv("CODEX_HOME");
-    const auto generated = (home && *home ? fs::path(home) : fs::path(g_get_home_dir()) / ".codex")
-                           / "generated_images";
-    if (!inside(root, local) && !inside(cache(root), local) && !inside(generated, local)) return {};
+    // §ChatMedia 2026-12-21. Codex sandbox: links name absolute paths on
+    // the shared filesystem. Only ordinary paths use project-relative lookup.
+    fs::path local;
+    if (sandbox) {
+        if (!fs::path(path).is_absolute()) return {};
+        local = fs::canonical(path, ec);
+        if (ec) return {};
+    } else {
+        auto root = fs::canonical(workspace, ec);
+        if (ec) return {};
+        local = fs::canonical(root / path, ec);
+        if (ec) return {};
+        const auto* home = g_getenv("CODEX_HOME");
+        const auto generated = (home && *home ? fs::path(home) : fs::path(g_get_home_dir()) / ".codex")
+                               / "generated_images";
+        // The shared workspace contains sibling projects. Check the canonical
+        // target so a similar prefix or an escaping symlink cannot match.
+        if (!inside(root, local) && !inside("/workspace", local) &&
+            !inside(cache(root), local) && !inside(generated, local)) return {};
+    }
     if (!fs::is_regular_file(local, ec)) return {};
     auto size = fs::file_size(local, ec);
     if (ec || !size || size > 512 * MiB) return {};
@@ -134,19 +146,30 @@ std::optional<File> resolve(const fs::path& workspace, const std::string& path) 
          ((ext == ".jpg" || ext == ".jpeg") && h.starts_with("\xff\xd8\xff")) ||
          (ext == ".webp" && riff && h.substr(8,4) == "WEBP") ||
          (ext == ".gif" && (h.starts_with("GIF87a") || h.starts_with("GIF89a")))))
-        return File{local, Kind::Image};
+        return File{local, Kind::Image, sandbox};
     if ((ext == ".wav" && riff && h.substr(8,4) == "WAVE") ||
         (ext == ".flac" && h.starts_with("fLaC")) ||
         ((ext == ".ogg" || ext == ".opus" || ext == ".oga") && h.starts_with("OggS")) ||
         (ext == ".m4a" && mp4) ||
         (ext == ".mp3" && (h.starts_with("ID3") ||
           (static_cast<unsigned char>(h[0]) == 255 && (h[1] & 0xe0) == 0xe0))))
-        return File{local, Kind::Audio};
+        return File{local, Kind::Audio, sandbox};
     if (((ext == ".webm" || ext == ".mkv") && ebml) ||
         ((ext == ".mp4" || ext == ".mov" || ext == ".m4v") && mp4) ||
         (ext == ".avi" && riff && h.substr(8,4) == "AVI "))
-        return File{local, Kind::Video};
+        return File{local, Kind::Video, sandbox};
     return {};
+}
+
+} // namespace
+
+std::optional<File> resolve(const fs::path& workspace, const std::string& path) {
+    return resolve_local(workspace, path, false);
+}
+
+bool valid(const fs::path& workspace, const File& file) {
+    const auto current = resolve_local(workspace, file.path.string(), file.sandbox_uri);
+    return current && current->path == file.path && current->kind == file.kind;
 }
 
 std::vector<Reference> references(const fs::path& workspace, const std::string& markdown, Seen& seen) {
@@ -193,13 +216,23 @@ std::vector<Reference> references(const fs::path& workspace, const std::string& 
         if (depth) { i = end; continue; }
         auto path = std::string(text.substr(mid+2, end-mid-2));
         if (path.starts_with('<') && path.ends_with('>')) path = path.substr(1, path.size()-2);
-        if (path.starts_with("sandbox:/")) path.erase(0,8);
-        if (path.starts_with("file:///")) path.erase(0,7);
+        const bool sandbox = path.starts_with("sandbox:/");
+        if (sandbox) {
+            if (path.starts_with("sandbox://") && !path.starts_with("sandbox:///")) {
+                i = end+1;
+                continue;
+            }
+            path.erase(0, path.starts_with("sandbox:///") ? 10 : 8);
+            path.resize(std::min(path.size(), path.find_first_of("?#")));
+        } else if (path.starts_with("file:///")) path.erase(0,7);
         if (auto* decoded = g_uri_unescape_string(path.c_str(), nullptr)) {
             path = decoded;
             g_free(decoded);
+        } else if (sandbox) {
+            i = end+1;
+            continue;
         }
-        if (auto file = resolve(workspace, path)) {
+        if (auto file = resolve_local(workspace, path, sandbox)) {
             auto begin = i && text[i-1] == '!' ? i-1 : i;
             refs.push_back({begin, end+1, std::string(text.substr(i+1, mid-i-1)), *file,
                             !seen.insert(file->path.string()).second});
@@ -210,12 +243,12 @@ std::vector<Reference> references(const fs::path& workspace, const std::string& 
 }
 
 json definition() {
-    json properties = {{"path", {{"type","string"}, {"description","Local workspace media file"}}},
+    json properties = {{"path", {{"type","string"}, {"description","Local media file in the project or shared /workspace tree"}}},
                        {"title", {{"type","string"}}}, {"caption", {{"type","string"}}}};
     return {{"type","function"}, {"function", {
         {"name","show_media"},
         {"description","Show a finished local image, audio recording or video inline in Agent Chat. "
-                       "Use a workspace-relative or absolute workspace path. No autoplay. "
+                       "Use a project-relative path or an absolute path anywhere under /workspace. No autoplay. "
                        "If historyMarkdown is returned, include it in your final answer for replay."},
         {"parameters", {{"type","object"}, {"properties",properties}, {"required",{"path"}},
                         {"additionalProperties",false}}}}}};

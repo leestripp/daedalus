@@ -13,6 +13,7 @@ enum class Kind { Image, Audio, Video };
 struct File {
     std::filesystem::path path;
     Kind kind;
+    bool sandbox_uri = false;
 };
 struct Reference {
     size_t begin, end;
@@ -23,6 +24,7 @@ struct Reference {
 using Seen = std::unordered_set<std::string>;
 
 std::optional<File> resolve(const std::filesystem::path& workspace, const std::string& path);
+bool valid(const std::filesystem::path& workspace, const File& file);
 std::vector<Reference> references(const std::filesystem::path& workspace,
                                   const std::string& markdown, Seen& seen);
 nlohmann::json definition();

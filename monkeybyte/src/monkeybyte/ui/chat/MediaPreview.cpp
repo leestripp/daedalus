@@ -80,8 +80,7 @@ private:
             pending_.pop_front();
             if (!probe) continue;
             const auto& path = probe->file.path;
-            auto current = media::resolve(probe->workspace, path.string());
-            if (!current || current->path != path || current->kind != probe->file.kind) continue;
+            if (!media::valid(probe->workspace, probe->file)) continue;
             // Fixed programs, local demuxers and argv only. No shell, network
             // protocols, playlists, or workspace-provided executables.
             const char* video[] = {"/usr/bin/ffmpeg", "-nostdin", "-v", "error",
@@ -274,8 +273,7 @@ private:
     std::unique_ptr<Gtk::Window> viewer_;
     bool has_frame_ = false;
     bool valid() const {
-        auto current = media::resolve(workspace_, file_.path.string());
-        return current && current->path == file_.path && current->kind == file_.kind;
+        return media::valid(workspace_, file_);
     }
 
     void build_visual(Gtk::Box& header, const std::string& title) {

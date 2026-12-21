@@ -72,6 +72,76 @@ T* mapped_widget(Gtk::Widget& parent, const std::string& label = {}) {
     return nullptr;
 }
 
+void test_sandbox_screenshot(monkeybyte::ConversationModel& model, monkeybyte::ConversationView& view) {
+    namespace fs = std::filesystem;
+    namespace media = monkeybyte::media;
+    auto* temp = g_dir_make_tmp("mb-screenshot-XXXXXX", nullptr);
+    if (!temp) { check(false, "create shared media directory"); return; }
+    const fs::path dir(temp);
+    g_free(temp);
+    const auto workspace = dir / "workspace";
+    fs::create_directory(workspace);
+    const auto image = dir / "SlateApe Colour.png";
+    auto pixels = Gdk::Pixbuf::create(Gdk::Colorspace::RGB, false, 8, 1920, 1080);
+    pixels->fill(0x197581ff);
+    pixels->save(image.string(), "png");
+    const auto uri = "sandbox:" + dir.string() + "/SlateApe%20Colour.png";
+    const auto text = "![SlateApe Colour page](" + uri +
+                      ")\n\n[View full-resolution screenshot (1920 × 1080)](" + uri + ")";
+    media::Seen seen;
+    const auto refs = media::references(workspace, text, seen);
+    check(refs.size() == 2 && refs.front().file.path == image && !refs.front().duplicate &&
+          refs.back().duplicate && !media::resolve(workspace, image.string()),
+          "explicit sandbox image links decode once without broadening ordinary paths");
+    model.clear();
+    model.set_workspace(workspace);
+    model.append_assistant_delta(text.substr(0, 30));
+    model.append_assistant_delta(text.substr(30));
+    model.finalize_active_assistant();
+    pump(250);
+    auto* picture = mapped_widget<Gtk::Picture>(view);
+    check(picture && picture->get_paintable() && picture->get_paintable()->get_intrinsic_width() == 1920 &&
+          mapped_widget<Gtk::Button>(view, image.string()),
+          "streamed sandbox screenshot renders inline with a full-resolution action");
+    model.clear();
+    model.replace_history(std::vector<workbench::HistoryEntry>{
+        {"assistant", "Before image\n\n" + text + "\n\nAfter image", "codex", "now"}});
+    pump(250);
+    check(mapped_widget<Gtk::Picture>(view) && mapped_widget<Gtk::Button>(view, image.string()),
+          "replayed sandbox Markdown restores the preview and action");
+    auto* before = visible_label(view, "Before image");
+    auto* after = visible_label(view, "After image");
+    check(before && after && before->get_parent()->has_css_class("media-prose") &&
+          after->get_parent()->has_css_class("media-prose"),
+          "history keeps text before and after a preview inside padded sections");
+    model.clear();
+    model.replace_history(std::vector<workbench::HistoryEntry>{
+        {"user", "First paragraph\n\nSecond paragraph", "user", ""},
+        {"assistant", "Ordinary reply", "codex", ""}});
+    pump(200);
+    auto* reply = visible_label(view, "Ordinary reply");
+    check(visible_label(view, "First paragraph\n\nSecond paragraph") &&
+          reply && !reply->get_parent()->has_css_class("has-media") &&
+          !mapped_widget<Gtk::Picture>(view),
+          "next history retains paragraph spacing and resets media bubble styling");
+    model.clear();
+    fs::remove(image);
+    pixels->save((dir / "replacement.png").string(), "png");
+    fs::create_symlink(dir / "replacement.png", image);
+    check(!refs.empty() && !media::valid(workspace, refs.front().file),
+          "revalidate the displayed path before opening a replaced screenshot");
+    const auto wav = monkeybyte::make_wav_16k_mono(std::vector<float>(16000));
+    std::ofstream(dir / "sound.wav", std::ios::binary)
+        .write(reinterpret_cast<const char*>(wav.data()), wav.size());
+    const auto audio = media::references(workspace, "[Audio](sandbox:" + dir.string() + "/sound.wav)", seen);
+    check(audio.size() == 1 && audio.front().file.kind == media::Kind::Audio &&
+          media::valid(workspace, audio.front().file), "shared media also supports audio");
+    check(media::references(workspace, "![remote](sandbox://example.com" + uri.substr(8) + ")", seen).empty() &&
+          media::references(workspace, "![missing](sandbox:" + dir.string() + "/missing.png)", seen).empty(),
+          "sandbox references require a local file");
+    fs::remove_all(dir);
+}
+
 void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::ConversationView& view) {
     // Silent test source. No audio device, external account or display service.
     auto* encoder = g_find_program_in_path("ffmpeg");
@@ -268,6 +338,42 @@ void run(Gtk::Application& app, Gtk::Window& window, Gtk::Box& root,
     check(!visible_label_text(root, "Welcome to MonkeyByte").empty(),
           "workspace reset renders the empty welcome state");
 
+    const std::string table = "## Formats\n\n| Name | Notes | Count |\n"
+                              "|:---|:---:|---:|\n| **PNG** | Lossless | 42 |\n\nAfter table";
+    model.append_assistant_delta(table);
+    pump();
+    check(!visible_label_text(view, "Lossless").empty(), "streaming shows table content");
+    model.finalize_active_assistant();
+    pump(250);
+    auto* count = visible_label(view, "42");
+    auto* grid = count ? dynamic_cast<Gtk::Grid*>(count->get_parent()) : nullptr;
+    check(grid && grid->has_css_class("chat-table") && count->get_xalign() == 1.f &&
+          grid->get_child_at(2, 1) == count && grid->get_height() > 0 &&
+          !visible_label_text(view, "After table").empty(),
+          "completed table has right-aligned count and keeps surrounding text");
+    model.replace_history(std::vector<workbench::HistoryEntry>{{"assistant",table,{}, {}}});
+    pump(200);
+    check(mapped_widget<Gtk::Grid>(view) && visible_label(view, "Lossless"),
+          "history renders native table cells");
+    model.clear();
+    pump();
+    check(!visible_label(view, "Lossless"), "clearing chat releases the table");
+    model.append_assistant("```python\nif x < 10:\n    print(x)\n```");
+    pump(200);
+    auto* copy = mapped_widget<Gtk::Button>(view, "Copy code");
+    auto* source = visible_label(view, "print(x)");
+    check(copy && source && source->has_css_class("code-body") &&
+          source->get_text() == "if x < 10:\n    print(x)" && visible_label(view, "python"),
+          "standalone fence gets a language header, literal code and copy button");
+    if (copy) copy->activate();
+    pump(350);
+    check(visible_label(view, "Copied"), "copy button confirms the action");
+    model.clear(); // Recycle while the confirmation timeout is pending.
+    model.append_assistant("Use `print(x)` here.");
+    pump();
+    check(!mapped_widget<Gtk::Button>(view, "Copy code"), "inline code stays in the sentence");
+    model.clear();
+    test_sandbox_screenshot(model, view);
     test_chat_player(model,view);
     window.close();
     app.quit();

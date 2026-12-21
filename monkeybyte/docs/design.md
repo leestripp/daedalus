@@ -216,6 +216,22 @@ adjustment first so `Gtk::ListView` does not measure its way across thousands
 of rows. Read-only `chat.state` control polls use a GTK-published cached
 snapshot and never inspect widgets from an HTTP worker.
 
+### Agent Chat Markdown
+
+Assistant messages use MD4C with raw HTML disabled. GTK labels display headings,
+emphasis, nested lists, task markers, quotations, rules, highlighted code,
+strikethrough and HTTP, HTTPS or mail links. User messages remain literal.
+Copy Text preserves the original Markdown. Completed fenced and indented
+code blocks use full-width panels with syntax highlighting, a language label
+and a Copy button for the code alone. Long lines scroll horizontally inside
+the panel. Inline code stays in the surrounding sentence.
+
+While streaming, a single label displays table rows. Completed replies and
+history use native GTK grids with selectable, wrapping cells, column alignment
+and horizontal scrolling inside the bubble. Messages exceeding 1,024 table
+cells fall back to escaped text to bound GTK widget creation. Chat does not
+use the document previewer.
+
 ### Agent Chat media
 
 To show an image, audio clip or video, use local Markdown in the assistant
@@ -229,9 +245,15 @@ For example, a reply can contain these links on separate lines.
 [Video](output/scene.webm)
 ```
 
-The renderer resolves paths against the conversation workspace. It also accepts
+The renderer resolves relative paths against the conversation project. Markdown
+and `show_media` can display files from any project under the shared `/workspace/`
+tree. The renderer checks the canonical location and also accepts
 the Codex generated_images folder and MonkeyByte's workspace-specific media
-cache. Remote links, literal code examples, missing files and unsupported formats
+cache. Explicit Markdown links such as `![Screenshot](sandbox:/mnt/data/Colour.png)`
+use the decoded absolute path on the shared filesystem for live replies and
+history. Images, audio and video can reside outside the project. The file
+must still exist and pass the same size and format checks. A following
+full-resolution link opens the original image in the default application. Remote links, literal code examples, missing files and unsupported formats
 remain text. The renderer checks canonical paths, file sizes and signatures.
 Image previews accept PNG, JPEG, GIF and WebP with a compatible loader, up to
 24 MiB and 48 million pixels. Audio and video files can be up to 512 MiB.
