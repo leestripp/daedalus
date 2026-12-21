@@ -66,6 +66,7 @@ public:
     void restore_history(AgentHistoryLoader::Callback callback);
 
     ChatState state() const;
+    std::uint64_t turn_serial() const { return turn_serial_.load(); }
 
     // §7.8 — user commands. Idle-only, main-thread accessors; return
     // empty/nullopt when no agent session exists yet.
@@ -114,6 +115,7 @@ public:
 
     // signals (worker thread!)
     sigc::signal<void(ChatState)> state_changed;
+    sigc::signal<void(std::uint64_t)> turn_started;
     // Worker thread: precise supervisor role changes, for disabling Steer
     // and showing generic validation activity without exposing its output.
     sigc::signal<void(bool)> verifier_active_changed;
@@ -181,6 +183,7 @@ private:
 
     mutable std::mutex state_mutex_;
     ChatState state_ = ChatState::Idle;
+    std::atomic<std::uint64_t> turn_serial_{0};
     // Busy sends are joined in FIFO order by the driver under state_mutex_.
     std::deque<Submission> queued_messages_;
     std::deque<std::string> startup_steers_;

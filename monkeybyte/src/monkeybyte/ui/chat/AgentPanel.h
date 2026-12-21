@@ -98,6 +98,8 @@ private:
     void on_thinking_level_changed();
 
     void finalize_active_bubble();
+    void interrupt_narration();
+    void refresh_stop_button();
     void add_tool_card(const ToolInfo& info);
     void update_tool_card(const ToolInfo& info);
     void finalize_turn();
@@ -176,6 +178,8 @@ private:
     Gtk::Button mic_btn_;          // §CHIMPFLOW — dictation toggle
 
     SpeechStreamSegmenter speech_stream_; // §CHIMPFLOW-STREAM
+    std::uint64_t muted_through_ = 0;
+    bool narration_interrupted_ = false;
     bool processing_ = false;
     bool verifier_active_ = false;
     bool updating_models_ = false;

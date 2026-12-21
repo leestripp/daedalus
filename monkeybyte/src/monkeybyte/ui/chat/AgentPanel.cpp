@@ -423,7 +423,7 @@ void AgentPanel::build_header() {
     }
     stop_btn_.set_tooltip_text("Stop the current turn");
     stop_btn_.set_visible(false);
-    stop_btn_.signal_clicked().connect([this] { cancel_session(); });
+    stop_btn_.signal_clicked().connect([this] { ui_guard("stop agent", [this] { cancel_session(); }); });
 
     {
         auto* icon = Gtk::make_managed<Gtk::Image>();
@@ -643,6 +643,12 @@ void AgentPanel::build_input() {
 
 // ── controller wiring ───────────────────────────────────────────────
 void AgentPanel::wire_controller() {
+    // A turn-start notification may already be queued on GTK when the
+    // microphone or Stop is pressed. Only a newer turn may resume speech.
+    marshal<std::uint64_t>(controller_->turn_started, [this](std::uint64_t serial) {
+        narration_interrupted_ = serial <= muted_through_;
+    });
+
     marshal<ChatState>(controller_->state_changed, [this](ChatState s) {
         // A previous turn's idle callback can arrive after another Send.
         if (s != controller_->state()) return;
@@ -668,6 +674,7 @@ void AgentPanel::wire_controller() {
 
     marshal<std::string>(controller_->user_message_sent, [this](const std::string& text) {
         const std::string origin = ChatController::interactive_source();
+        finalize_active_bubble();
         conversation_model_.append_user(text, origin);
         refresh_counts();
         // Own Send/Steer submissions always reveal their complete new row.
@@ -680,8 +687,10 @@ void AgentPanel::wire_controller() {
         conversation_model_.append_assistant_delta(delta);
         // §CHIMPFLOW-STREAM — speak complete sentences while the model is
         // still writing. The final bubble close flushes only the remainder.
-        for (const auto& chunk : speech_stream_.append(delta))
-            services_.voice->speak(chunk);
+        if (!narration_interrupted_) {
+            for (const auto& chunk : speech_stream_.append(delta))
+                services_.voice->speak(chunk);
+        }
         conversation_view_->follow_tail();
     });
 
@@ -708,7 +717,7 @@ void AgentPanel::wire_controller() {
     marshal<std::string>(controller_->tell_user_message, [this](const std::string& msg) {
         finalize_active_bubble();
         conversation_model_.append_assistant(msg);
-        services_.voice->speak(msg);
+        if (!narration_interrupted_) services_.voice->speak(msg);
         refresh_counts();
         conversation_view_->follow_tail();
     });
@@ -739,7 +748,7 @@ void AgentPanel::wire_controller() {
         show_error(msg);
         conversation_model_.append_assistant_delta(
             (conversation_model_.active_assistant_has_text() ? "\n❌ " : "❌ ") + msg);
-        conversation_model_.finalize_active_assistant();
+        finalize_active_bubble(); // Error text was never added to the speech stream.
         conversation_view_->follow_tail();
     });
 
@@ -795,8 +804,13 @@ void AgentPanel::wire_controller() {
 
 void AgentPanel::wire_voice() {
     auto& voice = *services_.voice;
+    voice.signal_speech_active_changed().connect([this, alive = alive_](bool) {
+        if (*alive) ui_guard("speech stop button", [this] { refresh_stop_button(); });
+    });
     voice.signal_dictation_state_changed().connect(
         [this, alive = alive_](DictationState state) {
+            // VoiceService stopped playback before opening the microphone.
+            if (*alive && state == DictationState::Recording) interrupt_narration();
             Glib::signal_idle().connect_once([this, alive, state] {
                 if (*alive) update_microphone(state);
             });
@@ -870,9 +884,11 @@ void AgentPanel::update_microphone(DictationState state) {
 }
 
 void AgentPanel::finalize_active_bubble() {
-    if (conversation_model_.active_assistant_id() == 0) return;
+    // Speech has its own lifetime. Even when the model already closed the
+    // row, drain unspoken prose once before rendering or changing turns.
+    auto remainder = speech_stream_.take_remainder();
+    if (!remainder.empty()) services_.voice->speak(remainder);
     conversation_model_.finalize_active_assistant();
-    services_.voice->speak(speech_stream_.take_remainder());
 }
 
 void AgentPanel::add_tool_card(const ToolInfo& info) {
@@ -918,10 +934,14 @@ void AgentPanel::set_processing(ChatState state) {
     approval_dropdown_.set_sensitive(!processing);
     model_dropdown_.set_sensitive(!processing);
     // Send stays available while a turn runs: mid-turn submissions queue
-    // host-side. Only restore_history() temporarily disables it. Stop mirrors
-    // the worker state, including the short Cancelling phase.
-    stop_btn_.set_visible(processing);
+    // host-side. Only restore_history() temporarily disables it.
+    refresh_stop_button();
     send_btn_.set_sensitive(!history_loading_);
+}
+
+void AgentPanel::refresh_stop_button() {
+    stop_btn_.set_visible(processing_ || services_.voice->speech_active());
+    stop_btn_.set_tooltip_text(processing_ ? "Stop the current turn and speech" : "Stop speech");
 }
 
 void AgentPanel::show_error(const std::string& message) {
@@ -1221,15 +1241,25 @@ std::string AgentPanel::current_model_display() const {
 
 // Transient assistant-style note; not persisted to history (§7.8).
 void AgentPanel::add_info_bubble(const std::string& text) {
+    finalize_active_bubble();
     conversation_model_.append_info(text);
     conversation_view_->follow_tail();
 }
 
+void AgentPanel::interrupt_narration() {
+    narration_interrupted_ = true;
+    if (controller_) muted_through_ = controller_->turn_serial();
+    speech_stream_.clear();
+}
+
 void AgentPanel::cancel_session() {
+    interrupt_narration();
+    services_.voice->stop_speech();
     if (controller_) controller_->cancel();
 }
 
 void AgentPanel::reset_agent() {
+    interrupt_narration();
     services_.voice->stop_all();
     // Agent teardown only; chat AND the persisted daedalus session are
     // kept so the rebuilt agent resumes the visible conversation.
@@ -1240,8 +1270,8 @@ void AgentPanel::clear_history() {
     ++history_generation_;
     history_loading_ = false;
     send_btn_.set_sensitive(true);
+    interrupt_narration();
     services_.voice->stop_all();
-    speech_stream_.clear();
     if (controller_) controller_->clear(true);
     stop_activity();
     conversation_view_->reset_for_workspace();
@@ -1257,8 +1287,8 @@ void AgentPanel::leave_workspace() {
     ++history_generation_;
     history_loading_ = false;
     send_btn_.set_sensitive(true);
+    interrupt_narration();
     services_.voice->stop_all();
-    speech_stream_.clear();
     // Join and shut down the old agent BEFORE FileService changes roots, but
     // preserve that workspace's persisted conversation for the next visit.
     if (controller_) controller_->clear(false);
@@ -1380,6 +1410,7 @@ void AgentPanel::restore_history() {
 
 void AgentPanel::reload_history() {
     populate_models();
+    interrupt_narration();
     services_.voice->stop_all();
     restore_history();
 }

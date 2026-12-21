@@ -1065,6 +1065,7 @@ void ChatController::send_message(const std::string& text,
     }
     if (!text.empty() && (command.empty() || command == "/review")) user_message_sent.emit(text); // immediate user echo
     if (mid_turn) return;
+    turn_started.emit(++turn_serial_);
     state_changed.emit(ChatState::Processing);
 
     if (turn_thread_.joinable()) turn_thread_.join();
@@ -1078,6 +1079,7 @@ void ChatController::send_message(const std::string& text,
             // Per-turn capture — errors from a previous turn must not
             // leak into this turn's banner.
             sink_->clear_errors();
+            bool first_turn = true;
             for (;;) {
                 std::string next;
                 std::string_view action;
@@ -1110,6 +1112,10 @@ void ChatController::send_message(const std::string& text,
                     }
                 }
                 if (transitioned || reason != "done") break;
+                // A queued Send starts a new reply without a new Processing
+                // transition. A steer stays part of the original reply.
+                if (!first_turn) turn_started.emit(++turn_serial_);
+                first_turn = false;
                 ensure_remote(model_display);
                 if (action == "/compact") compacting.emit();
                 reason = remote_turn(next, action);

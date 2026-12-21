@@ -61,6 +61,7 @@ public:
     void speak(const std::string& assistant_markdown);
 
     void toggle_dictation();
+    void stop_speech(); // Cancel narration without interrupting dictation.
     void stop_all();
 
     void set_playback_volume(float volume);
@@ -98,7 +99,6 @@ private:
     void drain_posted();
     void start_next_speech();
     void finish_speech(std::uint64_t generation, const std::string& error);
-    void stop_speech();
     void set_speech_active(bool active);
     void set_dictation_state(DictationState state);
     void join_workers();

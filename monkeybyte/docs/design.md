@@ -578,8 +578,13 @@ levels, mute and device volume. When diagnosing quiet playback, inspect
 Mute sets gain to zero and unmute restores the last
 audible level. `io.github.monkeybyte.chat playback-volume` is loaded at startup
 and saved by the window close handler.
-Read-aloud segments streamed assistant/tell_user sentences FIFO; restored
-history, user messages, tool cards, and status notices are not spoken.
+Read-aloud queues complete assistant sentences in order as soon as punctuation
+arrives, even at the end of a streaming delta. Bubble close flushes only the
+unspoken remainder. Complete `tell_user` messages go straight to the same queue.
+Restored history, user messages, tool cards and status notices are not spoken.
+Recording, Stop and workspace changes interrupt playback, discard queued
+sentences and silence the rest of the interrupted reply. A new turn may speak
+again. Stop remains available while narration drains after generation ends.
 Dictation inserts text at the input cursor for review and never auto-sends.
 The microphone, record, synchronizing, and three playback-volume states use
 app-owned `mb-*-symbolic.svg` assets under `data/icons`, resolved through the

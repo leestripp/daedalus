@@ -37,14 +37,24 @@ std::size_t sentence_end(std::string_view text) {
             continue;
         }
 
-        // Closing ASCII quotes/brackets belong to the preceding sentence.
+        // Closing quotes, brackets and Markdown markers stay with the sentence.
         while (after < text.size() &&
                (text[after] == '\'' || text[after] == '"' ||
                 text[after] == ')' || text[after] == ']' ||
                 text[after] == '*' || text[after] == '_' || text[after] == '~')) {
             ++after;
         }
-        if (after >= text.size()) return 0; // boundary not confirmed yet
+        while (text.substr(after).starts_with("”") || text.substr(after).starts_with("’"))
+            after += 3;
+
+        // §CHIMPFLOW-STREAM 2026-12-21. The next delta may be a tool event
+        // many seconds later. Queue finished prose on this delta, without
+        // consuming an isolated ! that could start a Markdown image.
+        if (after == text.size()) {
+            if (text[i] == '!' && text.substr(0, i).find_first_not_of(" \t\r\n") == text.npos)
+                return 0;
+            return after;
+        }
         if (boundary_space(text[after])) return after;
         if (after > i + 1) i = after - 1;
     }

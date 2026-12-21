@@ -243,8 +243,8 @@ void VoiceService::stop_speech() {
     auto cancelled = std::move(current_speech_);
     current_speech_.reset();
     speech_worker_.request_stop();
-    if (speech_worker_.joinable()) speech_worker_.join();
     audio_->stop_playback();
+    if (speech_worker_.joinable()) speech_worker_.join();
     set_speech_active(false);
     if (cancelled && cancelled->kind == SpeechKind::Preview && cancelled->callback)
         cancelled->callback("Voice preview cancelled");

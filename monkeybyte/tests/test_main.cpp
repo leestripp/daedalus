@@ -619,18 +619,25 @@ void test_speech_stream() {
           "complete UTF-8 ellipsis is a streaming boundary");
     check(stream.take_remainder() == " Next", "ellipsis tail remains intact");
 
-    check(stream.append("Not yet.").empty(),
-          "terminal punctuation waits for confirmation or bubble close");
-    check(stream.take_remainder() == "Not yet.",
-          "unconfirmed terminal sentence is preserved for final narration");
-
-    chunks = stream.append("Before.\n```cpp\nx.y();\n```\nAfter.");
-    check(chunks.size() == 1 && chunks[0] == "Before.",
-          "prose before a code fence streams independently");
-    const auto code_remainder = stream.take_remainder();
-    check(code_remainder.find("x.y();") != std::string::npos &&
-              code_remainder.find("After.") != std::string::npos,
-          "fenced code is not split into misleading partial utterances");
+    check(stream.append("Still streaming").empty(), "incomplete prose is held");
+    chunks = stream.append(".");
+    check(chunks == std::vector<std::string>{"Still streaming."} &&
+              stream.take_remainder().empty(),
+          "a period-only delta queues the sentence without waiting for a tool or finish");
+    chunks = stream.append("One. Two? **Three!** “Four.”");
+    check(chunks == std::vector<std::string>{"One.", " Two?", " **Three!**", " “Four.”"} &&
+              stream.take_remainder().empty(),
+          "all sentences including the final quoted sentence stream immediately");
+    check(stream.append("!").empty() && stream.append("[Preview](image.png)").empty() &&
+              stream.take_remainder() == "![Preview](image.png)",
+          "an image marker split across deltas stays intact");
+    chunks = stream.append("Before.\n```cpp\nx.y();");
+    check(chunks == std::vector<std::string>{"Before."} && stream.append(" // Wait.").empty(),
+          "punctuation inside a streaming code fence stays buffered");
+    chunks = stream.append("\n```\nAfter.");
+    check(chunks.size() == 1 && chunks.front().contains("x.y();") &&
+              chunks.front().ends_with("After.") && stream.take_remainder().empty(),
+          "prose following a closed fence is spoken without another event");
 
     chunks = stream.append("First paragraph.\n\nSecond");
     check(chunks.size() == 1 && chunks[0] == "First paragraph.",
@@ -864,8 +871,11 @@ void test_chimpflow_voice_service() {
     service.signal_error().connect(
         [&](const std::string& error) { last_error = error; });
 
-    service.speak("**First** message");
-    service.speak("Second message");
+    monkeybyte::SpeechStreamSegmenter stream;
+    for (const auto& chunk : stream.append("**First** message. Second message."))
+        service.speak(chunk);
+    check(service.speech_active() && service.queued_speech() == 1,
+          "last sentence already queued while the stream is still open");
     check(pump_voice_until([&] { return audio->play_calls == 1; }),
           "first assistant utterance reaches playback");
     check(audio->play_calls == 1 && audio->last_rate == 16000 &&
@@ -874,13 +884,15 @@ void test_chimpflow_voice_service() {
     audio->complete();
     check(pump_voice_until([&] { return audio->play_calls == 2; }),
           "drained playback advances FIFO speech queue");
+    service.speak(stream.take_remainder());
+    check(service.queued_speech() == 0, "late tool or turn end never repeats the last sentence");
     audio->complete();
     check(pump_voice_until([&] { return !service.speech_active(); }),
           "speech queue drains to idle");
     {
         std::lock_guard lock(state->mutex);
-        check(state->spoken.size() == 2 && state->spoken[0] == "First message" &&
-                  state->spoken[1] == "Second message",
+        check(state->spoken.size() == 2 && state->spoken[0] == "First message." &&
+                  state->spoken[1] == "Second message.",
               "assistant speech is Markdown-clean and FIFO");
     }
 
@@ -970,6 +982,28 @@ void test_chimpflow_voice_service() {
     service.stop_all();
     check(cancelled_preview && cancelled_error.find("cancelled") != std::string::npos,
           "cancelling preview completes its callback and clears UI busy state");
+
+    for (const std::string action : {"record", "stop", "workspace"}) {
+        const int started = audio->play_calls;
+        service.speak("Currently speaking.");
+        service.speak("Queued sentence.");
+        check(pump_voice_until([&] { return audio->play_calls == started + 1; }) &&
+              service.queued_speech() == 1, action + " test starts with active and queued audio");
+        auto late_drain = audio->drained;
+        if (action == "record") service.toggle_dictation();
+        else if (action == "stop") service.stop_speech();
+        else service.stop_all();
+        check(!service.speech_active() && !service.queued_speech() && !audio->drained,
+              action + " interrupts playback and removes queued speech");
+        if (action == "record") {
+            check(audio->recording, "microphone recording continues after speech interruption");
+            service.toggle_dictation();
+        }
+        if (late_drain) late_drain();
+        while (Glib::MainContext::get_default()->iteration(false)) {}
+        check(!service.speech_active() && audio->play_calls == started + 1,
+              action + " ignores a late drain notification");
+    }
 
     config.stt_model.clear();
     store.save_chimpflow(config);
