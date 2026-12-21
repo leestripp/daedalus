@@ -6,20 +6,7 @@
 
 namespace monkeybyte {
 
-class ChatPlayer {
-public:
-    void start(Gtk::Box& owner, Gtk::Button& play, Gtk::Label& caption,
-               Gtk::Picture* poster, const std::string& path);
-    void stop(Gtk::Box& owner);
-private:
-    Gtk::Box* owner_ = nullptr;
-    Gtk::Picture* poster_ = nullptr;
-    Gtk::Button* play_ = nullptr;
-    Gtk::Video video_;
-    Gtk::MediaControls controls_;
-    Glib::RefPtr<Gtk::MediaFile> stream_;
-    sigc::connection error_;
-};
+class ChatPlayer;
 
 // §7.3 — one chat bubble. Assistant bodies are re-rendered from markdown as
 // text streams in; a blinking caret shows while streaming.

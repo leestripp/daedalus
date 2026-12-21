@@ -93,6 +93,7 @@ ToolCard::ToolCard(const ToolInfo& info) : Gtk::Box(Gtk::Orientation::VERTICAL) 
 void ToolCard::bind(const ToolInfo& info) {
     id_ = info.id;
     name_.clear();
+    remove_css_class("media-call");
     expanded_ = false;
     revealer_.set_reveal_child(false);
     body_.set_text("");
@@ -102,8 +103,12 @@ void ToolCard::bind(const ToolInfo& info) {
 void ToolCard::update(const ToolInfo& info) {
     if (!info.name.empty()) { // progress updates carry no name
         name_ = info.name;
-        name_label_.set_text(name_);
-        tool_icon_.set_from_icon_name(tool_icon_name(name_));
+        const bool media = name_ == "show_media" || name_.ends_with("__show_media") ||
+                           name_ == "imageGeneration" || name_ == "imageView";
+        if (media) add_css_class("media-call");
+        else remove_css_class("media-call");
+        name_label_.set_text(media && name_.ends_with("show_media") ? "Show media" : name_);
+        tool_icon_.set_from_icon_name(media ? "mb-file-image-symbolic" : tool_icon_name(name_));
     }
     status_label_.set_text(info.status);
     chevron_.set_from_icon_name(expanded_ ? "mb-chevron-down-symbolic"

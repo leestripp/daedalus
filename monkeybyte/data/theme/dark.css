@@ -309,6 +309,62 @@ scrollbar slider:hover { background-color: #6c7086; }
 .tool-card.success .tool-status { color: #a6e3a1; }
 .tool-card.error .tool-status { color: #f38ba8; }
 
+/* Media fills the transcript. The colored header and transport stay visible
+   even while another row owns playback. */
+.message-assistant.has-media {
+  background: transparent;
+  margin-right: 0;
+  padding: 0;
+}
+.chat-media {
+  background-color: #213b42;
+  border: 1px solid #438581;
+  border-radius: 10px;
+}
+.media-header { padding: 6px 8px; font-weight: 600; }
+.media-kind {
+  background-color: #94e2d5;
+  color: #11111b;
+  font-size: 0.78em;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  border-radius: 5px;
+  padding: 3px 6px;
+}
+.media-header button, .media-controls button {
+  background: transparent;
+  border-color: transparent;
+  min-width: 22px;
+  min-height: 24px;
+  padding: 2px;
+}
+.media-header button:hover, .media-controls button:hover { background-color: #35545a; }
+.video-poster { background-color: #11111b; }
+button.video-play {
+  background: rgba(17, 17, 27, 0.80);
+  color: white;
+  border: 2px solid white;
+  border-radius: 50%;
+  padding: 11px;
+  min-width: 30px;
+  min-height: 30px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+button.video-play:hover { background: #94e2d5; color: #11111b; }
+.media-controls {
+  padding: 6px 8px 9px;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+.media-controls scale trough { background-color: #438581; min-height: 5px; }
+.media-controls scale highlight { background-color: #94e2d5; }
+.media-controls scale slider { background: #94e2d5; border-color: #94e2d5; }
+.tool-card.media-call {
+  border-left-color: #94e2d5;
+  border-radius: 4px;
+  background-color: #213b42;
+}
+
 .status-bar {
   background-color: #89b4fa;
   color: #11111b;

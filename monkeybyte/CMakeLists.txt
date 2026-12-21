@@ -185,6 +185,7 @@ if(CPPCHECK)
             # cppcheck has no GTK include paths; define the version-check macro
             # (as true) so #if GTK_CHECK_VERSION(...) guards are evaluable.
             "-DGTK_CHECK_VERSION(major,minor,micro)=1"
+            "-DG_DEFINE_TYPE(Type,name,parent)="
             "-DG_GNUC_BEGIN_IGNORE_DEPRECATIONS="
             "-DG_GNUC_END_IGNORE_DEPRECATIONS="
             --suppress=unusedStructMember

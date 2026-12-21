@@ -21,6 +21,11 @@ actions requiring extra permission. This preference applies across workspaces
 from the next message. Switch engines while idle. Clearing a Codex chat starts a new
 conversation on the next send and leaves the old thread in Codex.
 
+Agent Chat shows inline images, video previews and audio controls. Install
+the Ubuntu `ffmpeg` package for video posters and durations before playback
+(`/usr/bin/ffmpeg` and `/usr/bin/ffprobe`). Playback uses the GTK media
+backend and its installed codecs. See [Agent Chat media](docs/design.md#agent-chat-media).
+
 ### CLI agents and desktop access
 
 MonkeyByte is a frontend for CLI tools. **Only Icarus links Daedalus.**

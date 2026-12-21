@@ -237,8 +237,16 @@ Image previews accept PNG, JPEG, GIF and WebP with a compatible loader, up to
 24 MiB and 48 million pixels. Audio and video files can be up to 512 MiB.
 Playback depends on the system GTK media backend and codecs.
 
-One player serves the transcript. Press Play to start a clip. Selecting another
-pauses and clears the previous source and leaves a still in the bound video row.
+Media cards have a distinct background and type label. Images and video scale
+to the transcript width while preserving aspect ratio. Expand opens a larger
+image viewer. Video shows a play overlay on the first visible frame in the
+opening 1.5 seconds, falling back to the first frame. One asynchronous queue
+per transcript runs local FFmpeg poster and duration probes serially.
+
+Audio and video cards display native GTK controls before playback. Each idle
+control uses a metadata-only stream. One ChatPlayer serves the transcript.
+Starting a clip releases the previous playback stream, leaves a still in the
+bound video row and opens the selected file with its own duration.
 Recycling the row or clearing the workspace stops playback. ChimpFlow speech
 remains independent. The command-line drivers never own GTK widgets.
 

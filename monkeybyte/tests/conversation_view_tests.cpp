@@ -1,6 +1,8 @@
 #include "monkeybyte/ui/chat/ConversationView.h"
 
+#include "monkeybyte/backend/Wav.h"
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <thread>
@@ -62,7 +64,7 @@ template<class T>
 T* mapped_widget(Gtk::Widget& parent, const std::string& label = {}) {
     if (auto* widget = dynamic_cast<T*>(&parent); widget && widget->get_mapped()) {
         if constexpr (std::is_same_v<T,Gtk::Button>) {
-            if (widget->get_label() == label) return widget;
+            if (widget->get_label() == label || widget->get_tooltip_text() == label) return widget;
         } else return widget;
     }
     for (auto* child = parent.get_first_child(); child; child = child->get_next_sibling())
@@ -84,36 +86,71 @@ void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::Conversa
     auto* quoted = g_shell_quote(clip.c_str());
     command += quoted;
     g_free(quoted);
+    quoted = g_shell_quote((root / "second.webm").c_str());
+    command += " -t 2 -c:v libvpx ";
+    command += quoted;
+    g_free(quoted);
     int status = -1;
     if (!g_spawn_command_line_sync(command.c_str(),nullptr,nullptr,&status,nullptr) || status != 0) {
         std::filesystem::remove_all(root);
         return;
     }
-    std::filesystem::copy_file(clip,root / "second.webm");
     model.set_workspace(root);
+    auto image = Gdk::Pixbuf::create(Gdk::Colorspace::RGB, false, 8, 1000, 800);
+    image->fill(0x197581ff);
+    image->save((root / "picture.png").string(), "png");
+    model.append_assistant("![Picture](picture.png)");
+    pump(200);
+    auto* picture = mapped_widget<Gtk::Picture>(view);
+    check(picture && picture->get_width() >= view.get_width() - 60 &&
+          std::abs(picture->get_height() - picture->get_width() * .8) <= 2,
+          "image grows past 240px and follows transcript width at its own aspect ratio");
+    model.clear();
+    auto wav = monkeybyte::make_wav_16k_mono(std::vector<float>(32000));
+    std::ofstream(root / "sound.wav", std::ios::binary)
+        .write(reinterpret_cast<const char*>(wav.data()), wav.size());
+    model.append_assistant("[Recording](sound.wav)");
+    pump(500);
+    auto* audio = mapped_widget<Gtk::MediaControls>(view);
+    check(audio && audio->get_media_stream() && !audio->get_media_stream()->get_playing() &&
+          audio->get_media_stream()->get_duration() == 2000000 &&
+          !std::dynamic_pointer_cast<Gtk::MediaFile>(audio->get_media_stream()),
+          "audio shows native controls and duration before any file player exists");
+    model.clear();
     model.append_assistant("[First](first.webm)");
     model.append_assistant("[Second](second.webm)");
-    pump();
+    pump(750);
     auto* play = mapped_widget<Gtk::Button>(view,"Play video");
-    check(play && !mapped_widget<Gtk::Video>(view),"video previews allocate no active player");
+    auto* first = mapped_widget<Gtk::MediaControls>(view);
+    auto* poster = mapped_widget<Gtk::Picture>(view);
+    check(play && poster && poster->get_paintable() && poster->get_width() >= view.get_width()-60 &&
+          std::abs(poster->get_height() - poster->get_width() * 9.0/16) <= 2 &&
+          first && !std::dynamic_pointer_cast<Gtk::MediaFile>(first->get_media_stream()),
+          "videos have full-width first frames, play overlays and controls before playback");
     if (play) play->activate();
     pump(900);
-    auto* video = mapped_widget<Gtk::Video>(view);
-    auto stream = video ? video->get_media_stream() : nullptr;
-    check(stream && stream->is_prepared() && stream->get_playing(),
-          "first video has a prepared playing stream");
+    auto stream = first ? std::dynamic_pointer_cast<Gtk::MediaFile>(first->get_media_stream()) : nullptr;
+    check(stream && stream->is_prepared() && stream->get_playing() &&
+          poster && poster->get_paintable() == stream, "overlay starts the video inline");
     play = mapped_widget<Gtk::Button>(view,"Play video");
-    if (play) play->activate();
-    pump(900);
-    auto* second = mapped_widget<Gtk::Video>(view);
-    auto* still = mapped_widget<Gtk::Picture>(view);
-    check(second && second == video && second->get_media_stream() == stream &&
-          still && still->get_paintable() && still->get_paintable() != stream,
-          "switching clips moves the same player and leaves a still");
+    auto* second = play ? mapped_widget<Gtk::MediaControls>(*play->get_parent()->get_parent()) : nullptr;
+    if (second) second->get_media_stream()->play();
+    pump(800);
+    auto next = second ? std::dynamic_pointer_cast<Gtk::MediaFile>(second->get_media_stream()) : nullptr;
+    check(stream && next && first && second != first && !stream->get_playing() &&
+          !stream->get_file() && next->get_playing() && next->get_duration() == 2000000 &&
+          first->get_media_stream() != stream &&
+          poster && poster->get_paintable() && poster->get_paintable() != stream,
+          "native play switches clips with the new duration and leaves the previous controls and still");
     model.clear();
     pump();
-    check(stream && !stream->get_playing() && !mapped_widget<Gtk::Video>(view),
+    check(next && !next->get_playing() && !mapped_widget<Gtk::MediaControls>(view),
           "clearing the transcript releases playback");
+    model.append_assistant("[First](first.webm)");
+    pump(15);
+    model.clear();
+    pump(300);
+    check(!mapped_widget<Gtk::Picture>(view), "late poster cannot change a recycled row");
     std::filesystem::remove_all(root);
 }
 
@@ -239,7 +276,8 @@ void run(Gtk::Application& app, Gtk::Window& window, Gtk::Box& root,
 } // namespace
 
 int main(int argc, char* argv[]) {
-    auto app = Gtk::Application::create("io.github.monkeybyte.ConversationViewTest");
+    auto app = Gtk::Application::create("io.github.monkeybyte.ConversationViewTest",
+                                        Gio::Application::Flags::NON_UNIQUE);
     app->signal_activate().connect([app] {
         auto* window = Gtk::make_managed<Gtk::Window>();
         app->add_window(*window);

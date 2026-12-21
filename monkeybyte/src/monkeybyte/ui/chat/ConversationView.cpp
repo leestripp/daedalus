@@ -1,6 +1,7 @@
 #include "monkeybyte/ui/chat/ConversationView.h"
 
 #include "monkeybyte/ui/chat/ChatMessage.h"
+#include "MediaPreview.h"
 #include "monkeybyte/ui/chat/ToolCard.h"
 
 #include <algorithm>
@@ -161,7 +162,7 @@ ConversationView::ConversationView(ConversationModel& model)
         [this] { jump_to_latest(); });
     append(jump_button_);
 
-    factory_->signal_setup().connect([player = std::make_shared<ChatPlayer>()](const Glib::RefPtr<Gtk::ListItem>& row) {
+    factory_->signal_setup().connect([player = make_chat_player()](const Glib::RefPtr<Gtk::ListItem>& row) {
         row->set_selectable(false);
         row->set_activatable(false);
         row->set_child(*Gtk::make_managed<ConversationRow>(player));

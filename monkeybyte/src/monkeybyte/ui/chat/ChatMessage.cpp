@@ -1,69 +1,13 @@
 #include "monkeybyte/ui/chat/ChatMessage.h"
 
 #include "monkeybyte/ui/chat/Markdown.h"
-#include "monkeybyte/ui/UiGuard.h"
+#include "MediaPreview.h"
 
 #include <algorithm>
 #include <filesystem>
 #include <vector>
 
 namespace monkeybyte {
-// §ChatMedia 2026-12-21. One lazy decoder per ConversationView. Never
-// allocate a pipeline for every row bound by the ListView factory.
-void ChatPlayer::stop(Gtk::Box& owner) {
-    if (owner_ != &owner) return;
-    error_.disconnect();
-    stream_->pause();
-    if (poster_) {
-        auto frame = std::const_pointer_cast<Gdk::Paintable>(stream_->get_current_image());
-        if (frame && frame.get() != stream_.get() && frame->get_intrinsic_width() > 0) {
-            poster_->set_paintable(frame);
-            poster_->set_visible(true);
-        }
-        video_.set_media_stream({});
-        owner.remove(video_);
-    } else {
-        controls_.set_media_stream({});
-        owner.remove(controls_);
-    }
-    stream_->clear();
-    play_->set_visible(true);
-    owner_ = nullptr;
-    poster_ = nullptr;
-    play_ = nullptr;
-}
-
-void ChatPlayer::start(Gtk::Box& owner, Gtk::Button& play, Gtk::Label& caption,
-                       Gtk::Picture* poster, const std::string& path) {
-    if (owner_) stop(*owner_);
-    if (!stream_) stream_ = Gtk::MediaFile::create();
-    owner_ = &owner;
-    poster_ = poster;
-    play_ = &play;
-    play.set_visible(false);
-    // Bind controls only after opening the new source. Attaching a seek
-    // slider to a cleared stream can seek before GStreamer has a player.
-    error_ = stream_->property_error().signal_changed().connect([this,&caption] {
-        ui_guard("media error", [&] {
-            if (gtk_media_stream_get_error(GTK_MEDIA_STREAM(stream_->gobj())))
-                caption.set_text("Playback unavailable — try Open");
-        });
-    });
-    stream_->set_filename(path);
-    if (poster) {
-        poster->set_visible(false);
-        video_.set_autoplay(false);
-        video_.set_size_request(-1,220);
-        video_.set_media_stream(stream_);
-        owner.prepend(video_);
-    } else {
-        controls_.set_media_stream(stream_);
-        owner.prepend(controls_);
-    }
-    stream_->play();
-}
-
-
 namespace {
 
 // Markdown rendering must never crash the app: GLib aborts when a C++
@@ -76,96 +20,6 @@ std::string safe_pango(const std::string& raw) {
         return Glib::Markup::escape_text(raw);
     }
 }
-
-class MediaPreview final : public Gtk::Box {
-public:
-    MediaPreview(const std::filesystem::path& workspace, const media::Reference& ref,
-                 std::shared_ptr<ChatPlayer> player)
-        : Gtk::Box(Gtk::Orientation::VERTICAL, 4), player_(std::move(player)) {
-        const auto path = ref.file.path.string();
-        const auto file = media::resolve(workspace, path);
-        if (!file || file->path != ref.file.path || file->kind != ref.file.kind)
-            throw std::runtime_error("Media no longer available");
-        const auto title = ref.caption.empty() ? file->path.filename().string() : ref.caption;
-        auto* bar = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-        auto* caption = Gtk::make_managed<Gtk::Label>(title);
-        caption->set_ellipsize(Pango::EllipsizeMode::END);
-        caption->set_xalign(0);
-        caption->set_hexpand(true);
-        caption->set_tooltip_text(path);
-        bar->append(*caption);
-        if (file->kind == media::Kind::Image) {
-            int width = 0, height = 0;
-            if (!gdk_pixbuf_get_file_info(path.c_str(), &width, &height) ||
-                width < 1 || height < 1 || static_cast<int64_t>(width)*height > 48000000)
-                throw std::runtime_error("Image too large or unreadable");
-            auto pixbuf = Gdk::Pixbuf::create_from_file(path, 1024, 768);
-            auto* picture = Gtk::make_managed<Gtk::Picture>();
-            picture->set_paintable(Gdk::Texture::create_for_pixbuf(pixbuf));
-            picture->set_alternative_text(title);
-            picture->set_can_shrink(true);
-            picture->set_content_fit(Gtk::ContentFit::CONTAIN);
-            picture->add_css_class("message-image");
-            auto* frame = Gtk::make_managed<Gtk::Overlay>();
-            const int compact = std::min(height, 240);
-            frame->set_size_request(-1, compact);
-            frame->add_overlay(*picture);
-            append(*frame);
-            auto* expand = Gtk::make_managed<Gtk::ToggleButton>("Expand");
-            expand->signal_toggled().connect([expand,frame,compact] {
-                ui_guard("expand preview", [&] {
-                    bool large = expand->get_active();
-                    frame->set_size_request(-1, large ? 520 : compact);
-                    expand->set_label(large ? "Shrink" : "Expand");
-                });
-            });
-            bar->append(*expand);
-        } else {
-            Gtk::Picture* poster = nullptr;
-            if (file->kind == media::Kind::Video) {
-                poster = Gtk::make_managed<Gtk::Picture>();
-                poster->set_content_fit(Gtk::ContentFit::CONTAIN);
-                poster->set_size_request(-1,220);
-                poster->set_visible(false);
-                append(*poster);
-            }
-            auto* play = Gtk::make_managed<Gtk::Button>(poster ? "Play video" : "Play audio");
-            play->signal_clicked().connect([this,workspace,path,play,caption,poster] {
-                ui_guard("play chat media", [&] {
-                    auto current = media::resolve(workspace,path);
-                    if (!current || current->path != path || !player_) {
-                        caption->set_text("Media unavailable");
-                        return;
-                    }
-                    player_->start(*this,*play,*caption,poster,path);
-                });
-            });
-            bar->append(*play);
-            signal_unmap().connect([this] {
-                ui_guard("stop hidden media", [&] { if (player_) player_->stop(*this); });
-            });
-        }
-        auto* open = Gtk::make_managed<Gtk::Button>("Open");
-        open->set_tooltip_text(path);
-        open->signal_clicked().connect([workspace,path,caption] {
-            ui_guard("open chat media", [&] {
-                auto current = media::resolve(workspace,path);
-                if (!current || current->path != path ||
-                    !g_app_info_launch_default_for_uri(Gio::File::create_for_path(path)->get_uri().c_str(),
-                                                       nullptr, nullptr))
-                    caption->set_text("Cannot open file");
-            });
-        });
-        bar->append(*open);
-        append(*bar);
-    }
-
-    ~MediaPreview() override {
-        if (player_) player_->stop(*this);
-    }
-private:
-    std::shared_ptr<ChatPlayer> player_;
-};
 
 // §READ-IMAGE — one ![alt](path) attachment reference in user text.
 // Same bracket-scanning shape as daedalus's find_image_references, but
@@ -278,7 +132,7 @@ ChatMessage::ChatMessage(Role role, std::shared_ptr<ChatPlayer> player)
     prepend(origin_label_);
 
     images_.set_orientation(Gtk::Orientation::VERTICAL);
-    images_.set_spacing(4);
+    images_.set_spacing(8);
     images_.set_visible(false); // shown on demand by show_user_text()
     append(images_);
     append(label_);
@@ -324,6 +178,7 @@ void ChatMessage::set_text(const std::string& text) {
     while (auto* child = images_.get_first_child()) images_.remove(*child);
     images_.set_visible(false);
     label_.set_visible(true);
+    remove_css_class("has-media");
     raw_ = text;
     if (role_ == Role::User) {
         show_user_text(text); // plain + thumbnails, newlines preserved (§7.3)
@@ -418,7 +273,8 @@ void ChatMessage::show_previews(const std::filesystem::path& workspace,
             add_text(ref.caption.empty() ? ref.file.path.filename().string() : ref.caption);
         } else {
             try {
-                images_.append(*Gtk::make_managed<MediaPreview>(workspace,ref,player_));
+                images_.append(make_media_preview(workspace, ref, player_));
+                add_css_class("has-media");
             } catch (const std::exception&) {
                 add_text(raw_.substr(ref.begin,ref.end-ref.begin));
             }

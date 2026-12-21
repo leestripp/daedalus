@@ -164,9 +164,10 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     ws.mkdir()
     (root / 'outside.txt').write_text('Do not open')
     (ws / 'hello.txt').write_text('Héllo')
+    # Wide fixture keeps the plan and full-width preview in the same viewport.
     for name in ('preview.png', 'generated.png'):
         (ws / name).write_bytes(base64.b64decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+            'iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAIAAAB2XpiaAAAAC0lEQVR4nGNgQAIAAA0AATBGj/4AAAAASUVORK5CYII='))
     for name in ['codex', 'kimi']:
         path = root / name
         shutil.copyfile(Path(__file__).with_name('cli_fixture.py'), path)
