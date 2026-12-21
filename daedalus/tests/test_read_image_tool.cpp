@@ -16,6 +16,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -256,9 +257,10 @@ TEST_CASE("read_image: large jpeg is downscaled to 512px longest edge") {
 
 TEST_CASE("read_image: corrupt jpeg returns a decode error") {
     ScratchDir dir("read_image_jpeg_bad");
-    std::vector<unsigned char> junk = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,
-                                       'J', 'F', 'I', 'F', 0x00, 0x01};
-    junk.insert(junk.end(), 64, 0x11);  // header only, no scan data
+    constexpr unsigned char header[] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,
+                                         'J', 'F', 'I', 'F', 0x00, 0x01};
+    std::vector<unsigned char> junk(sizeof(header) + 64, 0x11);
+    std::ranges::copy(header, junk.begin());  // header only, no scan data
     write_file(dir.path / "broken.jpg", junk);
     FileIO io(dir.path);
     ToolFactory factory;

@@ -34,7 +34,7 @@
 #undef NDEBUG
 #include <cassert>
 #include <chrono>
-#include <cstdlib>
+#include <sqlite3.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -249,23 +249,25 @@ int main() {
             auto s9 = SettingsStore::for_home(mig.path);
             (void)s9;
         }
-        // Simulate the old DB: drop the brain tables, rewind the version.
-        // (sqlite3 CLI is available on this project; use it for the hack.)
-        const std::string cmd =
-            "sqlite3 '" + dbfile.string() + "' "
-            "\"DROP TABLE IF EXISTS brain_notes; "
-            "DROP TABLE IF EXISTS brain_fts; "
-            "DELETE FROM schema_version; "
-            "INSERT INTO schema_version(version) VALUES (9);\"";
-        assert(std::system(cmd.c_str()) == 0);
-
-        // DbPool caches one connection per path and only reopens when the
-        // file VANISHES — so "reopening" the same path would return the
-        // stale pre-migration handle and ensure_schema would never run.
-        // Copy the hacked DB to a fresh home instead: a new path forces a
-        // real open, which runs the v9 → v10 migration.
+        // §B14 (2026-12-21) Snapshot committed WAL pages as well as the main
+        // file. A new path forces a fresh DbPool connection on migration.
         TmpDir reopen("migrate-reopen");
-        fs::copy_file(dbfile, reopen.path / "daedalus.db");
+        sqlite3* source = nullptr;
+        sqlite3* target = nullptr;
+        assert(sqlite3_open_v2(dbfile.c_str(), &source, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        assert(sqlite3_open((reopen.path / "daedalus.db").c_str(), &target) == SQLITE_OK);
+        auto* backup = sqlite3_backup_init(target, "main", source, "main");
+        assert(backup);
+        assert(sqlite3_backup_step(backup, -1) == SQLITE_DONE);
+        assert(sqlite3_backup_finish(backup) == SQLITE_OK);
+        assert(sqlite3_close(source) == SQLITE_OK);
+        // Rewind only the snapshot. Require both tables to exist before
+        // dropping them so a broken fixture cannot silently pass.
+        assert(sqlite3_exec(target,
+            "BEGIN; DROP TABLE brain_notes; DROP TABLE brain_fts; "
+            "DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (9); COMMIT;",
+            nullptr, nullptr, nullptr) == SQLITE_OK);
+        assert(sqlite3_close(target) == SQLITE_OK);
         auto s10 = SettingsStore::for_home(reopen.path);  // open → migrate
         SettingsStore::BrainNoteRow row;
         row.id = "migrated-note";

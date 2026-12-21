@@ -26,11 +26,45 @@
 
 #include <chrono>
 #include <csignal>
-#include <cstdlib>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 #include <stop_token>
 #include <thread>
 
 namespace {
+
+// §SUBPROC (2026-12-21) Only this test owns the write end. Its children
+// block on read until killed or released by EOF, even if they call setsid.
+// POLLERR on the writer proves all inherited readers have gone away.
+struct ChildGate {
+    int ends[2]{-1, -1};
+
+    ChildGate() {
+        REQUIRE(pipe(ends) == 0);
+        REQUIRE(fcntl(ends[1], F_SETFD, FD_CLOEXEC) == 0);
+    }
+    ChildGate(const ChildGate&) = delete;
+    ChildGate& operator=(const ChildGate&) = delete;
+    ~ChildGate() {
+        if (ends[0] >= 0) close(ends[0]);
+        close(ends[1]);
+    }
+
+    std::string wait_command() const {
+        return "read unused < /dev/fd/" + std::to_string(ends[0]);
+    }
+
+    void check_readers(bool expected) {
+        close(ends[0]);
+        ends[0] = -1;
+        pollfd writer{ends[1], 0, 0};
+        const int ready = poll(&writer, 1, expected ? 0 : 1000);
+        REQUIRE(ready >= 0);
+        CHECK(ready == (expected ? 0 : 1));
+        CHECK(writer.revents == (expected ? 0 : POLLERR));
+    }
+};
 
 double run_timed(const std::string& cmd, int timeout_ms, SubprocessResult& out) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -70,9 +104,11 @@ TEST_CASE("subprocess: nonzero exits and signals survive normal output draining"
     CHECK(signaled.exit_code == -1);
 }
 
-TEST_CASE("subprocess: plain timeout kills a sleeping child promptly") {
+TEST_CASE("subprocess: plain timeout kills a blocked child promptly") {
     SubprocessResult r;
-    const double secs = run_timed("sleep 30", 1000, r);
+    ChildGate gate;
+    const double secs = run_timed(gate.wait_command(), 1000, r);
+    gate.check_readers(false);
     // kill_group gives 100ms grace + reap slack; 10s is generous.
     CHECK(secs < 10.0);
     CHECK(r.timed_out);
@@ -83,24 +119,27 @@ TEST_CASE("subprocess: §SUBPROC-EOF-HANG — child that closed its fds still ho
     // EOF while the child is alive. Pre-fix this blocked in waitpid()
     // forever, ignoring the 2000ms timeout.
     SubprocessResult r;
-    const double secs = run_timed("exec sleep 300 >&- 2>&-", 2000, r);
+    ChildGate gate;
+    const double secs = run_timed("exec >&- 2>&-; " + gate.wait_command(), 2000, r);
+    gate.check_readers(false);
     CHECK(secs < 15.0);
     CHECK(r.timed_out);
 }
 
-TEST_CASE("subprocess: §BASH-CANCEL — stop_token kills a sleeping child instantly") {
+TEST_CASE("subprocess: §BASH-CANCEL — stop_token kills a blocked child instantly") {
     // User-facing stop must interrupt a synchronous execute_bash without
     // waiting for the tool timeout (which can be an hour). Request stop
     // from another thread 200ms into a 600s run; the poll loop should
     // kill the process group and return within a couple of seconds.
+    ChildGate gate;
     std::stop_source source;
     SubprocessResult r;
     const auto t0 = std::chrono::steady_clock::now();
-    std::thread stopper([src = source]() mutable {
+    std::jthread stopper([src = source]() mutable {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         src.request_stop();
     });
-    r = Subprocess::execute_combined("sleep 600", "", 600000, source.get_token());
+    r = Subprocess::execute_combined(gate.wait_command(), "", 600000, source.get_token());
     stopper.join();
     const double secs = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - t0).count();
@@ -108,21 +147,22 @@ TEST_CASE("subprocess: §BASH-CANCEL — stop_token kills a sleeping child insta
     CHECK(r.cancelled);
     CHECK_FALSE(r.timed_out);
     // The child was actually killed, not merely abandoned.
-    CHECK(std::system("pgrep  'sleep 600' >/dev/null 2>&1") != 0);
+    gate.check_readers(false);
 }
 
 TEST_CASE("subprocess: §BASH-CANCEL — stop_token honoured on the EOF branch too") {
     // Same cancel guarantee when the child has closed its inherited pipe
     // fds (the §SUBPROC-EOF-HANG branch): both pipes EOF while the child
-    // sleeps on; cancel must still kill it instantly.
+    // blocks on read; cancel must still kill it instantly.
+    ChildGate gate;
     std::stop_source source;
     const auto t0 = std::chrono::steady_clock::now();
-    std::thread stopper([src = source]() mutable {
+    std::jthread stopper([src = source]() mutable {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         src.request_stop();
     });
     SubprocessResult r =
-        Subprocess::execute_combined("exec sleep 601 >&- 2>&-", "", 600000,
+        Subprocess::execute_combined("exec >&- 2>&-; " + gate.wait_command(), "", 600000,
                                      source.get_token());
     stopper.join();
     const double secs = std::chrono::duration<double>(
@@ -130,7 +170,7 @@ TEST_CASE("subprocess: §BASH-CANCEL — stop_token honoured on the EOF branch t
     CHECK(secs < 5.0);
     CHECK(r.cancelled);
     CHECK_FALSE(r.timed_out);
-    std::system("pkill  'sleep 601' 2>/dev/null");  // belt-and-braces cleanup
+    gate.check_readers(false);
 }
 
 TEST_CASE("subprocess: §SUBPROC-DRAIN-HANG — setsid grandchild holding pipes cannot hang the timeout path") {
@@ -138,9 +178,12 @@ TEST_CASE("subprocess: §SUBPROC-DRAIN-HANG — setsid grandchild holding pipes 
     // write ends; killpg() cannot reach it, so EOF never arrives. Pre-fix
     // the timeout branch's drain loop spun forever.
     SubprocessResult r;
-    const double secs = run_timed("setsid sleep 613 & sleep 100", 2000, r);
+    ChildGate gate;
+    const auto cmd = "setsid sh -c 'echo detached; " + gate.wait_command() + "' & wait";
+    const double secs = run_timed(cmd, 2000, r);
+    CHECK(r.stdout.find("detached") != std::string::npos);
     CHECK(secs < 15.0);
     CHECK(r.timed_out);
-    // Clean up the orphaned grandchild so it does not linger on CI hosts.
-    std::system("pkill  'sleep 613' 2>/dev/null");
+    // Prove the detached reader survived killpg before releasing it by EOF.
+    gate.check_readers(true);
 }

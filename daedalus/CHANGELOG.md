@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.15.14] — 2026-12-21
+
+- Use private pipes to check subprocess cancellation and release detached
+  test children. Bound the timeout suite with a CTest deadline.
+- Snapshot the Second Brain migration fixture through SQLite, including
+  committed WAL data. Pass test repository paths directly to Git.
+- Fix compiler warnings in corrupt JPEG and empty web-search fixtures and
+  check that empty search results are recorded before provider fallback.
+
 ## [1.15.13] — 2026-12-21
 
 - MonkeyByte resumes narration when a user steers an interrupted turn.

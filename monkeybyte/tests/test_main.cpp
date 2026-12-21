@@ -39,6 +39,8 @@
 #include <gtkmm/box.h>
 #include <gtkmm/icontheme.h>
 #include <gtkmm/window.h>
+#include <gio/gio.h>
+#include <initializer_list>
 #include <giomm/init.h>
 #include <glibmm/init.h>
 
@@ -85,44 +87,48 @@ fs::path make_temp_dir(const std::string& name) {
 
 void test_git_service() {
     std::cout << "GitService\n";
-    const auto dir = make_temp_dir("git_service");
+    const auto dir = make_temp_dir("git_service Lee's repo");
     const auto remote = dir / "remote.git";
     const auto local = dir / "local";
     const auto other = dir / "other";
     const auto unlinked = dir / "unlinked";
 
-    const auto run = [](const std::string& command) {
-        return std::system((command + " >/dev/null 2>&1").c_str()) == 0;
-    };
-    const std::string git_no_maintenance =
-        "git -c maintenance.auto=false -c gc.auto=0 ";
-    const auto git = [&](const fs::path& repo, const std::string& args) {
-        return run(git_no_maintenance + "-C '" + repo.string() + "' " + args);
+    // Pass paths verbatim, including whitespace and shell metacharacters.
+    const auto git = [](const fs::path& repo, std::initializer_list<const char*> args) {
+        std::vector<const char*> argv{"git", "-c", "maintenance.auto=false",
+                                      "-c", "gc.auto=0", "-C", repo.c_str()};
+        argv.insert(argv.end(), args);
+        argv.push_back(nullptr);
+        auto* proc = g_subprocess_newv(argv.data(), static_cast<GSubprocessFlags>(
+            G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr);
+        if (!proc) return false;
+        const bool ok = g_subprocess_wait_check(proc, nullptr, nullptr);
+        g_object_unref(proc);
+        return ok;
     };
     const auto write = [](const fs::path& path, const std::string& text) {
         std::ofstream out(path);
         out << text;
     };
     const auto configure_identity = [&](const fs::path& repo) {
-        return git(repo, "config user.name 'MonkeyByte Test'") &&
-               git(repo, "config user.email 'monkeybyte@localhost'");
+        return git(repo, {"config", "user.name", "MonkeyByte Test"}) &&
+               git(repo, {"config", "user.email", "monkeybyte@localhost"});
     };
 
     check(!monkeybyte::GitService::status(dir).is_repo,
           "plain directory is not a git repository");
-    check(run(git_no_maintenance + "init --bare --initial-branch=main '" +
-              remote.string() + "'") &&
-              git(remote, "config maintenance.auto false") &&
-              git(remote, "config gc.auto 0"),
+    check(git(dir, {"init", "--bare", "--initial-branch=main", remote.c_str()}) &&
+              git(remote, {"config", "maintenance.auto", "false"}) &&
+              git(remote, {"config", "gc.auto", "0"}),
           "create bare remote without automatic maintenance");
-    check(run(git_no_maintenance + "init --initial-branch=main '" + local.string() + "'"),
+    check(git(dir, {"init", "--initial-branch=main", local.c_str()}),
           "create local repository");
     check(configure_identity(local), "configure local git identity");
     write(local / "tracked.txt", "initial\n");
-    check(git(local, "add tracked.txt") &&
-              git(local, "commit -m 'Initial commit'") &&
-              git(local, "remote add origin '" + remote.string() + "'") &&
-              git(local, "push -u origin main"),
+    check(git(local, {"add", "tracked.txt"}) &&
+              git(local, {"commit", "-m", "Initial commit"}) &&
+              git(local, {"remote", "add", "origin", remote.c_str()}) &&
+              git(local, {"push", "-u", "origin", "main"}),
           "publish initial main branch");
 
     auto status = monkeybyte::GitService::status(local);
@@ -136,13 +142,13 @@ void test_git_service() {
               "main · origin/main · up to date",
           "format synchronized status-bar label");
 
-    check(run(git_no_maintenance + "clone '" + remote.string() + "' '" + other.string() + "'") &&
+    check(git(dir, {"clone", remote.c_str(), other.c_str()}) &&
               configure_identity(other),
           "clone second repository");
     write(other / "remote.txt", "remote\n");
-    check(git(other, "add remote.txt") &&
-              git(other, "commit -m 'Remote commit'") &&
-              git(other, "push origin main"),
+    check(git(other, {"add", "remote.txt"}) &&
+              git(other, {"commit", "-m", "Remote commit"}) &&
+              git(other, {"push", "origin", "main"}),
           "push a commit from the second clone");
 
     status = monkeybyte::GitService::status(local);
@@ -174,7 +180,7 @@ void test_git_service() {
           "format remote-ahead status-bar label");
 
     write(local / "local.txt", "local\n");
-    check(git(local, "add local.txt") && git(local, "commit -m 'Local commit'"),
+    check(git(local, {"add", "local.txt"}) && git(local, {"commit", "-m", "Local commit"}),
           "create a divergent local commit");
     write(local / "tracked.txt", "initial\ndirty\n");
     status = monkeybyte::GitService::status(local);
@@ -190,11 +196,11 @@ void test_git_service() {
               tooltip.find("Local ahead: 1 commit (outgoing)") != std::string::npos,
           "tooltip explains incoming and outgoing arrows");
 
-    check(run(git_no_maintenance + "init --initial-branch=main '" + unlinked.string() + "'") &&
+    check(git(dir, {"init", "--initial-branch=main", unlinked.c_str()}) &&
               configure_identity(unlinked),
           "create repository without an upstream");
     write(unlinked / "file.txt", "content\n");
-    check(git(unlinked, "add file.txt") && git(unlinked, "commit -m 'Local only'"),
+    check(git(unlinked, {"add", "file.txt"}) && git(unlinked, {"commit", "-m", "Local only"}),
           "commit branch without an upstream");
     status = monkeybyte::GitService::status(unlinked);
     check(status.upstream.empty() && !status.divergence_valid,

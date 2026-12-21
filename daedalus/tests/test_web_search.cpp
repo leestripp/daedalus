@@ -306,11 +306,13 @@ TEST_CASE("run_web_search_chain: failover semantics") {
         CHECK(out.failures[0].error == "HTTP 429");
     }
     SUBCASE("empty result set falls through") {
-        fake_map() = {{"a", {FakeBehaviour::Kind::Empty}}, {"b", {}}};
+        fake_map() = {{"a", {FakeBehaviour::Kind::Empty, {}}}, {"b", {}}};
         const auto out = run_web_search_chain({row("a"), row("b")}, "q", 5,
                                               &fake_factory);
         CHECK(out.ok);
         CHECK(out.provider == "b");
+        REQUIRE(out.failures.size() == 1);
+        CHECK(out.failures.front().provider == "a");
     }
     SUBCASE("all fail -> not ok, failures recorded in order") {
         fake_map() = {{"a", {FakeBehaviour::Kind::Error, "e1"}},

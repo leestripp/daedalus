@@ -413,6 +413,7 @@ target_link_libraries(daedalus_subprocess_timeout_tests PRIVATE
     pthread
 )
 add_test(NAME subprocess_timeout_tests COMMAND daedalus_subprocess_timeout_tests)
+set_tests_properties(subprocess_timeout_tests PROPERTIES TIMEOUT 45)
 
 # ============================================================================
 # §18.9 — MCP Hub hardening tests (breaker, shutdown, listener plumbing).
