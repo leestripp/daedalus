@@ -289,24 +289,24 @@ See [`docs/mcp_server.md`](docs/mcp_server.md).
 Standalone build-tree paths are:
 
 ```bash
-./build/demos/daedalus-cli/daedalus-cli [options] [project-directory]
-./build/demos/daedalus-settings-tui/daedalus-settings-tui
-./build/demos/daedalus-subagent/daedalus-subagent /path/to/project
-./build/demos/daedalus-manager/daedalus-manager /path/to/project
+./build/daedalus/demos/daedalus-cli/daedalus-cli [options] [project-directory]
+./build/daedalus/demos/daedalus-settings-tui/daedalus-settings-tui
+./build/daedalus/demos/daedalus-subagent/daedalus-subagent /path/to/project
+./build/daedalus/demos/daedalus-manager/daedalus-manager /path/to/project
 
 cmake -S . -B build -DDAEDALUS_DEMO_WEBUI=ON
 cmake --build build --target daedalus-webui
-./build/demos/daedalus-webui/daedalus-webui 8080 /path/to/project
+./build/daedalus/demos/daedalus-webui/daedalus-webui 8080 /path/to/project
 ```
 
-In the monorepo build tree, demo paths are under `build/daedalus/demos/`.
+The examples use the monorepo root. Standalone library builds use `build/demos/`.
 Manager and sub-agent behavior is composition in the host, not a mode flag in
 the library.
 
 The CLI demo can serve A2A:
 
 ```bash
-./build/demos/daedalus-cli/daedalus-cli --a2a-server --a2a-port 8080
+./build/daedalus/demos/daedalus-cli/daedalus-cli --a2a-server --a2a-port 8080
 ```
 
 ## Storage

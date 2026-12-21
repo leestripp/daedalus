@@ -1,14 +1,11 @@
 # Agent State Machine
 
-> **Redirect (2026-07-13):** this document has been migrated into the
-> public API header. The state enum, state table, and state flow are
-> fully documented there. This file is kept as a stub to avoid breaking
-> any external links.
->
-> **Full reference:** see `include/daedalus/types/AgentState.h` — the public
-> `daedalus::AgentState` enum and what each state means. The agent drives
-> state transitions itself via the `set_status` tool; `Verifying` is a
-> decision gate where the agent inspects build/test output and loops back
-> to `Understanding`/`Planning` on failure, and `Documenting` is used for
-> README/CHANGELOG/docs updates after verification passes. For host-facing
-> lifecycle guidance, see [`docs/embedding.md`](embedding.md).
+The public [AgentState enum](../include/daedalus/types/AgentState.h)
+defines the states and their meanings. Hosts receive transitions through
+`AgentSink::on_state_change`. State changes can reflect work such as
+planning, tool approval or compression. A turn can end in `Done`,
+`Cancelled` or `Error`.
+
+The optional verification loop is disabled by default. Hosts that enable
+it set `AgentConfig::verification_enabled`. See the
+[embedding guide](embedding.md) for lifecycle and callback details.

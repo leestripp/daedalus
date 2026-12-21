@@ -1,9 +1,8 @@
 # Crash Resilience
 
-> **Added (2026-07-16):** this document describes the §CRASH-RESILIENCE
-> feature set. Conversation history now survives abnormal termination
-> (SIGSEGV, SIGABRT, kill -9, power loss) and graceful signals (Ctrl-C,
-> Ctrl-Z) without losing the in-flight turn.
+Atomic saves and a crash mirror protect conversation history. A forced
+kill or power loss can still lose changes since the last durable save.
+The background flush interval is a target, not a persistence guarantee.
 
 This doc covers four mechanisms layered on top of `Messages`:
 
@@ -296,7 +295,7 @@ only; the normal load path drops every invalid entry — see above.)
 
 ## 6. Testing
 
-**Unit tests** (`tests/test_messages.cpp`, 73 cases / 203 assertions):
+**Unit tests** (`tests/test_messages.cpp`):
 
 - **CRASH-1** (4 cases) — atomic save / temp+rename / stale `.tmp` /
   empty-session cleanup.

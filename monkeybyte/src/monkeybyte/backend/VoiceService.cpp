@@ -7,6 +7,8 @@
 #include "monkeybyte/backend/MarkdownToHtml.h"
 #include "monkeybyte/backend/Wav.h"
 
+#include <glibmm/main.h>
+
 #include <algorithm>
 #include <utility>
 
@@ -35,6 +37,7 @@ VoiceService::VoiceService(SettingsStore& store,
 
 VoiceService::~VoiceService() {
     alive_.store(false, std::memory_order_release);
+    playback_deadline_.disconnect();
     ++speech_generation_;
     ++dictation_generation_;
     ++discovery_generation_;
@@ -196,6 +199,17 @@ void VoiceService::start_next_speech() {
                 post([this, generation, clip = std::move(clip)]() mutable {
                     if (generation != speech_generation_) return;
                     try {
+                        // A lost PipeWire drained event must not stall every later
+                        // sentence. Allow the mono clip duration plus startup slack.
+                        const auto timeout_ms = 5000ULL +
+                            1000ULL * clip.samples.size() / clip.sample_rate;
+                        playback_deadline_ = Glib::signal_timeout().connect(
+                            [this, generation] {
+                                post([this, generation] {
+                                    finish_speech(generation, "PipeWire speech playback timed out");
+                                });
+                                return false;
+                            }, timeout_ms);
                         audio_->play(clip.sample_rate, std::move(clip.samples),
                             [this, generation] {
                                 post([this, generation] { finish_speech(generation, {}); });
@@ -221,6 +235,13 @@ void VoiceService::start_next_speech() {
 void VoiceService::finish_speech(std::uint64_t generation,
                                  const std::string& error) {
     if (generation != speech_generation_ || !current_speech_) return;
+    if (!error.empty()) {
+        // Avoid logging server response bodies, credentials or spoken text.
+        Logger::instance().error(playback_deadline_.connected() ||
+            error == "PipeWire speech playback timed out"
+            ? "Speech playback failed or timed out" : "Speech synthesis or WAV decoding failed");
+    }
+    playback_deadline_.disconnect();
     if (speech_worker_.joinable()) speech_worker_.join();
     audio_->stop_playback();
 
@@ -238,6 +259,7 @@ void VoiceService::finish_speech(std::uint64_t generation,
 }
 
 void VoiceService::stop_speech() {
+    playback_deadline_.disconnect();
     ++speech_generation_;
     speech_queue_.clear();
     auto cancelled = std::move(current_speech_);
@@ -325,6 +347,7 @@ void VoiceService::toggle_dictation() {
 }
 
 void VoiceService::stop_all() {
+    playback_deadline_.disconnect();
     ++speech_generation_;
     ++dictation_generation_;
     ++discovery_generation_;

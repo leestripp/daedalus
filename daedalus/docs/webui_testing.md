@@ -40,7 +40,8 @@ those, Firefox 151+ silently ignores `--remote-debugging-port`.
 ```bash
 cmake -S . -B build -DDAEDALUS_DEMO_WEBUI=ON
 cmake --build build -j12 --target daedalus-webui
-./build/demos/daedalus-webui/daedalus-webui 8088 &    # server on 8088
+./build/daedalus/demos/daedalus-webui/daedalus-webui 8088 &    # server on 8088
+webui_pid=$!
 ```
 
 ## Start Firefox with BiDi
@@ -191,7 +192,7 @@ assert bbox is None, f"visual diff at {bbox}"
 
 ```bash
 # Stop the webui (you know its PID):
-kill <pid>
+kill "$webui_pid"
 
 # Stop the agent's Firefox instance (NEVER use pkill -f firefox!):
 pgrep -f "firefox.*--profile /tmp/fx-bidi-agent" | xargs -r kill

@@ -6,7 +6,7 @@
 Every demo here is a standalone executable that exercises `libdaedalus.a`
 through the **public** `<daedalus.h>` API only — none include internal
 headers (`LLMClient`, `SettingsManager`, `SkillManager`, etc.).
-They are exemplars: a host that wants to embed CodeMax in their own
+They are exemplars: a host that wants to embed Daedalus in their own
 application copies this layout.
 
 ---
@@ -25,6 +25,8 @@ application copies this layout.
 
 ## Build flags
 
+Run the build and launch examples from the monorepo root.
+
 ```cmake
 option(DAEDALUS_BUILD_DEMOS       "Build demo executables"  ON)
 option(DAEDALUS_DEMO_SUBAGENT     "Build sub-agent demo"    ON)
@@ -39,7 +41,7 @@ Set the ones you don't want on the cmake command line:
 # Build everything, including the webui
 cmake -S . -B build -DDAEDALUS_DEMO_WEBUI=ON
 
-# Library-only build (no demos at all)
+# Disable demos while retaining the configured hosts
 cmake -S . -B build -DDAEDALUS_BUILD_DEMOS=OFF
 ```
 
@@ -49,21 +51,21 @@ cmake -S . -B build -DDAEDALUS_BUILD_DEMOS=OFF
 
 ```bash
 # CLI — point at any project directory (defaults to .)
-./build/demos/daedalus-cli/daedalus-cli /path/to/project
+./build/daedalus/demos/daedalus-cli/daedalus-cli /path/to/project
 
 # Manager — provide a goal (default goal is the demo goal)
-./build/demos/daedalus-manager/daedalus-manager /path/to/project
+./build/daedalus/demos/daedalus-manager/daedalus-manager /path/to/project
 
 # Subagent — type a question; the parent delegates to a child
-./build/demos/daedalus-subagent/daedalus-subagent /path/to/project
+./build/daedalus/demos/daedalus-subagent/daedalus-subagent /path/to/project
 
 # Webui — open in a browser
-./build/demos/daedalus-webui/daedalus-webui 8088
+./build/daedalus/demos/daedalus-webui/daedalus-webui 8088
 # then open http://127.0.0.1:8088/
 
 # Settings TUI — edit providers / models / MCP servers / agent options
-./build/demos/daedalus-settings-tui/daedalus-settings-tui
-./build/demos/daedalus-settings-tui/daedalus-settings-tui --dump   # scriptable
+./build/daedalus/demos/daedalus-settings-tui/daedalus-settings-tui
+./build/daedalus/demos/daedalus-settings-tui/daedalus-settings-tui --dump   # scriptable
 ```
 
 ---

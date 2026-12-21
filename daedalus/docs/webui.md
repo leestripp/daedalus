@@ -14,12 +14,12 @@ cmake -S . -B build -DDAEDALUS_DEMO_WEBUI=ON
 cmake --build build --target daedalus-webui -j$(nproc)
 ```
 
-The executable is `build/demos/daedalus-webui/daedalus-webui`.
+The executable is `build/daedalus/demos/daedalus-webui/daedalus-webui`.
 
 ## Running
 
 ```bash
-./build/demos/daedalus-webui/daedalus-webui [port] [project_dir]
+./build/daedalus/demos/daedalus-webui/daedalus-webui [port] [project_dir]
 ```
 
 | Positional | Default | Purpose |
@@ -31,10 +31,10 @@ Common options:
 
 ```bash
 # Use an isolated settings store
-./build/demos/daedalus-webui/daedalus-webui 8080 . --home /tmp/daedalus-webui-home
+./build/daedalus/demos/daedalus-webui/daedalus-webui 8080 . --home /tmp/daedalus-webui-home
 
 # Auto-approve bash commands (use with caution)
-./build/demos/daedalus-webui/daedalus-webui 8080 . --auto
+./build/daedalus/demos/daedalus-webui/daedalus-webui 8080 . --auto
 ```
 
 Open `http://localhost:8080` in a browser.

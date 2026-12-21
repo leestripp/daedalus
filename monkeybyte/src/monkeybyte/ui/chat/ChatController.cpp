@@ -1018,6 +1018,9 @@ bool ChatController::steer_message(const std::string& text) {
             startup_steers_.push_back(std::move(full));
     }
     user_message_sent.emit(text);
+    // §CHIMPFLOW (2026-12-21): a dictated steer continues the same CLI
+    // turn. Resume after its echo closes the interrupted bubble.
+    narration_started.emit(++narration_serial_);
     return true;
 }
 
@@ -1065,7 +1068,7 @@ void ChatController::send_message(const std::string& text,
     }
     if (!text.empty() && (command.empty() || command == "/review")) user_message_sent.emit(text); // immediate user echo
     if (mid_turn) return;
-    turn_started.emit(++turn_serial_);
+    narration_started.emit(++narration_serial_);
     state_changed.emit(ChatState::Processing);
 
     if (turn_thread_.joinable()) turn_thread_.join();
@@ -1114,7 +1117,7 @@ void ChatController::send_message(const std::string& text,
                 if (transitioned || reason != "done") break;
                 // A queued Send starts a new reply without a new Processing
                 // transition. A steer stays part of the original reply.
-                if (!first_turn) turn_started.emit(++turn_serial_);
+                if (!first_turn) narration_started.emit(++narration_serial_);
                 first_turn = false;
                 ensure_remote(model_display);
                 if (action == "/compact") compacting.emit();

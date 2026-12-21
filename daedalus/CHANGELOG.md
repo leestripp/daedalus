@@ -1,5 +1,62 @@
 # Changelog
 
+## [1.15.13] — 2026-12-21
+
+- MonkeyByte resumes narration when a user steers an interrupted turn.
+  If PipeWire misses a completion event, the queue advances after the clip
+  duration plus five seconds. Speech failures are logged without spoken text.
+- The development launcher detects the root superbuild cache.
+- Isolate simulated speech errors from desktop logs and refresh the documentation for all three components.
+
+## [1.15.12] — 2026-12-21
+
+- Queue completed sentences during streaming. Recording, Stop and
+  workspace changes interrupt narration and discard queued speech.
+
+## [1.15.11] — 2026-12-21
+
+- Render shared workspace media, Markdown tables and copyable code blocks
+  in Agent Chat. Correct the initial layout of restored messages.
+
+## [1.15.10] — 2026-12-21
+
+- Use the available chat width for media, show video posters and keep
+  playback controls visible.
+
+## [1.15.9] — 2026-12-21
+
+- Display inline images, audio and video in chat with one shared media player.
+
+## [1.15.8] — 2026-12-18
+
+- Restore unity PipeWire stream gain for speech. Desktop agents can manage
+  vault entries subject to CLI permissions.
+
+## [1.15.6–1.15.7] — 2026-12-17
+
+- Add per-engine chat commands and conversation forks. Fix command popover
+  behavior on Wayland and stabilize streaming messages.
+
+## [1.15.3–1.15.5] — 2026-12-17
+
+- Add native compaction, including restored sessions. Fix Kimi tool completion,
+  quota refresh and prompts sent immediately after compaction.
+
+## [1.15.0–1.15.2] — 2026-12-15
+
+- Show CLI usage, cache and quota information where available. Remember
+  each CLI's approval mode independently.
+
+## [1.14.0] — 2026-12-15
+
+- Expand desktop MCP tools with workspace context, layout protection,
+  revision-aware knowledge operations and live UI access.
+
+## [1.13.0–1.13.1] — 2026-12-15
+
+- Run Agent Chat through Icarus, Codex or Kimi Code with shared desktop MCP
+  tools. Switch Kimi Code to its KAP app server for steering.
+
 ## [1.12.0] — 2026-12-14
 
 - MonkeyByte now runs native agents through a persistent Icarus child.

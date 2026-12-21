@@ -216,9 +216,13 @@ task file.
 
 ## 3. Migration recipes
 
-### 3.1 From old JSON config to SQLite
+### 3.1 Copy legacy user files into XDG directories
 
-If you have an old `config.json` or `mcp/servers.json`:
+The migration command copies recognized files from `~/.daedalus/` into
+the XDG layout. For example, `settings/settings.json` becomes
+`$XDG_CONFIG_HOME/daedalus/config.json`. This file copy does not itself
+import JSON records into the SQLite settings database. Verify the active
+providers and models separately and retain the original files.
 
 ```bash
 # 1. See what will migrate.
@@ -229,10 +233,6 @@ daedalus-cli --migrate-data-apply
 
 # 3. Verify the new layout works.
 daedalus-cli /path/to/your/project
-
-# 4. When satisfied, manually remove the old files.
-rm -rf ~/.config/daedalus/config.json
-rm -rf ~/.config/daedalus/mcp/servers.json
 ```
 
 You can override the destinations:

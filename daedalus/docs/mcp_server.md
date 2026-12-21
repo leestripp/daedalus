@@ -128,7 +128,7 @@ therefore returns in a new session.
 
 The model-facing controls are:
 
-```json
+```jsonl
 {"action": "list"}
 {"action": "disable", "name": "remote-tools"}
 {"action": "enable", "name": "remote-tools"}
@@ -154,7 +154,7 @@ A normal stdio session is:
 
 Example JSON-RPC messages on the wire:
 
-```json
+```jsonl
 {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"MCP"}}}
 ```

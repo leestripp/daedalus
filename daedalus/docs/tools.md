@@ -43,7 +43,7 @@ not required.
 | `input` | string | send | Data written to process stdin |
 | `clear_output` | boolean | No | Clear buffered output after `poll` |
 
-```json
+```jsonl
 {"command":"cmake --build build -j4","timeout":600}
 {"action":"start","command":"./build/my_server --port 8080"}
 {"action":"send","process_id":"proc-1","input":"quit\n"}

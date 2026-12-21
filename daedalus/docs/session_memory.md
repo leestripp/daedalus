@@ -48,7 +48,7 @@ same project use separate subdirectories and do not share memory.
 
 The JSON file contains:
 
-```json
+```text
 {
   "version": "1.0",
   "updated_at": "2026-07-22T04:00:00Z",

@@ -157,20 +157,21 @@ are **non-optional** — see each sub-section.
 daedalus appends a fenced JSON block containing every tool the agent
 can call — built-in tools plus any MCP tools currently loaded.
 
-```
+````
 # Tool Definitions (JSON Schema)
-```json
+```text
 [
   { "type": "function", "function": { "name": "execute_bash", ... } },
   ...
 ]
 ```
-```
+````
 
 **You don't write this.** It's generated per turn from
-`ToolHandler::get_tool_definitions()`. To control it, register /
-unregister tools in `AgentConfig::tools` (or via MCP servers); the
-JSON surfaces those bindings verbatim.
+`ToolHandler::get_tool_definitions()`. Use `Agent::register_tool()` to add a
+host tool. Set `AgentConfig::tools_disabled` to hide exact tool names and
+reject calls to them, or `AgentConfig::mcp_servers_disabled` to exclude
+entire MCP servers.
 
 ### 2.2 MCP Servers and Tools
 
@@ -436,7 +437,8 @@ Agent::initialize()
   → SkillManager.discover_all_skills()
   → SkillManager.activate(cfg.skills)
 
-Agent::run_one_turn(user_message)
+Agent::submit_user_message(user_message)
+Agent::run_one_turn()
   → SystemPromptBuilder.compose(options)
        1. system_prompt          (verbatim — your prose)
        2. system_info_note       (verbatim, only if non-empty + flag on)

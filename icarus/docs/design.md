@@ -32,8 +32,8 @@ icarus was built with four non-negotiable constraints:
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │  Shell                                                        │
-│  $ ./build/icarus [options] [directory]                        │
-│  $ ./build/icarus --a2a-agent                                  │
+│  $ icarus [options] [directory]                                │
+│  $ icarus --a2a-agent                                          │
 └────────────────────────┬────────────────────────────────────────┘
                          │
           ┌──────────────┴──────────────────┐
@@ -412,25 +412,22 @@ anything without a runtime setter can only be reported, not applied.
 ```
 CMakeLists.txt (icarus)
     │
-    ├─► daedalus (FetchContent main)
-    │       ├─► OmniNet
-    │       │       ├─► fmt
-    │       │       ├─► nlohmann_json
-    │       │       └─► sqlite_vec
-    │       └─► sqlite-vec
+    ├─► daedalus (in-tree, fetched for standalone builds)
+    │       └─► OmniNet
+    │               └─► sqlite-vec (optional, OMNINET_ENABLE_VEC)
     │
     ├─► linenoise (FetchContent pinned commit)
     └─► FTXUI (FetchContent pinned v7.0.1, for the embedded settings TUI)
 ```
 
-The settings-TUI tab sources compile straight from the fetched daedalus
-tree (`${DAEDALUS_SRC_DIR}/demos/daedalus-settings-tui/`, minus its
-`main.cpp`); the standalone demo is disabled in the daedalus build via
-`-DDAEDALUS_DEMO_SETTINGS_TUI=OFF`. `<daedalus/settings.h>` includes
-`<db/Database.h>`, so the OmniNet source dir inside the daedalus build
-tree is on the icarus include path.
+Icarus compiles the settings tabs from
+`${DAEDALUS_SRC_DIR}/demos/daedalus-settings-tui/` into the CLI, so
+`/settings` also works with `DAEDALUS_BUILD_DEMOS=OFF`. Enabling demos
+builds the separate TUI executable when its own option is enabled.
 
-icarus links OmniNet by path (`${OMNINET_BUILD_DIR}/libOmniNet.a`), not as a CMake imported target. This avoids CMake configuration issues when daedalus changes its internal dependency layout.
+Icarus links the `daedalus` CMake target. It inherits OmniNet and other
+transitive link requirements through that target. The settings headers
+also require OmniNet's `<db/Database.h>` at compile time.
 
 ---
 

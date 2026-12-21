@@ -10,7 +10,7 @@ if [[ -x ./build/monkeybyte || -f build/CMakeCache.txt ]]; then
     cmake --build build "$@"
     export GSETTINGS_SCHEMA_DIR="$PWD/build/gschemas"
     exec ./build/monkeybyte
-elif [[ -f ../build/monkeybyte/CMakeCache.txt ]]; then
+elif [[ -f ../build/CMakeCache.txt ]]; then
     # Monorepo superbuild at the repo root.
     cmake --build ../build --target monkeybyte "$@"
     export GSETTINGS_SCHEMA_DIR="$PWD/../build/gschemas"

@@ -69,7 +69,7 @@ This is not a fatal error — basic HTTP/TLS operations still work using the sys
 ```
 
 Response on success:
-```json
+```text
 {
   "status": "success",
   "status_code": 200,

@@ -357,7 +357,7 @@ Type `/` at the start of the composer to filter commands for the active CLI.
 Use Up/Down to select, Tab to complete, Enter or a click to run, and Escape
 to dismiss. Shift+Enter inserts a newline. Send recognises whole commands
 with optional trailing whitespace. Paths and unknown slash text pass through.
-The catalog lives in `workbench/ChatCommands.h`.
+The catalog lives in `workbench/include/workbench/ChatCommands.h`.
 
 | Command | Behaviour |
 | --- | --- |
@@ -583,8 +583,11 @@ arrives, even at the end of a streaming delta. Bubble close flushes only the
 unspoken remainder. Complete `tell_user` messages go straight to the same queue.
 Restored history, user messages, tool cards and status notices are not spoken.
 Recording, Stop and workspace changes interrupt playback, discard queued
-sentences and silence the rest of the interrupted reply. A new turn may speak
-again. Stop remains available while narration drains after generation ends.
+sentences and silence the rest of the interrupted reply. A new turn or a
+submitted Steer resumes narration even within the same CLI turn. If PipeWire
+fails to report completion within the clip duration plus five seconds,
+MonkeyByte reports the timeout and advances to the next sentence.
+Stop remains available while narration drains after generation ends.
 Dictation inserts text at the input cursor for review and never auto-sends.
 The microphone, record, synchronizing, and three playback-volume states use
 app-owned `mb-*-symbolic.svg` assets under `data/icons`, resolved through the

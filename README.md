@@ -38,6 +38,12 @@ ctest --test-dir build --output-on-failure    # or: -L lib | -L cli | -L app
 `-DDAEDALUS_BUILD_MONKEYBYTE=ON/OFF`; `-DDAEDALUS_BUILD_ICARUS=OFF`
 skips the CLI. Install prefix defaults to `~/.local`.
 
+OmniNet enables sqlite-vec by default. For a build that only needs the
+standard SQLite and FTS5 features, configure with
+`cmake -S . -B build -DOMNINET_ENABLE_VEC=OFF`. This applies to the shared
+OmniNet build across both hosts. CMake remembers the choice in this build
+tree. Use `-DOMNINET_ENABLE_VEC=ON` to enable it again.
+
 ## Install
 
 ```bash

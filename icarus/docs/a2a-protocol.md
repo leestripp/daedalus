@@ -70,7 +70,7 @@ which provides 7 actions:
 | `subscribe_to_task` | Subscribe to task updates (the Icarus daemon backend currently returns 501; use streaming send or polling) |
 
 Usage from the agent:
-```json
+```jsonl
 {"action":"get_agent_card"}
 {"action":"send_message","message":{"role":"user","parts":[{"text":"Hello"}]}}
 ```
@@ -82,8 +82,8 @@ server. It implements `daedalus::a2a::IA2aTaskBackend` and drives a
 `daedalus::Agent` for each incoming task.
 
 ```bash
-./build/icarus --a2a-agent
-./build/icarus --a2a-agent --a2a-port 8080
+./build/icarus/icarus --a2a-agent
+./build/icarus/icarus --a2a-agent --a2a-port 8080
 # Port 0 (default) lets the OS assign an ephemeral port; the bound URL is printed to stderr.
 ```
 
@@ -102,8 +102,8 @@ and the A2A implementation).
 
 ```bash
 cmake -S . -B build && cmake --build build -j$(nproc)
-./build/icarus --model-list                    # normal mode
-./build/icarus --a2a-agent                     # A2A agent daemon mode
+./build/icarus/icarus --model-list                    # normal mode
+./build/icarus/icarus --a2a-agent                     # A2A agent daemon mode
 ```
 
 ## Resources

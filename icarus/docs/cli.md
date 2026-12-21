@@ -100,7 +100,7 @@ Select the active model by its configured name (as listed by `--model-list`).
 --model qwen-local
 ```
 
-The model must be registered in `daedalus.db` (see [Setup](#setup)). When
+The model must be registered in `daedalus.db` (see [Setup](#10-setup)). When
 omitted, the model configured as `default_model` in settings is used.
 
 ### `--model-list`
@@ -901,8 +901,9 @@ message" heuristic.
 ```
 
 These legacy paths are kept as **read fallbacks** during the migration window.
-New writes always go to the SQLite database. The `--migrate-data` tool copies
-(old → new) without deleting the old files.
+Provider and model settings are stored in SQLite. `--migrate-data` previews
+the file mapping. `--migrate-data-apply` copies legacy files and preserves
+the originals. Verify the model list separately with `icarus --model-list`.
 
 ---
 
@@ -926,7 +927,7 @@ A2A client built into the daedalus library (`daedalus::a2a::A2aClient`).
 
 ### Tool definition
 
-```json
+```text
 {
   "type": "function",
   "function": {
@@ -961,7 +962,7 @@ A2A client built into the daedalus library (`daedalus::a2a::A2aClient`).
 
 Fetch the agent card from the A2A server.
 
-```json
+```jsonl
 { "action": "get_agent_card" }
 { "action": "get_agent_card", "a2a_url": "https://a2a.example.com" }
 ```
@@ -1006,7 +1007,7 @@ Poll the status of an existing task.
 
 List tasks, optionally filtered by `context_id` or `status`.
 
-```json
+```jsonl
 { "action": "list_tasks" }
 { "action": "list_tasks", "context_id": "ctx-1", "status": "completed" }
 ```
@@ -1052,20 +1053,20 @@ Pressing **ESC** at the prompt cancels an in-flight turn without exiting.
 - SQLite3
 - OpenSSL
 - libpng
-- uuid
+- uuid, libjpeg and poppler-cpp
 
-### Build
+### Build from the monorepo root
 
 ```bash
 cmake -S . -B build
 cmake --build build -j$(nproc)
-./build/icarus --version
+./build/icarus/icarus --version
 ```
 
 ### Install
 
 ```bash
-cmake --build build --target install   # installs to ~/.local/bin/
+cmake --install build --prefix "$HOME/.local"   # all enabled components
 ```
 
 ### First-run model configuration
@@ -1078,7 +1079,7 @@ easiest way to add one is inside icarus itself — open the settings TUI:
               # Models tab: name, provider, model id, temperature, context
 ```
 
-or non-interactively:
+Alternatively, enter these commands at the native REPL prompt.
 
 ```
 > /provider-add Strata http://localhost:8080 <api-key>
@@ -1097,7 +1098,4 @@ icarus --migrate-data-apply
 # Verify the new locations
 ls ~/.local/share/daedalus/
 ls ~/.config/daedalus/
-
-# Remove the legacy directory manually
-rm -rf ~/.daedalus
 ```

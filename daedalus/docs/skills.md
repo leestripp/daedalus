@@ -210,7 +210,7 @@ daedalus ships with a memory-leak skill that uses Valgrind:
 ```
 
 SKILL.md example:
-```markdown
+````markdown
 ---
 name: memory-leak
 description: "Detects memory leaks in C/C++ and other binaries using Valgrind Memcheck"
@@ -240,7 +240,7 @@ if [ $? -ne 0 ] ; then
     cat valgrind.log
 fi
 ```
-```
+````
 
 ---
 
@@ -260,7 +260,7 @@ cpp-code-review/
 
 ### SKILL.md
 
-```markdown
+````markdown
 ---
 name: cpp-code-review
 description: "Reviews C++ code for memory leaks, undefined behavior, and concurrency issues"
@@ -299,7 +299,7 @@ This skill performs comprehensive code reviews for C++ codebases.
 Use the provided scripts:
 
 ```bash
-./scripts/run_static_analysis.sh <source_file>
+./scripts/run_static_analysis.sh src/main.cpp
 ```
 
 ## Output Format
@@ -308,7 +308,7 @@ Generate reports in markdown format with:
 - Severity levels (Critical, Warning, Info)
 - Line references
 - Suggested fixes
-```
+````
 
 ---
 

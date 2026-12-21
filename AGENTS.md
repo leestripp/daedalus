@@ -296,7 +296,7 @@ sudo apt install -y cppcheck
 ```
 
 `libcurl4-openssl-dev` and `libsqlite3-dev` are pulled in as transitive OmniNet
-requirements. OmniNet, nlohmann_json (optional), sqlite-vec, doctest, and FTXUI
+requirements. OmniNet, nlohmann_json (optional), sqlite-vec (when enabled), doctest, and FTXUI
 (for the `daedalus-settings-tui` demo) are downloaded automatically by CMake
 into `build/_deps/` on first build.
 
@@ -412,7 +412,7 @@ the available `daedalus_cppcheck`, `icarus_cppcheck`, and
 | `DAEDALUS_DEMO_SETTINGS_TUI` | ON | `demos/daedalus-settings-tui/` |
 
 ```bash
-cmake -S daedalus -B build -DDAEDALUS_DEMO_WEBUI=ON
+cmake -S . -B build -DDAEDALUS_DEMO_WEBUI=ON
 ```
 
 ### Code style guidelines
@@ -622,7 +622,7 @@ See `Readme.md` §Security for the full access-by-operation matrix.
 | Network tools | `docs/network-tools.md` |
 | Skills | `docs/skills.md` |
 | Testing strategy | `docs/testing.md` |
-| State machine | `docs/agent_state_machine.md` (redirects to `include/daedalus/Agent.h`) |
+| State machine | `docs/agent_state_machine.md` (links to `include/daedalus/types/AgentState.h`) |
 | A2A protocol | `docs/a2a.md` |
 
 ### Quick checklist before submitting changes
@@ -719,7 +719,7 @@ build this monorepo from its `main` branch with daedalus demos/tests
 disabled; in the monorepo superbuild it links the existing in-tree
 `daedalus` target. daedalus itself fetches **OmniNet**,
 which provides the HTTP and SSE client used by daedalus's A2A implementation
-(and pulls in fmt, nlohmann_json, sqlite-vec). **linenoise** (a single-file
+(and pulls in fmt, nlohmann_json, and optionally sqlite-vec). **linenoise** (a single-file
 line editing library, pinned to commit `a473823`) is fetched and built as a
 static C library. **FTXUI** (pinned to `v7.0.1`) is fetched for the embedded
 settings TUI: the tab sources from daedalus's
@@ -835,7 +835,7 @@ or `cmake --install build --prefix ...`.
 ```bash
 cmake -S . -B build
 cmake --build build -j$(nproc)
-./build/icarus --version
+./build/icarus/icarus --version
 ```
 
 #### Versioning
@@ -1216,7 +1216,7 @@ initialization when that optional overlay exists.
    ```bash
    cmake -S . -B build
    cmake --build build -j$(nproc)
-   ./build/icarus --version
+   ./build/icarus/icarus --version
    ```
 5. **Run cppcheck** if available:
    ```bash
@@ -1327,33 +1327,20 @@ center → Chat panel docked right → Status Bar at the bottom.
 
 ### Build, run, test
 
+Run from the monorepo root. The superbuild defaults to Release.
+
 ```bash
-# §Monorepo (2026-09-24): PREFERRED — build everything from the repo root:
-#   (cd .. && cmake -S . -B build && cmake --build build -j$(nproc))
-# One ./build for library + hosts. The standalone build below still works
-# (dual-mode) but creates a per-component build/ you must clean up yourself.
-# (run.sh auto-detects both build trees; superbuild binaries land in
-# build/icarus/ and build/monkeybyte/).
-cmake -B build -G Ninja        # configure (standalone: sibling workbench sources)
-cmake --build build            # build app + unit_tests
-./run.sh                       # rebuild + run with local GSettings schema
-cd build && ctest --output-on-failure   # run the test suite
-./build/unit_tests             # run the test binary directly
-cmake --build build --target monkeybyte_cppcheck   # static analysis (if cppcheck installed)
+cmake -S . -B build
+cmake --build build -j"$(nproc)"
+./monkeybyte/run.sh
+ctest --test-dir build -L app --output-on-failure
+./build/monkeybyte/unit_tests
+cmake --build build --target monkeybyte_cppcheck   # if cppcheck is installed
 ```
 
-Notes:
-- Default build type is `Debug`.
-- The GSettings schema is compiled into `build/gschemas` (no system
-  install); `run.sh` exports `GSETTINGS_SCHEMA_DIR` so the app finds it.
-  Running `./build/monkeybyte` directly without that env var aborts with
-  `Settings schema 'io.github.monkeybyte.*' is not installed`.
-- `data/` (gschema XML + `theme/dark.css`, `theme/light.css`) is copied
-  next to the binary at build time.
-- ctest registers the project's own `unit_tests` suite. The current
-  superbuild registers 116 tests total across daedalus, icarus, and
-  monkeybyte; use `ctest --test-dir build -N` for the live list instead of
-  relying on a hard-coded count.
+The launcher sets `GSETTINGS_SCHEMA_DIR` to `build/gschemas` and runs
+`build/monkeybyte/monkeybyte`. The build copies the application data
+alongside the executable. List configured tests with `ctest --test-dir build -N`.
 
 ### Code organization
 
@@ -1721,9 +1708,13 @@ re-configure (`CONFIGURE_DEPENDS`).
   `pw_thread_loop_stop()` (stop joins the thread). Playback completion means
   the `drained` event, not merely that samples were queued. Re-arm one-shot
   completion latches on every start.
-- Normalise every playback utterance to 0.12 RMS, with at most 4x gain and
-  a 0.98 peak limit (`normalise_playback_samples`). Do not replace this with
-  peak-only normalisation: perceived voice loudness tracks RMS more closely.
+- ChimpFlow normalizes speech. Keep samples unchanged at unity gain and
+  apply the user's playback gain once. Preserve PipeWire channel levels,
+  mute and device volume. See [voice and audio](monkeybyte/docs/design.md#7-voice-and-audio).
+- §CHIMPFLOW (2026-12-21) Recording, Stop and workspace changes cancel
+  playback and queued speech. A new turn or accepted Steer resumes narration.
+  Keep the clip-duration-plus-five-second timeout and generation checks so
+  a missing or stale drain cannot block or truncate the next sentence.
 - VoiceService public methods and widget callbacks stay on the UI thread;
   curl runs on `std::jthread` workers and returns through `Glib::Dispatcher`.
   Generation counters suppress stale completions. Contain exceptions per
@@ -1733,7 +1724,8 @@ re-configure (`CONFIGURE_DEPENDS`).
   only—never auto-send. History restoration must not trigger read-aloud.
   Normal deltas use SpeechStream; complete `tell_user` bubbles need their own
   direct `speak()` call (the separate-handler omission caused silent first
-  messages). Bubble close flushes only the segmenter's unspoken remainder.
+  messages). Queue a completed sentence immediately, even at the end of
+  a delta. Bubble close flushes only the segmenter's unspoken remainder.
 
 
 - Desktop tools are served by MonkeyByte. Icarus, Codex and Kimi Code
@@ -1757,7 +1749,7 @@ re-configure (`CONFIGURE_DEPENDS`).
   tool-call batch. Never inject inside the per-tool loop or between a
   multi-call assistant and all of its results. The worker's final drain check
   includes `pending_steer_count()`; cancel/error clears uninjected steers.
-- Use `workbench/ChatCommands.h` for the desktop command list. Keep unrecognised
+- Use `workbench/include/workbench/ChatCommands.h` for the desktop command list. Keep unrecognised
   slash-prefixed text unchanged. Preserve the app-server/KAP transports and
   Steer. Queue commands in order between prompts. Hide and reject `/review` on
   Kimi. `/compact` invokes the selected CLI's native compaction

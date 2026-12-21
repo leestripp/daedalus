@@ -11,7 +11,7 @@ Both hosts also support Codex directly (`icarus --engine codex`). See the
 ## Features
 
 - **Interactive CLI mode** — conversational coding agent with persistent context
-- **Rich in-session commands** — 31 slash commands for models, providers, skills, tools, todos, settings, history, and more (see `docs/cli.md`)
+- **Rich in-session commands** — Slash commands for models, providers, skills, tools, todos, settings, history, and more (see `docs/cli.md`)
 - **A2A Agent Mode** — run as an HTTP server spoken to by an IDE or another A2A client
 - **A2A Client Tool** — the running agent can call remote A2A agents as tools
 - **MCP Support** — connects to MCP servers for tool access
@@ -55,17 +55,15 @@ Note: `libpoppler-cpp-dev` is required at configure time
 `read_pdf` tool lives inside the library, and icarus also links poppler-cpp
 directly.
 
-The daedalus library itself (plus linenoise and FTXUI) is fetched
-automatically by CMake FetchContent from its `main` branch - no manual step
-needed.
+The superbuild links the Daedalus sources in this checkout. Standalone
+Icarus fetches the monorepo from `main`. CMake fetches pinned versions of
+linenoise and FTXUI.
 
 ### 2. Build
 
+Run from the monorepo root.
+
 ```bash
-# §Monorepo (2026-09-24): PREFERRED — build everything from the repo root:
-#   (cd .. && cmake -S . -B build && cmake --build build -j$(nproc))
-# One ./build for library + hosts. The standalone build below still works
-# (dual-mode) but creates a per-component build/ you must clean up yourself.
 cmake -S . -B build
 cmake --build build -j$(nproc)
 ```
@@ -73,7 +71,7 @@ cmake --build build -j$(nproc)
 ### 3. Install to `~/.local/bin/`
 
 ```bash
-cmake --build build --target install
+cmake --install build --prefix "$HOME/.local"   # all enabled components
 ```
 
 ### 4. Verify
@@ -102,10 +100,12 @@ icarus [options] [target_path]
 
 | Option | Description |
 |---|---|
-| `--model <name>` | Select a configured model (see `--model-list`) |
+| `--engine icarus` or `--engine codex` | Choose the native REPL (default) or Codex |
+| `--resume <id>` | Reopen a Codex thread with `--engine codex` |
+| `--model <name>` | Select a model for the active engine (see `--model-list`) |
 | `--model-list` | List configured models and exit |
 | `--discover-models <name>` | Query the provider's `/v1/models` endpoint and exit |
-| `--auto` | Auto-approve all tool calls without asking |
+| `--auto` | Enable automatic approval for eligible commands |
 | `--no-memory` | Disable persistent conversation memory |
 | `--clear-memory` | Clear all session memory and exit |
 | `--home <path>` | Override the daedalus home directory |

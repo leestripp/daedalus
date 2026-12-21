@@ -51,7 +51,7 @@ still access local data independently. Choose permissions accordingly.
 
 ## Requirements
 
-- CMake ≥ 3.28, Ninja, a C++23 compiler
+- CMake ≥ 3.28, Ninja or Make, a C++23 compiler
 - gtkmm-4.0, gtksourceview-5, webkitgtk-6.0, vte-2.91-gtk4, md4c,
   libcurl, libxml2, sqlite3, nlohmann_json ≥ 3.11, libpipewire-0.3
 - Network access on first configure (fetches OmniNet)
@@ -65,15 +65,12 @@ cmake --build build
 ./monkeybyte/run.sh
 ```
 
-> **Note:** running `./build/monkeybyte` directly aborts with
-> `Settings schema 'io.github.monkeybyte.*' is not installed` — the
-> GSettings schemas are compiled into `build/gschemas` but not installed.
-> `run.sh` exports `GSETTINGS_SCHEMA_DIR` so the app finds them. To run
-> the binary yourself:
->
-> ```bash
-> GSETTINGS_SCHEMA_DIR=$PWD/build/gschemas ./build/monkeybyte
-> ```
+The launcher rebuilds MonkeyByte and sets the local GSettings schema path.
+To start the superbuild executable directly from the repository root, use
+
+```bash
+GSETTINGS_SCHEMA_DIR="$PWD/build/gschemas" ./build/monkeybyte/monkeybyte
+```
 
 ## Install (no sudo required)
 
@@ -82,7 +79,7 @@ cmake --build build
 ./install.sh /some/dir  # or a custom prefix you can write to
 ```
 
-This installs the binary to `bin/`, themes to `share/monkeybyte/data/`,
+The root installer builds and installs all enabled components. For MonkeyByte it installs the binary to `bin/`, themes to `share/monkeybyte/data/`,
 the compiled GSettings schema to `share/glib-2.0/schemas/`, a
 freedesktop entry to `share/applications/monkeybyte.desktop`, and the
 monkey-head icon (`resources/monkeybyte.svg`) to
@@ -137,6 +134,19 @@ is spoken when the bubble closes. `tell_user` messages are included. Speech
 stays FIFO, and restored history, user messages, tool cards, and status
 notices are not spoken.
 
+Starting a recording, pressing **Stop**, or switching workspaces clears
+queued speech and silences the interrupted reply. A new turn or a submitted
+**Steer** resumes narration. Recording alone leaves the old reply silent.
+The speaker control sets the volume for narration and voice previews.
+
+If dictation works but narration is silent, check **read-aloud**, the speaker
+volume and **Preview Voice** separately. A working microphone only confirms
+the input path. If PipeWire misses playback completion, MonkeyByte reports
+a timeout five seconds beyond the clip duration and tries the next sentence.
+Check `$XDG_DATA_HOME/monkeybyte/monkeybyte.log` (normally
+`~/.local/share/monkeybyte/monkeybyte.log`) for synthesis, decoding or
+playback failures. See [Voice and audio](docs/design.md#7-voice-and-audio).
+
 ## Multiple instances
 
 MonkeyByte is a non-unique GApplication: you can run as many instances as
@@ -160,28 +170,29 @@ is not supported (they would share its `.daedalus/` agent state).
 ## Chat agent
 
 Dictate or type a message. Enter sends and Shift+Enter inserts a newline.
-MonkeyByte forwards slash-prefixed text to the selected CLI as ordinary input.
+Type `/` to see commands for the active CLI. Use `/help`, `/status`, `/model`,
+`/skills`, `/compact` or `/fork` with any engine. Icarus and Codex also support
+`/review`. Send recognizes complete commands and passes paths and unknown
+slash-prefixed text through as ordinary input.
 Steer guides an active Icarus, Codex or Kimi Code turn. Send queues a follow-up.
 Kimi applies corrections at the next safe point and may start a continuation.
 Its local server starts without opening a browser. Use Kimi Code 2.10.1
 or a compatible version with KAP 1.x.
 
-The following features describe Icarus sessions. Codex and Kimi Code each control
-their own history, permissions and tools.
+Each CLI manages its own history, permissions and tools.
 
 - **Keep typing while it works** — the input is never disabled. Messages
   sent mid-turn with **Send** are queued (FIFO) and run when the current
   turn finishes. To steer an active task, type the guidance and click
   **Steer** (above Send). It lights up immediately on Send and stays active
-  through startup, thinking, tool calls and validation. Guidance is injected
-  after the current complete tool-call batch, before the next model request.
+  through startup, thinking, tool calls and validation. Icarus applies guidance
+  after the current tool-call batch, before the next model request.
   If the turn ends first, the text stays in the composer so it can be sent
   normally. Stop interrupts the current turn and clears queued work;
   cancelled turns never leak stale messages into the next one.
 - **Session continuity** — the conversation persists across restarts
-  (per workspace). On startup the transcript you see is the agent's own
-  restored history, so what you read is exactly what the model sees —
-  even after context compression has rewritten the middle of it. The
+  (per workspace). On startup MonkeyByte restores the history supplied
+  by the selected CLI. Compaction can summarize older messages. The
   transcript is virtualized for long sessions; scrolling up pauses automatic
   following, and **Jump to latest** returns to the newest activity.
 - **Live feedback** — streamed replies, per-tool progress cards with live

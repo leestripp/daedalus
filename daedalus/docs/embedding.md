@@ -224,7 +224,7 @@ void on_assistant_delta(std::string_view text) noexcept override;
 - **DO NOT** parse tool calls from this — use `on_tool_call` instead
 
 **Example SSE events from webui:**
-```json
+```jsonl
 {"event":"assistant_delta","data":"Hello"}
 {"event":"assistant_delta","data":"!"}
 {"event":"assistant_delta","data":" Let me find that"}
@@ -337,7 +337,7 @@ void on_tool_progress(std::string_view name,
 **Called when:** A long-running tool emits progress updates (between call and result).
 
 **Data:**
-```json
+```text
 {
   "stage": "starting" | "executing" | "output" | "finalizing" | "done",
   "percent": 0-100,           // optional, for progress bars
@@ -899,11 +899,8 @@ daedalus::AgentConfig cfg_b;
 cfg_b.project_root = "/work/myproject";
 cfg_b.agent_name   = "bob";     // uses /work/myproject/.daedalus/daedalus-bob/
 
-// Each Agent's `messages.json` is fully isolated. Two agents can
-// run in parallel threads, fork/clone
-// (cp -r .daedalus/daedalus-bob .daedalus/daedalus-clone), or get
-// cleanly deleted (rm -rf .daedalus/daedalus-bob/) without touching
-// the other.
+// Distinct agent names give each instance its own messages.json.
+// Leave runtime state under .daedalus/ under the library's control.
 daedalus::Agent agent_a(std::move(cfg_a), sink_a);
 daedalus::Agent agent_b(std::move(cfg_b), sink_b);
 ```

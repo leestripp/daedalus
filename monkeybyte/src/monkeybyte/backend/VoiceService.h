@@ -113,6 +113,7 @@ private:
     std::deque<SpeechRequest> speech_queue_;
     std::optional<SpeechRequest> current_speech_;
     bool speech_active_ = false;
+    sigc::connection playback_deadline_;
     std::uint64_t speech_generation_ = 0;
     std::uint64_t dictation_generation_ = 0;
     std::uint64_t discovery_generation_ = 0;

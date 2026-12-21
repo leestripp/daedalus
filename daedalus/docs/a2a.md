@@ -99,7 +99,7 @@ The A2A data model is defined by the normative Protocol Buffer specification. Th
 
 A `Part` is a discriminated union. The `kind` field identifies the variant.
 
-```json
+```jsonl
 {"kind": "text", "text": "Hello", "metadata": {}}
 {"kind": "file", "file": {"name": "x.png", "mimeType": "image/png", "bytes": "...base64..."}}
 {"kind": "data", "data": {"foo": 1}}
@@ -151,7 +151,7 @@ JSON values are lowercase/kebab-case:
 
 Streaming endpoints return Server-Sent Events. Each `data:` line contains exactly one `StreamResponse` object with one of the following fields:
 
-```json
+```text
 {"task": {...}}
 {"message": {...}}
 {"statusUpdate": {"taskId": "...", "contextId": "...", "status": {...}}}
@@ -242,13 +242,13 @@ The server handles HTTP routing, JSON serialization, and SSE framing. Streaming 
 The CLI demo can also run as an A2A server. It creates a fresh `daedalus::Agent` for each task using the same configuration and tool set as the interactive REPL:
 
 ```bash
-./build/demos/daedalus-cli/daedalus-cli --a2a-server --a2a-port 8080
+./build/daedalus/demos/daedalus-cli/daedalus-cli --a2a-server --a2a-port 8080
 ```
 
 Then talk to it from another shell:
 
 ```bash
-./build/demos/daedalus-cli/daedalus-cli --a2a-url http://127.0.0.1:8080
+./build/daedalus/demos/daedalus-cli/daedalus-cli --a2a-url http://127.0.0.1:8080
 /a2a-card
 /a2a-send "hello"
 /a2a-stream "hello"

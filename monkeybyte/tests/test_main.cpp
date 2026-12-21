@@ -734,9 +734,9 @@ public:
     std::function<void()> drained;
 };
 
-bool pump_voice_until(const std::function<bool()>& predicate) {
+bool pump_voice_until(const std::function<bool()>& predicate, int attempts = 3000) {
     auto context = Glib::MainContext::get_default();
-    for (int i = 0; i < 3000; ++i) {
+    for (int i = 0; i < attempts; ++i) {
         if (predicate()) return true;
         while (context->iteration(false)) {
         }
@@ -982,6 +982,20 @@ void test_chimpflow_voice_service() {
     service.stop_all();
     check(cancelled_preview && cancelled_error.find("cancelled") != std::string::npos,
           "cancelling preview completes its callback and clears UI busy state");
+
+    const int before_timeout = audio->play_calls;
+    service.speak("Missing drain.");
+    service.speak("Next sentence.");
+    check(pump_voice_until([&] { return audio->play_calls == before_timeout + 1; }),
+          "first sentence starts playback");
+    auto stale_drain = audio->drained;
+    check(pump_voice_until([&] { return audio->play_calls == before_timeout + 2; }, 8000)
+              && last_error.find("timed out") != std::string::npos,
+          "missing drain reports an error and advances narration");
+    if (stale_drain) stale_drain();
+    while (Glib::MainContext::get_default()->iteration(false)) {}
+    check(service.speech_active(), "late drain cannot finish the following sentence");
+    service.stop_all();
 
     for (const std::string action : {"record", "stop", "workspace"}) {
         const int started = audio->play_calls;
@@ -2744,6 +2758,17 @@ static void test_vault_broker() {
 }
 
 int main() {
+    // §CHIMPFLOW (2026-12-21) Deliberate synthesis and playback failures
+    // must never appear in the running desktop's diagnostic log.
+    char* data_home = g_dir_make_tmp("monkeybyte-unit-XXXXXX", nullptr);
+    if (!data_home) return EXIT_FAILURE;
+    const fs::path test_data(data_home);
+    g_free(data_home);
+    if (setenv("XDG_DATA_HOME", test_data.c_str(), 1) != 0) {
+        fs::remove(test_data);
+        return EXIT_FAILURE;
+    }
+
     // giomm object wrapping (FileKind content-type queries) needs glibmm
     // initialized; in the app Gtk::Application does this for us.
     Glib::init();
@@ -2763,6 +2788,8 @@ int main() {
     test_speech_stream();
     test_audio_playback_volume();
     test_chimpflow_voice_service();
+    check(fs::exists(test_data / "monkeybyte" / "monkeybyte.log"),
+          "voice failures are logged in the isolated test directory");
     test_settings_store();
     test_mcp_bridge();
     test_mcp_json_import();
@@ -2789,6 +2816,7 @@ int main() {
     test_bundled_voice_icons();
     test_activity_bar_theme_borders();
     test_scroll_pin_kinetic_cancel();
+    fs::remove_all(test_data);
 
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n"
                                 : "\n" + std::to_string(failures) + " FAILURES\n");

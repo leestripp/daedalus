@@ -643,9 +643,9 @@ void AgentPanel::build_input() {
 
 // ── controller wiring ───────────────────────────────────────────────
 void AgentPanel::wire_controller() {
-    // A turn-start notification may already be queued on GTK when the
-    // microphone or Stop is pressed. Only a newer turn may resume speech.
-    marshal<std::uint64_t>(controller_->turn_started, [this](std::uint64_t serial) {
+    // A narration notification may already be queued on GTK when the
+    // microphone or Stop is pressed. Only a newer turn or accepted steer may resume speech.
+    marshal<std::uint64_t>(controller_->narration_started, [this](std::uint64_t serial) {
         narration_interrupted_ = serial <= muted_through_;
     });
 
@@ -1248,7 +1248,7 @@ void AgentPanel::add_info_bubble(const std::string& text) {
 
 void AgentPanel::interrupt_narration() {
     narration_interrupted_ = true;
-    if (controller_) muted_through_ = controller_->turn_serial();
+    if (controller_) muted_through_ = controller_->narration_serial();
     speech_stream_.clear();
 }
 

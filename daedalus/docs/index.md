@@ -27,7 +27,7 @@ embedding `libdaedalus.a` and for core contributors.
 | [`how_compress_works.md`](how_compress_works.md) | **Core contributors** | Context compression thresholds and scheduling, safe split-point rules, tool-call-pair integrity. |
 | [`crash_resilience.md`](crash_resilience.md) | **Host developers / users** | Atomic save, write-through auto-flush, async-signal-safe crash handler, drop-last-message recovery. Explains `messages.json`, `messages.json.crash`, and the SIGSEGV/SIGABRT/SIGFPE/SIGILL handler. |
 | [`library_design.md`](library_design.md) | **Core contributors** | Permanent invariants for `libdaedalus.a`: the no-stdio rule, async-signal-safety, output channels the library may use. |
-| [`agent_state_machine.md`](agent_state_machine.md) | **Core contributors** | Redirect stub — state enum + table now in `Agent.h` / `Agent.md §3.4`. |
+| [`agent_state_machine.md`](agent_state_machine.md) | **Core contributors** | Agent states, lifecycle and the public `types/AgentState.h` enum. |
 | [`session_memory.md`](session_memory.md) | **Host developers** | Long-term session memory: what is stored, where it lives (per-project JSON + SQLite mirror), and how tools interact with it. |
 
 ## Tool Reference
@@ -42,15 +42,17 @@ embedding `libdaedalus.a` and for core contributors.
 
 | File | Audience | Description |
 |------|----------|-------------|
+| [`vault.md`](vault.md) | **Host developers** | Shared secrets vault, key storage and access controls. |
 | [`storage.md`](storage.md) | **Host developers / users** | Two-tier rule (XDG user vs project-per-agent), all env vars, migration recipes for laptop / systemd / Podman / Docker / nix, FAQ. Source of truth if other docs conflict. |
 | [`settings.md`](settings.md) | **Host developers** | SQLite-backed `SettingsStore`: provider/model config, agent limits, web-search failover, MCP registry, schema migration, and explicit Icarus legacy migration. |
-| [`provider-plugins.md`](provider-plugins.md) | **Host developers** | Provider plugin system: `ProviderPlugin` hook contract, registry, built-ins (MiniMax, Moonshot, LM Studio), writing custom plugins. |
+| [`provider-plugins.md`](provider-plugins.md) | **Host developers** | Provider plugin system: `ProviderPlugin` hook contract, registry, built-ins (OpenAI, OpenAI-compatible, MiniMax, Moonshot, LM Studio and Strata), writing custom plugins. |
 | [`settings-tui.md`](settings-tui.md) | **Host developers / users** | `demos/daedalus-settings-tui` reference: FTXUI settings editor for the `SettingsStore` — build, flags, tabs, key bindings, `--dump` mode. |
 
 ## Integrations
 
 | File | Audience | Description |
 |------|----------|-------------|
+| [`codex-app-server.md`](codex-app-server.md) | **Host developers / users** | Codex CLI setup, permissions and session transport in Icarus and MonkeyByte. |
 | [`a2a.md`](a2a.md) | **Host developers** | A2A (Agent2Agent Protocol) client and server: discovery, REST endpoints, canonical data model, compliance notes. |
 | [`mcp_server.md`](mcp_server.md) | **Host developers** | MCP via `SettingsStore` plus `servers.json` fallback: stdio/streamable HTTP, direct `mcp__<server>__<tool>` definitions, runtime controls, diagnostics, and schema limits. |
 | [`network-tools.md`](network-tools.md) | **Host developers** | OmniNet-backed HTTP/DNS/TCP/TLS/WebSocket tools available to the agent. |
@@ -62,7 +64,7 @@ embedding `libdaedalus.a` and for core contributors.
 |------|----------|-------------|
 | [`webui.md`](webui.md) | **Host developers / users** | `demos/daedalus-webui` reference: build, run, REST endpoints, SSE stream, and the Settings page (providers, models, discovery, general, MCP). |
 | [`webui_testing.md`](webui_testing.md) | **Core contributors** | Firefox BiDi end-to-end testing recipe for the browser-based webui demo. |
-| [`testing.md`](testing.md) | **Core contributors** | Unit/regression tests (`tests/test_*.cpp`, ctest) and external integration tests (`/workspace/Testing/test_*/`, real LLM). How to run, how to add, what each layer verifies. |
+| [`testing.md`](testing.md) | **Core contributors** | CTest suites, opt-in live model tests, and adding regression cases. |
 
 ## Legacy (deleted or superseded)
 
