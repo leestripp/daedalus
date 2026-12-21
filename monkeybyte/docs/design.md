@@ -216,6 +216,54 @@ adjustment first so `Gtk::ListView` does not measure its way across thousands
 of rows. Read-only `chat.state` control polls use a GTK-published cached
 snapshot and never inspect widgets from an HTTP worker.
 
+### Agent Chat media
+
+To show an image, audio clip or video, use local Markdown in the assistant
+reply or call the session MCP tool `show_media`. It accepts a required `path`
+and optional `title` and `caption`. The tool can be disabled in Settings.
+For example, a reply can contain these links on separate lines.
+
+```markdown
+![Finished render](output/render.png)
+[Narration](output/voice.wav)
+[Video](output/scene.webm)
+```
+
+The renderer resolves paths against the conversation workspace. It also accepts
+the Codex generated_images folder and MonkeyByte's workspace-specific media
+cache. Remote links, literal code examples, missing files and unsupported formats
+remain text. The renderer checks canonical paths, file sizes and signatures.
+Image previews accept PNG, JPEG, GIF and WebP with a compatible loader, up to
+24 MiB and 48 million pixels. Audio and video files can be up to 512 MiB.
+Playback depends on the system GTK media backend and codecs.
+
+One player serves the transcript. Press Play to start a clip. Selecting another
+pauses and clears the previous source and leaves a still in the bound video row.
+Recycling the row or clearing the workspace stops playback. ChimpFlow speech
+remains independent. The command-line drivers never own GTK widgets.
+
+Codex completion events can supply generated images, MCP content, dynamic tool
+output and function results. Settings → Agent → Show images Codex inspects
+also enables intermediate image views. The default is off. Files referenced only
+by opaque IDs cannot be previewed without a local source. The session worker
+caches supported base64 payloads by hash under
+`$XDG_CACHE_HOME/monkeybyte/chat-media/<workspace-hash>/` with a 16 MiB encoded
+limit per payload and a 128 MiB per-workspace budget. A full cache refuses new
+payloads. Each message presents up to eight media references. Repeated paths
+within a turn use the caption instead of another preview.
+
+History uses the same projection as completed replies. Codex can replay
+retained media items and completed MonkeyByte show_media calls. Icarus and
+Kimi restore message text, so include the tool's returned `historyMarkdown`
+in the final reply for replay. Files must still be available.
+Codex plan snapshots and agent activity update one card per plan or agent.
+MCP app UI descriptors refer to a separate interactive resource and require
+a sandboxed app host. Experimental realtime audio uses a separate session
+and audio chunks. Neither is treated as an inline file or executed by the
+preview renderer.
+
+### Session lifecycle
+
 The Icarus session is rebuilt when relevant provider/model, MCP, prompt,
 skill, tool policy, or validation settings change. The worker → verifier
 supervisor is controlled by **Settings → Agent → Validation step** (default off),

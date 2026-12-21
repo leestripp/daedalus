@@ -2413,6 +2413,63 @@ void test_tool_result_policy() {
           "tool cards: unknown process completion cannot target another call");
 }
 
+void test_chat_media() {
+    namespace media = monkeybyte::media;
+    using nlohmann::json;
+    const auto dir = make_temp_dir("chat_media");
+    const auto root = dir / "project";
+    fs::create_directories(root);
+    const auto image = root / "a (1).png";
+    std::ofstream(image) << "\x89PNG\r\n\x1a\n" "signature";
+    fs::copy_file(image,dir / "outside.png");
+    fs::create_symlink(dir / "outside.png",root / "escape.png");
+    std::ofstream(root / "fake.mp4") << "not a video at all";
+    check(!media::resolve(root,"escape.png") && !media::resolve(root,"../outside.png") &&
+          !media::resolve(root,"fake.mp4") && !media::resolve(root,"https://invalid/image.png"),
+          "media rejects symlink escapes, traversal, forged types and remote URLs");
+    media::Seen seen;
+    auto refs = media::references(root,
+        "`![skip](a (1).png)`\n```md\n![skip](a (1).png)\n```\n"
+        "![first](a%20%281%29.png)\n[second](a (1).png)",seen);
+    check(refs.size() == 2 && refs[0].caption == "first" && !refs[0].duplicate &&
+          refs[1].duplicate, "media parses balanced local links outside code and deduplicates");
+    json args = {{"path",image.string()},{"title","Demo"},{"caption","Preview"}};
+    const auto display = media::presentation(root,args);
+    check(display.starts_with("![Demo — Preview]") && media::completed(root,
+          {{"type","mcpToolCall"},{"server","monkeybyte"},{"tool","show_media"},
+           {"status","completed"},{"arguments",args}},false) == display,
+          "show_media restores the original caption from successful calls");
+    json viewed = {{"type","imageView"},{"path",image.string()}};
+    check(media::completed(root,viewed,false).empty() && !media::completed(root,viewed,true).empty(),
+          "intermediate views require opt-in");
+    json generated = {{"type","imageGeneration"},{"savedPath",image.string()},{"result","invalid"}};
+    auto saved = media::completed(root,generated,false);
+    check(saved.starts_with("![Generated image]"), "generation uses saved path first");
+    generated["status"] = "failed";
+    check(media::completed(root,generated,false).empty(),"failed generation produces no preview");
+    const std::string encoded = "iVBORw0KGgpzaWduYXR1cmU=";
+    json mcp = {{"type","mcpToolCall"},{"result",{{"content",json::array({
+        {{"type","image"},{"mimeType","image/png"},{"data",encoded}}})}}}};
+    json output = {{"type","functionCallOutput"},{"output",json::array({
+        {{"type","input_image"},{"image_url","data:image/png;base64,"+encoded}}})}};
+    auto cached = media::completed(root,mcp,false);
+    check(cached.starts_with("![Image]") && cached == media::completed(root,output,false)
+          && cached.find(encoded) == std::string::npos,
+          "MCP and function images share a cache path without leaking encoded content");
+    monkeybyte::ConversationModel model;
+    model.set_workspace(root);
+    model.append_assistant_delta(saved);
+    check(model.item_at(0)->previews.empty(),"streaming avoids repeated decodes");
+    model.finalize_active_assistant();
+    model.append_assistant(display);
+    check(model.item_at(0)->previews.size() == 1 && model.item_at(1)->previews.at(0).duplicate,
+          "native and Markdown references share a turn");
+    model.replace_history(std::vector<workbench::HistoryEntry>{
+        {"assistant",display,{},{}},{"user","again",{},{}},{"assistant",saved,{},{}}});
+    check(!model.item_at(2)->previews.at(0).duplicate,"history deduplication resets per turn");
+    fs::remove_all(dir);
+}
+
 void test_conversation_model() {
     using monkeybyte::ConversationKind;
     using monkeybyte::ConversationModel;
@@ -2634,6 +2691,7 @@ int main() {
     test_markdown_to_html();
     test_file_icons();
     test_conversation_model();
+    test_chat_media();
     test_chat_drain_policy();
     test_tool_result_policy();
     test_html_to_text();

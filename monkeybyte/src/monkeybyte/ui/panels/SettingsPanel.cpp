@@ -1556,6 +1556,15 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
                                      });
                                  }));
     box->append(*make_toggle_row(
+        "Show images Codex inspects",
+        "Include intermediate image views in Agent Chat. Generated images are shown automatically.",
+        services_.store.get("chat.show_viewed").value_or("0") == "1",
+        [this](bool on) {
+            ui_guard("viewed images", [&] {
+                services_.store.set("chat.show_viewed", on ? "1" : "0");
+            });
+        }));
+    box->append(*make_toggle_row(
         "Validation step",
         "Run a separate verifier after the worker. Verifier output stays "
         "internal; only generic validation activity is shown.",
@@ -1708,7 +1717,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
             tool_descs[name] = t.description;
         }
     }
-    for (auto name : {"brain","vault","web_search","web_fetch","app_ui_control"})
+    for (auto name : {"brain","vault","web_search","web_fetch","show_media","app_ui_control"})
         if (!in(tool_names,name)) tool_names.emplace_back(name);
     for (const auto& action : workbench::desktop_actions()) {
         const std::string name(action.name);

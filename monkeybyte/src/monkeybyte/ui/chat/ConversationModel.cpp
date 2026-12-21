@@ -66,6 +66,7 @@ void ConversationModel::remove_welcome() {
 }
 
 void ConversationModel::clear() {
+    seen_.clear();
     store_->remove_all();
     positions_.clear();
     tool_rows_.clear();
@@ -76,7 +77,8 @@ void ConversationModel::clear() {
 }
 
 PreparedConversation ConversationModel::prepare_history(
-    const std::vector<workbench::HistoryEntry>& history) {
+    const std::vector<workbench::HistoryEntry>& history, const std::filesystem::path& workspace) {
+    media::Seen seen;
     PreparedConversation prepared;
     prepared.rows.reserve(history.size() + 1);
     for (const auto& entry : history) {
@@ -86,6 +88,11 @@ PreparedConversation ConversationModel::prepare_history(
         auto item = ConversationItem::create(
             id, user ? ConversationKind::User : ConversationKind::Assistant);
         item->text = entry.content;
+        if (user) seen.clear();
+        else {
+            item->workspace = workspace;
+            item->previews = media::references(workspace, item->text, seen);
+        }
         item->source = entry.source;
         item->received_at = entry.received_at;
         prepared.positions[id] = prepared.rows.size();
@@ -116,7 +123,7 @@ void ConversationModel::replace_history(PreparedConversation prepared) {
 
 void ConversationModel::replace_history(
     const std::vector<workbench::HistoryEntry>& history) {
-    replace_history(prepare_history(history));
+    replace_history(prepare_history(history, workspace_));
 }
 
 std::uint64_t ConversationModel::append_user(
@@ -128,6 +135,7 @@ std::uint64_t ConversationModel::append_user(
     item->text = text;
     item->source = source;
     item->received_at = received_at;
+    seen_.clear();
     ++user_turns_;
     ++message_count_;
     return append_item(item);
@@ -142,6 +150,8 @@ std::uint64_t ConversationModel::append_assistant(
     item->text = text;
     item->source = source;
     item->received_at = received_at;
+    item->workspace = workspace_;
+    item->previews = media::references(workspace_, text, seen_);
     ++message_count_;
     return append_item(item);
 }
@@ -186,6 +196,8 @@ void ConversationModel::finalize_active_assistant() {
     active_assistant_id_ = 0;
     if (!item) return;
     item->streaming = false;
+    item->workspace = workspace_;
+    item->previews = media::references(workspace_, item->text, seen_);
     ++message_count_;
     notify(item);
 }

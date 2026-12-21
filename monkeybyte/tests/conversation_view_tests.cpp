@@ -58,6 +58,65 @@ Gtk::Label* visible_label(Gtk::Widget& root, const std::string& needle) {
     return nullptr;
 }
 
+template<class T>
+T* mapped_widget(Gtk::Widget& parent, const std::string& label = {}) {
+    if (auto* widget = dynamic_cast<T*>(&parent); widget && widget->get_mapped()) {
+        if constexpr (std::is_same_v<T,Gtk::Button>) {
+            if (widget->get_label() == label) return widget;
+        } else return widget;
+    }
+    for (auto* child = parent.get_first_child(); child; child = child->get_next_sibling())
+        if (auto* match = mapped_widget<T>(*child,label)) return match;
+    return nullptr;
+}
+
+void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::ConversationView& view) {
+    // Silent test source. No audio device, external account or display service.
+    auto* encoder = g_find_program_in_path("ffmpeg");
+    if (!encoder) return;
+    g_free(encoder);
+    auto* dir = g_dir_make_tmp("mb-chat-player-XXXXXX",nullptr);
+    if (!dir) { check(false,"create media test workspace"); return; }
+    const std::filesystem::path root(dir);
+    g_free(dir);
+    const auto clip = root / "first.webm";
+    std::string command = "ffmpeg -loglevel error -f lavfi -i color=c=blue:s=160x90 -t 4 -c:v libvpx ";
+    auto* quoted = g_shell_quote(clip.c_str());
+    command += quoted;
+    g_free(quoted);
+    int status = -1;
+    if (!g_spawn_command_line_sync(command.c_str(),nullptr,nullptr,&status,nullptr) || status != 0) {
+        std::filesystem::remove_all(root);
+        return;
+    }
+    std::filesystem::copy_file(clip,root / "second.webm");
+    model.set_workspace(root);
+    model.append_assistant("[First](first.webm)");
+    model.append_assistant("[Second](second.webm)");
+    pump();
+    auto* play = mapped_widget<Gtk::Button>(view,"Play video");
+    check(play && !mapped_widget<Gtk::Video>(view),"video previews allocate no active player");
+    if (play) play->activate();
+    pump(900);
+    auto* video = mapped_widget<Gtk::Video>(view);
+    auto stream = video ? video->get_media_stream() : nullptr;
+    check(stream && stream->is_prepared() && stream->get_playing(),
+          "first video has a prepared playing stream");
+    play = mapped_widget<Gtk::Button>(view,"Play video");
+    if (play) play->activate();
+    pump(900);
+    auto* second = mapped_widget<Gtk::Video>(view);
+    auto* still = mapped_widget<Gtk::Picture>(view);
+    check(second && second == video && second->get_media_stream() == stream &&
+          still && still->get_paintable() && still->get_paintable() != stream,
+          "switching clips moves the same player and leaves a still");
+    model.clear();
+    pump();
+    check(stream && !stream->get_playing() && !mapped_widget<Gtk::Video>(view),
+          "clearing the transcript releases playback");
+    std::filesystem::remove_all(root);
+}
+
 void run(Gtk::Application& app, Gtk::Window& window, Gtk::Box& root,
          monkeybyte::ConversationModel& model,
          monkeybyte::ConversationView& view, Gtk::Label& activity,
@@ -172,6 +231,7 @@ void run(Gtk::Application& app, Gtk::Window& window, Gtk::Box& root,
     check(!visible_label_text(root, "Welcome to MonkeyByte").empty(),
           "workspace reset renders the empty welcome state");
 
+    test_chat_player(model,view);
     window.close();
     app.quit();
 }

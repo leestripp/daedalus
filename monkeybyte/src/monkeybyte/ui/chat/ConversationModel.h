@@ -1,5 +1,6 @@
 #pragma once
 
+#include "monkeybyte/backend/ChatMedia.h"
 #include <workbench/types/HistoryEntry.h>
 
 #include <cstdint>
@@ -37,6 +38,8 @@ public:
     std::string source;
     std::string received_at;
     ToolInfo tool;
+    std::vector<media::Reference> previews;
+    std::filesystem::path workspace;
     bool streaming = false;
     sigc::signal<void()> signal_changed;
 
@@ -76,8 +79,13 @@ public:
     int message_count() const { return message_count_; }
 
     void clear();
+    void set_workspace(const std::filesystem::path& workspace) {
+        workspace_ = workspace;
+        seen_.clear();
+    }
     static PreparedConversation prepare_history(
-        const std::vector<workbench::HistoryEntry>& history);
+        const std::vector<workbench::HistoryEntry>& history,
+        const std::filesystem::path& workspace = {});
     void replace_history(PreparedConversation prepared);
     // Test/component convenience; production history uses prepare_history()
     // on AgentHistoryLoader before crossing to GTK.
@@ -117,6 +125,8 @@ private:
     std::unordered_map<std::string, std::uint64_t> tool_rows_;
     std::uint64_t active_assistant_id_ = 0;
     std::uint64_t revision_ = 0;
+    std::filesystem::path workspace_;
+    media::Seen seen_;
     int user_turns_ = 0;
     int message_count_ = 0;
 };

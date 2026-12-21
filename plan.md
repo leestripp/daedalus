@@ -2,6 +2,16 @@
 
 2026-12-15 · [Desktop contract](monkeybyte/docs/design.md#cli-agent-plugins) · [Icarus protocol](icarus/docs/app-server.md)
 
+## MonkeyByte Agent Chat media · 2026-12-21
+
+- [x] Use a single movable player per transcript. Leave a still on the previous video and release playback on unbind.
+- [x] Render local Markdown images, audio and video in assistant messages with captions, expand/open actions, safe fallback and no autoplay.
+- [x] Handle Codex generation, viewed images, MCP and function outputs before tool truncation. Bound cached data, reject unsafe references and avoid duplicate previews.
+- [x] Expose show_media through the shared desktop MCP catalogue and dispatcher for Codex, Icarus and Kimi.
+- [x] Restore media from retained history and release players when rows recycle.
+- [x] Render Codex plan and agent activity updates. Review MCP app UI and experimental realtime audio against the installed protocol and document their separate session requirements.
+- [x] Test parsing, events, history, GTK layout and playback. Run the superbuild, CTest and static analysis. Keep the current MonkeyByte host and relay running throughout.
+
 ## Desktop MCP improvements
 
 - [x] Selectable workspace, Git, editor, permissions and running version context

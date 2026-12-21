@@ -14,10 +14,10 @@ namespace {
 // pays Pango/layout cost only for its actual item kind.
 class ConversationRow final : public Gtk::Box {
 public:
-    ConversationRow()
+    explicit ConversationRow(const std::shared_ptr<ChatPlayer>& player)
         : Gtk::Box(Gtk::Orientation::VERTICAL),
           user_(ChatMessage::Role::User),
-          assistant_(ChatMessage::Role::Assistant),
+          assistant_(ChatMessage::Role::Assistant, player),
           tool_([] {
               ToolInfo info;
               info.done = true;
@@ -97,6 +97,7 @@ public:
     void unbind() {
         change_connection_.disconnect();
         item_.reset();
+        assistant_.set_text(""); // Drop players and caret timers on recycle.
         user_.set_visible(false);
         assistant_.set_visible(false);
         tool_.set_visible(false);
@@ -111,7 +112,9 @@ private:
         message.set_text(item.text);
         if (item.streaming)
             message.append_text("");
-        else
+        else if (!item.previews.empty())
+            message.show_previews(item.workspace, item.previews);
+        else if (item.kind == ConversationKind::Assistant)
             message.finalize();
     }
 
@@ -158,10 +161,10 @@ ConversationView::ConversationView(ConversationModel& model)
         [this] { jump_to_latest(); });
     append(jump_button_);
 
-    factory_->signal_setup().connect([](const Glib::RefPtr<Gtk::ListItem>& row) {
+    factory_->signal_setup().connect([player = std::make_shared<ChatPlayer>()](const Glib::RefPtr<Gtk::ListItem>& row) {
         row->set_selectable(false);
         row->set_activatable(false);
-        row->set_child(*Gtk::make_managed<ConversationRow>());
+        row->set_child(*Gtk::make_managed<ConversationRow>(player));
     });
     factory_->signal_bind().connect([](const Glib::RefPtr<Gtk::ListItem>& row) {
         auto* shell = dynamic_cast<ConversationRow*>(row->get_child());

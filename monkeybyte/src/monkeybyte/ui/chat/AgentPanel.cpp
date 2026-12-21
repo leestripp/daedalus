@@ -692,6 +692,19 @@ void AgentPanel::wire_controller() {
         conversation_view_->follow_tail();
     });
 
+    marshal<ToolInfo>(controller_->progress_card, [this](const ToolInfo& card) {
+        if (conversation_model_.update_tool(card)) return;
+        finalize_active_bubble();
+        add_tool_card(card);
+    });
+
+    marshal<std::string>(controller_->presentation_message, [this](const std::string& markdown) {
+        finalize_active_bubble();
+        conversation_model_.append_assistant(markdown);
+        refresh_counts();
+        conversation_view_->follow_tail();
+    });
+
     marshal<std::string>(controller_->tell_user_message, [this](const std::string& msg) {
         finalize_active_bubble();
         conversation_model_.append_assistant(msg);
@@ -1305,6 +1318,7 @@ void AgentPanel::restore_history() {
     refresh_counts();
 
     const auto workspace = services_.files.workspace();
+    conversation_model_.set_workspace(workspace);
     if (workspace.empty()) {
         history_loading_ = false;
         send_btn_.set_sensitive(true);
@@ -1318,14 +1332,14 @@ void AgentPanel::restore_history() {
     show_activity("Restoring conversation…");
     update_state_cache();
     controller_->restore_history(
-        [this, alive = alive_, generation](
+        [this, alive = alive_, generation, workspace](
             const AgentHistoryLoader::Snapshot& snapshot, const std::string& error) mutable {
             if (!error.empty())
                 Logger::instance().error(
                     "asynchronous history restore failed: " + error);
             // Prepare every logical display row on the loader worker. GTK only
             // receives the immutable prepared model and performs one splice.
-            auto prepared = ConversationModel::prepare_history(snapshot);
+            auto prepared = ConversationModel::prepare_history(snapshot, workspace);
             Glib::signal_idle().connect_once(
                 [this, alive, generation,
                  error, prepared = std::move(prepared)]() mutable {

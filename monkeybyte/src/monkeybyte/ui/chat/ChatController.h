@@ -120,6 +120,9 @@ public:
     sigc::signal<void(std::string)> user_message_sent; // echo for the UI
     sigc::signal<void(std::string)> text_delta;        // assistant text chunk
     sigc::signal<void(std::string)> agent_summary;     // stop-tool summary (§7.3)
+    // Presentation only. Keep media paths and progress out of voice synthesis.
+    sigc::signal<void(std::string)> presentation_message;
+    sigc::signal<void(ToolInfo)> progress_card;
     sigc::signal<void(std::string)> tell_user_message; // tell_user content → bubble (§7.3)
     sigc::signal<void(ToolInfo)> tool_started;
     sigc::signal<void(ToolInfo)> tool_updated;         // progress / done

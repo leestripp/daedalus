@@ -2,6 +2,7 @@
 
 
 #include <workbench/AppSession.h>
+#include "ChatMedia.h"
 
 #include <exception>
 #include <thread>
@@ -17,12 +18,12 @@ AgentHistoryLoader::~AgentHistoryLoader() {
 }
 
 void AgentHistoryLoader::restore(const std::filesystem::path& workspace,
-                                 Callback callback, std::string thread_id, std::string engine) {
+                                 Callback callback, std::string thread_id, std::string engine, bool show_viewed) {
     const auto generation =
         state_->generation.fetch_add(1, std::memory_order_acq_rel) + 1;
     try {
         std::thread(
-            [state = state_, generation, workspace, thread_id, engine,
+            [state = state_, generation, workspace, thread_id, engine, show_viewed,
              callback = std::move(callback)]() mutable {
                 Snapshot snapshot;
                 std::string error;
@@ -51,7 +52,10 @@ void AgentHistoryLoader::restore(const std::filesystem::path& workspace,
                         else for (const auto& turn : history->at("turns")) {
                             for (const auto& item : turn.at("items")) {
                                 const auto type = item.value("type","");
-                                if (type == "agentMessage")
+                                if (auto preview = media::completed(workspace,item,show_viewed);
+                                    !preview.empty())
+                                    snapshot.push_back({"assistant",std::move(preview),"codex",{}});
+                                if (type == "agentMessage" || type == "plan")
                                     snapshot.push_back({"assistant",item.value("text",""),"codex",{}});
                                 if (type == "userMessage") {
                                     std::string text;

@@ -83,7 +83,7 @@ int run_codex_repl(const CliArgs &args) {
         stopped = 0;
         auto command = workbench::chat_command(line);
         if (command == "/help") {
-            for (auto& cmd : workbench::chat_commands)
+            for (const auto& cmd : workbench::chat_commands)
                 std::cout << cmd.name << "  " << cmd.description << '\n';
             continue;
         }
@@ -96,13 +96,13 @@ int run_codex_repl(const CliArgs &args) {
         if (command == "/model") {
             auto models = AppSession::models(true);
             if (!models) std::cerr << models.error() << '\n';
-            else for (auto& model : *models) std::cout << text_field(model, "model") << '\n';
+            else for (const auto& model : *models) std::cout << text_field(model, "model") << '\n';
             continue;
         }
         if (command == "/skills") {
             auto skills = session.list_skills();
             if (!skills) std::cerr << skills.error() << '\n';
-            else for (auto& skill : skills->at("skills"))
+            else for (const auto& skill : skills->at("skills"))
                 std::cout << text_field(skill, "name") << " · " << text_field(skill, "description") << '\n';
             continue;
         }

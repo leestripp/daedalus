@@ -35,7 +35,7 @@ def connect(cfg, writable):
     names = set(catalog)
     actions = catalog['vault']['inputSchema']['properties']['action']['enum']
     assert {'store', 'edit', 'get', 'delete'} <= set(actions)
-    assert {'app_ui_control', 'brain', 'vault', 'web_fetch', 'web_search',
+    assert {'app_ui_control', 'show_media', 'brain', 'vault', 'web_fetch', 'web_search',
             'editor_open', 'browser_open', 'editor_selection', 'workspace_info'} <= names
     assert ('editor_replace_selection' in names) == writable
 
@@ -82,6 +82,8 @@ def exercise(workspace, writable):
     assert 'error' in call('web_search', query='').get('status', '')
     assert 'error' not in call('brain', action='list')
     assert call('workspace_info')['cwd'] == workspace
+    assert 'error' in call('show_media', path='../outside.txt')
+    assert call('show_media', path='preview.png', title='Preview fixture')['presented']
     if writable:
         subprocess.run(['git','init','-q',workspace],check=True)
         subprocess.run(['git','-C',workspace,'add','hello.txt'],check=True)
@@ -336,6 +338,15 @@ for line in sys.stdin:
                 log.write(args['input'][0]['text'])
         emit(id=number, result=dict(turn=dict(id='turn')))
         exercise(workspace, False)
+        for status in ('inProgress', 'completed'):
+            emit(method='turn/plan/updated', params=dict(threadId='x', turnId='turn',
+                 plan=[dict(step='Generate image', status=status)]))
+        emit(method='item/completed', params=dict(threadId='x', turnId='turn',
+             item=dict(id='activity', type='subAgentActivity', kind='completed',
+                       agentThreadId='worker', agentPath='studio')))
+        emit(method='item/completed', params=dict(threadId='x', turnId='turn',
+             item=dict(id='gen', type='imageGeneration', status='completed',
+                       savedPath=str(Path(workspace)/'generated.png'), result='invalid')))
         emit(method='account/rateLimits/updated', params=dict(rateLimits=dict(
             limitId='codex', primary=dict(usedPercent=22, windowDurationMins=10080, resetsAt=4070908800))))
         emit(method='thread/tokenUsage/updated', params=dict(threadId='x', turnId='turn',

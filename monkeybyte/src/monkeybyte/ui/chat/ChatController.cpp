@@ -1,4 +1,5 @@
 #include <climits>
+#include "monkeybyte/backend/ChatMedia.h"
 #include "DesktopContext.h"
 #include <workbench/DesktopActions.h>
 #include "monkeybyte/backend/VaultBroker.h"
@@ -444,7 +445,7 @@ void ChatController::ensure_remote(const std::string& display) {
     const auto disabled = services_.store.load_disabled_tools();
     json catalog = json::array();
     for (auto &def : {AppUiTool::get_definition(), WebFetchTool::get_definition(),
-                      workbench::brain_definition(),workbench::search_definition(),VaultBroker::definition()}) {
+                      workbench::brain_definition(),workbench::search_definition(),VaultBroker::definition(),media::definition()}) {
         auto name = def.at("function").at("name").get<std::string>();
         if (std::ranges::find(disabled,name)==disabled.end()) catalog.push_back(def);
     }
@@ -504,7 +505,7 @@ void ChatController::ensure_remote(const std::string& display) {
         if (!external_thread_.empty()) params["threadId"] = external_thread_;
     }
     auto session = std::make_shared<workbench::AppSession>(workbench::AppSession::Callbacks{
-        .event = [this](const std::string& name, const json& p) {
+        .event = [this,workspace,codex](const std::string& name, const json& p) {
             if (name == "thread/compacted" || name == "kimi/compacted") {
                 if (!compaction_reported_) {
                     compaction_reported_ = true;
@@ -513,6 +514,22 @@ void ChatController::ensure_remote(const std::string& display) {
             } else if (name == "thread/tokenUsage/updated" || name == "account/rateLimits/updated" ||
                 name == "kimi/usage" || name == "kimi/limits") {
                 usage_event(name, p);
+            } else if (codex && name == "turn/plan/updated" &&
+                       p.contains("plan") && p.at("plan").is_array()) {
+                ToolInfo card;
+                card.id = "plan:" + p.value("turnId","");
+                card.name = "Plan";
+                card.done = card.success = true; // A snapshot, never a running tool.
+                size_t done = 0;
+                for (const auto& step : p.at("plan")) {
+                    if (!step.is_object()) continue;
+                    const auto status = step.value("status","");
+                    if (status == "completed") ++done;
+                    card.result += status == "completed" ? "✓ " : status == "inProgress" ? "→ " : "○ ";
+                    card.result += step.value("step","") + "\n";
+                }
+                card.status = std::to_string(done) + "/" + std::to_string(p.at("plan").size());
+                progress_card.emit(card);
             } else if (name == "item/agentMessage/delta") {
                 streamed_ = true;
                 sink_->on_assistant_delta(p.value("delta",""));
@@ -532,10 +549,40 @@ void ChatController::ensure_remote(const std::string& display) {
                 } else if (type == "agentMessage") {
                     if (start) streamed_ = false;
                     else if (!streamed_) sink_->on_assistant_delta(item.value("text",""));
-                } else if (type != "userMessage" && type != "reasoning") {
-                    auto tool = item.value("name",type);
+                } else if (codex && type == "plan") {
+                    if (!start && !item.value("text","").empty())
+                        presentation_message.emit(item.at("text").get<std::string>());
+                } else if (codex && type == "subAgentActivity") {
+                    ToolInfo card;
+                    card.id = "agent:" + p.value("turnId","") + ":" + item.value("agentThreadId","");
+                    card.name = "Agent " + item.value("agentPath","");
+                    card.status = item.value("kind","");
+                    card.done = true;
+                    card.success = card.status != "interrupted";
+                    card.result = card.name + " · " + card.status;
+                    progress_card.emit(card);
+                } else if (codex && media::carries_media(item)) {
+                    // §ChatMedia 2026-12-21. Never dump a base64 payload to the
+                    // tool card. Completion may arrive without a start event.
                     auto id = item.value("id","");
-                    if (start) sink_->on_tool_call(tool,id,item.value("args",item));
+                    auto tool = item.value("tool",type);
+                    if (start) sink_->on_tool_call(tool,id,json::object());
+                    else {
+                        auto preview = media::completed(workspace,item,
+                            services_.store.get("chat.show_viewed").value_or("0") == "1");
+                        const auto status = item.value("status","completed");
+                        const bool failed = status == "failed" || status == "canceled" ||
+                            (item.contains("failure") && !item.at("failure").is_null()) ||
+                            (item.contains("error") && !item.at("error").is_null());
+                        sink_->on_tool_result(tool,id,{{"status",failed ? "error" : status}});
+                        if (!preview.empty()) presentation_message.emit(preview);
+                    }
+                } else if (type != "userMessage" && type != "reasoning") {
+                    auto tool = type == "mcpToolCall" ? item.value("tool",type) : item.value("name",type);
+                    auto id = item.value("id","");
+                    if (start && type == "mcpToolCall")
+                        sink_->on_tool_call(tool,id,item.value("arguments",json::object()));
+                    else if (start) sink_->on_tool_call(tool,id,item.value("args",item));
                     else sink_->on_tool_result(tool,id,item.value("result",item));
                 }
             } else if (name == "icarus/state") {
@@ -616,6 +663,14 @@ void ChatController::ensure_remote(const std::string& display) {
                 auto blocked = services_.store.load_disabled_tools();
                 if (std::ranges::find(blocked,name)!=blocked.end()) return {{"error","Tool disabled"}};
                 const bool read_only = codex && remote_config_.value("sandbox","read-only")=="read-only";
+                if (name == "show_media") {
+                    auto preview = media::presentation(workspace,args);
+                    if (preview.empty()) return {{"error","Expected a supported local workspace media file"}};
+                    presentation_message.emit(preview);
+                    json receipt = {{"status","ok"},{"presented",true}};
+                    if (!codex) receipt["historyMarkdown"] = preview;
+                    return receipt;
+                }
                 if (name == "vault") {
                     const auto action = args.value("action", "");
                     if (read_only && (action == "store" || action == "edit" || action == "delete"))
@@ -1241,7 +1296,8 @@ void ChatController::restore_history(AgentHistoryLoader::Callback callback) {
         auto key = engine_ + ".thread." + std::filesystem::weakly_canonical(workspace).string();
         auto id = services_.store.get(key).value_or("");
         if (id.empty()) { callback({},{}); return; }
-        history_loader_.restore(workspace,std::move(callback),id,engine_);
+        history_loader_.restore(workspace,std::move(callback),id,engine_,
+            services_.store.get("chat.show_viewed").value_or("0") == "1");
         return;
     }
     auto key = "icarus.thread." + std::filesystem::weakly_canonical(workspace).string();

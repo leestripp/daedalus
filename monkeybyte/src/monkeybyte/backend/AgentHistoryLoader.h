@@ -31,7 +31,8 @@ public:
     AgentHistoryLoader& operator=(const AgentHistoryLoader&) = delete;
 
     void restore(const std::filesystem::path& workspace, Callback callback,
-                 std::string thread_id = {}, std::string engine = "codex");
+                 std::string thread_id = {}, std::string engine = "codex",
+                 bool show_viewed = false);
     void cancel();
 
 private:

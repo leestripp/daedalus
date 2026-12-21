@@ -1,4 +1,5 @@
 """Isolated GTK frontend with deterministic CLI fixtures. No live accounts."""
+import base64
 import concurrent.futures
 import http.server
 import threading
@@ -163,6 +164,9 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     ws.mkdir()
     (root / 'outside.txt').write_text('Do not open')
     (ws / 'hello.txt').write_text('Héllo')
+    for name in ('preview.png', 'generated.png'):
+        (ws / name).write_bytes(base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
     for name in ['codex', 'kimi']:
         path = root / name
         shutil.copyfile(Path(__file__).with_name('cli_fixture.py'), path)
@@ -203,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         assert LocalModel.intermediate_usage == ' · Tokens 32k · Context 25% · Cached 0', LocalModel.intermediate_usage
         first, second = LocalModel.requests
         names = {entry['function']['name'] for entry in first['tools']}
-        expected = {'app_ui_control', 'brain', 'vault', 'web_fetch', 'web_search', 'editor_open',
+        expected = {'app_ui_control', 'show_media', 'brain', 'vault', 'web_fetch', 'web_search', 'editor_open',
                     'browser_open', 'browser_read', 'editor_replace_selection', 'editor_selection', 'workspace_info'}
         assert {'mcp__monkeybyte__' + name for name in expected} <= names, names
         assert not expected.intersection(names), names
@@ -273,6 +277,9 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 assert 'fixture_tool' in visible and 'done' in visible and 'running' not in visible, visible
             usage = call('app.usage')['text']
             if engine == 'codex':
+                visible = str(state['visible_text'])
+                assert 'Generated image' in visible and 'Agent studio' in visible, visible
+                assert 'Plan' in visible and '1/1' in visible, visible
                 assert usage == ' · Tokens 48k · Cached 42k · Weekly 78% left', usage
             else:
                 assert usage == ' · Tokens 720 · Cached 400 · ' + expected_usage, usage

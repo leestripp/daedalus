@@ -1776,6 +1776,11 @@ re-configure (`CONFIGURE_DEPENDS`).
   Only the **first** instance owns the HTTP control port; later instances
   log a warning and run without it. Two instances on the *same* workspace
   is unsupported (they would share `.daedalus/` agent state).
+- **§ChatMedia (2026-12-21)** Agent Chat projects assistant Markdown,
+  Codex media items and the shared `show_media` MCP tool through
+  `backend/ChatMedia.cpp`. Keep binary payloads out of tool cards and TTS.
+  One movable `ChatPlayer` per transcript owns the playback stream. Never
+  create a player per row. See [presentation rules](monkeybyte/docs/design.md#agent-chat-media).
 - **Chat image attachments:** the attach button (§READ-IMAGE) is gated
   on the selected model's vision capability, opens a file dialog, and
   passes the image through so daedalus's LLMClient emits an `image_url`
