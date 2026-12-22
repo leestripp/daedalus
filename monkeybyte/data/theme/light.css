@@ -445,3 +445,25 @@ paned.horizontal > separator:hover {
   min-width: 4px;
   background-color: #1e66f5;
 }
+
+/* Conversation goals */
+.goal-manager .goal-card {
+  background-color: #ffffff;
+  color: #4c4f69;
+  border: 1px solid #bcc0cc;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.goal-manager .goal-card.current { border-color: #1e66f5; }
+.goal-manager .goal-title { font-weight: bold; font-size: 1.15em; }
+.goal-manager .goal-detail { color: #5c5f77; font-size: 0.93em; }
+.goal-manager .goal-badge {
+  background-color: alpha(#1e66f5, 0.14);
+  color: #1e66f5;
+  font-weight: bold;
+  border-radius: 14px;
+  padding: 3px 10px;
+}
+.goal-manager button.goal-remove:not(:disabled) { color: #b51a42; }
+.goal-manager button.suggested-action { font-weight: bold; padding: 8px 14px; }
+.goal-manager button.suggested-action:disabled { opacity: 0.6; }

@@ -62,6 +62,15 @@ void AgentPanel::goal_command(std::string cmd) {
         new Callback(send));
     g_object_unref(dialog);
 }
+void AgentPanel::submit_goal(bool queue) {
+    auto text = goal_entry_.get_text().raw();
+    if (text.find_first_not_of(" \n\r\t") == text.npos) {
+        goal_error_.set_text("Enter an objective for the new goal.");
+        goal_entry_.grab_focus();
+        return;
+    }
+    goal_command((queue ? "/goal next " : "/goal create ") + text);
+}
 void AgentPanel::render_goals() {
     const bool loaded = goals_state_.is_object();
     auto g = loaded ? goals_state_.at("goal") : json(nullptr);
@@ -75,10 +84,9 @@ void AgentPanel::render_goals() {
     if (!goals_window_.get_visible() && !goals_window_.get_transient_for())
         return;
     auto& body = goals_rows_;
-    goals_window_.unset_focus();
     while (auto* child = body.get_first_child())
         body.remove(*child);
-    auto label = [&](std::string text, const char* style = "") {
+    auto label = [](Gtk::Box& parent, std::string text, const char* style = "") {
         auto* l = Gtk::make_managed<Gtk::Label>(text);
         l->set_xalign(0);
         l->set_wrap(true);
@@ -86,24 +94,26 @@ void AgentPanel::render_goals() {
         l->set_selectable(!*style);
         if (*style)
             l->add_css_class(style);
-        body.append(*l);
+        parent.append(*l);
+        return l;
     };
-    auto row = [&]() -> Gtk::Box& {
+    auto row = [](Gtk::Box& parent) -> Gtk::Box& {
         auto* r = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-        body.append(*r);
+        parent.append(*r);
         return *r;
     };
-    auto button = [&](Gtk::Box& r, std::string title, std::string action, bool enabled = true) {
+    auto button = [&](Gtk::Box& r, std::string title, std::string action, bool enabled = true,
+                      Gtk::Entry* entry = nullptr) {
         auto* b = Gtk::make_managed<Gtk::Button>(title);
         b->set_sensitive(enabled);
-        b->signal_clicked().connect([this, action] {
+        b->signal_clicked().connect([this, action, entry] {
             ui_guard("goal action", [&] {
                 auto cmd = action;
-                if (cmd.ends_with(' ')) {
-                    auto text = goal_entry_.get_text().raw();
+                if (entry) {
+                    auto text = entry->get_text().raw();
                     if (text.find_first_not_of(" \n\r\t") == text.npos) {
-                        goal_error_.set_text("Enter a value in the field above.");
-                        goal_entry_.grab_focus();
+                        goal_error_.set_text("Enter a value in the highlighted field.");
+                        entry->grab_focus();
                         return;
                     }
                     cmd += text;
@@ -115,12 +125,71 @@ void AgentPanel::render_goals() {
         return b;
     };
     goals_window_.set_title("Goals · " + engine_);
-    label(has      ? "Current goal  ·  " + status
-          : loaded ? "No current goal"
-                   : "Refresh to load this conversation’s goals",
-          "heading");
+    const bool can_start = !has || status == "complete";
+    refresh_goals_.set_sensitive(!processing_);
+    start_goal_.set_visible(can_start);
+    start_goal_.set_sensitive(loaded && !processing_);
+    queue_goal_.set_sensitive(loaded);
+    if (can_start)
+        queue_goal_.remove_css_class("suggested-action");
+    else
+        queue_goal_.add_css_class("suggested-action");
+    goal_hint_.set_text(!can_start ? "Queued goals start when the current goal completes."
+                        : engine_ == "icarus" ? "Optional limits before the objective: --turns 5 --tokens 50000 --seconds 600"
+                        : engine_ == "codex" ? "Optional limit before the objective: --tokens 50000"
+                                             : "");
+    goal_hint_.set_visible(!goal_hint_.get_text().empty());
+
+    auto card = [&]() -> Gtk::Box& {
+        auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 10);
+        box->add_css_class("goal-card");
+        body.append(*box);
+        return *box;
+    };
+    auto editor = [&](Gtk::Box& box, Gtk::Box& controls, const std::string& text, std::string action, bool current) {
+        auto* edit = Gtk::make_managed<Gtk::ToggleButton>("Edit");
+        edit->set_hexpand(true);
+        edit->set_halign(Gtk::Align::START);
+        controls.append(*edit);
+        auto* fields = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
+        fields->set_visible(false);
+        auto* entry = Gtk::make_managed<Gtk::Entry>();
+        entry->set_text(text);
+        fields->append(*entry);
+        auto& actions = row(*fields);
+        button(actions, "Update", action, !processing_, entry);
+        if (current && engine_ != "kimi") {
+            button(actions, "Replace", "replace ", !processing_, entry);
+            edit->set_label("Edit goal & limits");
+            auto& limits = row(*fields);
+            auto* value = Gtk::make_managed<Gtk::Entry>();
+            value->set_placeholder_text("Positive limit");
+            value->set_input_purpose(Gtk::InputPurpose::DIGITS);
+            limits.append(*value);
+            button(limits, "Tokens", "budget ", !processing_, value);
+            if (engine_ == "icarus") {
+                button(limits, "Turns", "limit ", !processing_, value);
+                button(limits, "Seconds", "time ", !processing_, value);
+            }
+        }
+        box.append(*fields);
+        edit->signal_toggled().connect([edit, fields, entry] {
+            ui_guard("toggle goal editor", [&] {
+                fields->set_visible(edit->get_active());
+                if (edit->get_active())
+                    entry->grab_focus();
+            });
+        });
+    };
+    if (!has)
+        label(body, loaded ? "No current goal" : "Refresh to load this conversation’s goals", "goal-detail");
     if (has) {
-        label(objective);
+        auto& current = card();
+        current.add_css_class("current");
+        auto& heading = row(current);
+        label(heading, "Current goal", "goal-title")->set_hexpand(true);
+        label(heading, status, "goal-badge");
+        label(current, objective);
         std::string metrics;
         for (auto [key, name] :
              {std::pair{"turnsUsed", "turns"}, {"tokensUsed", "tokens"}, {"timeUsedSeconds", "seconds"}}) {
@@ -137,72 +206,51 @@ void AgentPanel::render_goals() {
             metrics += " " + std::string(name);
         }
         if (!metrics.empty())
-            label(metrics);
-        if (g.contains("note"))
-            label(g.value("note", ""));
-    }
-    auto& controls = row();
-    button(controls, "Refresh", "status", !processing_);
-    if (has) {
-        if (status == "active")
-            button(controls, "Pause", "pause");
-        else if (status != "complete")
-            button(controls, "Resume", "resume", !processing_);
-        button(controls, "Clear", "clear", !processing_)->add_css_class("destructive-action");
-    }
-    body.append(*Gtk::make_managed<Gtk::Separator>());
-    label("Objective", "heading");
-    body.append(goal_entry_);
-    if (!has || status == "complete") {
-        if (engine_ == "icarus")
-            label("Optional limits before the objective, e.g. --turns 5 --tokens 50000 --seconds 600");
-        if (engine_ == "codex")
-            label("Optional token limit before the objective, e.g. --tokens 50000");
-    }
-    body.append(goal_error_);
-    auto& create = row();
-    if (!has || status == "complete")
-        button(create, "Start goal", "create ", loaded && !processing_)->add_css_class("suggested-action");
-    else {
-        button(create, "Update", "edit ", !processing_);
-        if (engine_ != "kimi")
-            button(create, "Replace", "replace ", !processing_);
-    }
-    button(create, "Queue next", "next ", loaded);
-    if (has && status != "complete" && engine_ != "kimi") {
-        label("Enter a positive number above to set a limit.");
-        auto& limits = row();
-        button(limits, "Tokens", "budget ", !processing_);
-        if (engine_ == "icarus") {
-            button(limits, "Turns", "limit ", !processing_);
-            button(limits, "Seconds", "time ", !processing_);
+            label(current, metrics, "goal-detail");
+        if (auto note = g.value("note", ""); !note.empty())
+            label(current, note);
+        auto& controls = row(current);
+        if (!can_start) {
+            editor(current, controls, objective, "edit ", true);
+            if (status == "active")
+                button(controls, "Pause", "pause");
+            else
+                button(controls, "Resume", "resume", !processing_);
         }
+        button(controls, "Clear", "clear", !processing_)->add_css_class("goal-remove");
     }
     if (!loaded)
         return;
     auto& queue = goals_state_.at("queue");
     auto& history = goals_state_.at("history");
-    label("Up next  ·  " + std::to_string(queue.size()), "heading");
+    auto& upcoming = row(body);
+    label(upcoming, "Up next  ·  " + std::to_string(queue.size()), "goal-title")->set_hexpand(true);
     if (queue.empty())
-        label("Queued goals start after successful completion.");
-    else if (!has || status == "complete")
-        button(row(), "Start next", "start", !processing_);
+        label(body, "No goals in the queue.", "goal-detail");
+    else if (can_start)
+        button(upcoming, "Start next", "start", !processing_);
     int i = 0;
     for (auto& next : queue) {
         auto n = std::to_string(++i);
-        label(n + ".  " + next.get<std::string>());
-        auto& actions = row();
+        auto& item = card();
+        auto& heading = row(item);
+        label(heading, n, "goal-badge")->set_valign(Gtk::Align::START);
+        label(heading, next.get<std::string>())->set_hexpand(true);
+        auto& actions = row(item);
+        editor(item, actions, next.get<std::string>(), "change " + n + " ", false);
         button(actions, "Up", "move " + n + " " + std::to_string(i - 1), !processing_ && i > 1);
         button(actions, "Down", "move " + n + " " + std::to_string(i + 1),
                !processing_ && i < int(queue.size()));
-        button(actions, "Update", "change " + n + " ", !processing_);
-        button(actions, "Remove", "remove " + n, !processing_);
+        button(actions, "Remove", "remove " + n, !processing_)->add_css_class("goal-remove");
     }
-    label("History  ·  " + std::to_string(history.size()), "heading");
+    label(body, "History  ·  " + std::to_string(history.size()), "goal-title");
     i = 0;
     for (auto& item : history) {
-        label(item.value("status", "") + " · " + item.value("objective", ""));
-        button(row(), "Queue again", "reuse " + std::to_string(++i), !processing_);
+        auto& past = card();
+        auto& actions = row(past);
+        label(actions, item.value("status", ""), "goal-detail")->set_hexpand(true);
+        button(actions, "Queue again", "reuse " + std::to_string(++i), !processing_);
+        label(past, item.value("objective", ""));
     }
 }
 } // namespace monkeybyte

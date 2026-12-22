@@ -426,6 +426,11 @@ selected tab and therefore inherits that tab's authenticated web authority.
 
 ### Conversation goals
 
+The New goal field stays above the scrolling cards. Start goal is available
+when there is no unfinished goal. Add to queue schedules a follow-up. Each
+current or queued goal has an inline editor with its own objective field.
+Supported limits have a separate numeric field in the current goal card.
+
 The Goals button and `/goals` open the same manager. It fetches state on
 demand. The header strip shows the last reported status and objective. Stop
 interrupts the running turn through the current driver's cancellation path.

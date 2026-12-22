@@ -94,6 +94,9 @@ private:
     Gtk::ScrolledWindow goals_scroll_;
     Gtk::Box goals_rows_{Gtk::Orientation::VERTICAL, 12};
     Gtk::Entry goal_entry_;
+    Gtk::Button start_goal_{"Start goal"}, queue_goal_{"Add to queue"}, refresh_goals_{"Refresh"};
+    Gtk::Label goal_hint_;
+    void submit_goal(bool queue);
     Gtk::Label goal_strip_, goal_error_;
     nlohmann::json goals_state_;
     std::uint64_t goal_generation_ = 0;
