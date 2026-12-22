@@ -6,6 +6,7 @@
 #include "monkeybyte/backend/VoiceService.h"
 #include "monkeybyte/ui/UiGuard.h"
 
+#include <gtkmm/headerbar.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -468,6 +469,8 @@ void AgentPanel::build_header() {
     goals_window_.set_title("Agent goals");
     goals_window_.set_default_size(530, 560);
     goals_window_.set_hide_on_close(true);
+    goals_window_.add_css_class("goal-manager");
+    goals_window_.set_titlebar(*Gtk::make_managed<Gtk::HeaderBar>());
     goals_scroll_.set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
     goals_rows_.set_margin(20);
     goals_scroll_.set_child(goals_rows_);

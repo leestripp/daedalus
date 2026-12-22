@@ -114,7 +114,7 @@ void AgentPanel::render_goals() {
         r.append(*b);
         return b;
     };
-    label("Goals  ·  " + engine_, "title-2");
+    goals_window_.set_title("Goals · " + engine_);
     label(has      ? "Current goal  ·  " + status
           : loaded ? "No current goal"
                    : "Refresh to load this conversation’s goals",

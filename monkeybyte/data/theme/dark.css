@@ -10,10 +10,12 @@
 
 window {
   background-image: none;
-  box-shadow: none;
   background-color: #1e1e2e;
   color: #cdd6f4;
 }
+
+/* Leave GTK’s native client-side window decorations intact for Goals. */
+window:not(.goal-manager) { box-shadow: none; }
 
 /* --- generic widget chrome ------------------------------------------- */
 
