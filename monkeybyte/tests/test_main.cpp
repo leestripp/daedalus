@@ -616,6 +616,28 @@ void test_speech_stream() {
           "decimal point is not a sentence boundary");
     check(stream.take_remainder() == " Next", "decimal tail remains for final flush");
 
+    // Every partition of the tag, including one character per delta.
+    const std::string tag = "0.16.1.";
+    for (unsigned mask = 0; mask < (1u << (tag.size() - 1)); ++mask) {
+        stream.append("Git tag ");
+        std::size_t start = 0;
+        for (std::size_t i = 0; i < tag.size(); ++i) {
+            if (i + 1 < tag.size() && !(mask & (1u << i))) continue;
+            check(stream.append(tag.substr(start, i + 1 - start)).empty(),
+                  "a dot after a digit at the end of a delta needs lookahead");
+            start = i + 1;
+        }
+        check(stream.append(" Next.") == std::vector<std::string>{"Git tag 0.16.1.", " Next."} &&
+                  stream.take_remainder().empty(), "stream partition preserves version and next sentence");
+    }
+    check(stream.append("Value 3.").empty() && stream.append("14.").empty() &&
+              stream.take_remainder() == "Value 3.14." && stream.take_remainder().empty(),
+          "final numeric sentence flushes exactly once at bubble close");
+    stream.append("Tag 0.");
+    stream.clear();
+    check(stream.append("New reply.") == std::vector<std::string>{"New reply."},
+          "interrupt drops a pending numeric fragment");
+
     chunks = stream.append("Café 🐒 works! Next");
     check(chunks.size() == 1 && chunks[0] == "Café 🐒 works!",
           "UTF-8 text is split only at a valid sentence boundary");
@@ -879,8 +901,9 @@ void test_chimpflow_voice_service() {
         [&](const std::string& error) { last_error = error; });
 
     monkeybyte::SpeechStreamSegmenter stream;
-    for (const auto& chunk : stream.append("**First** message. Second message."))
-        service.speak(chunk);
+    for (const auto& delta : {"**Git tag** 0.", "16", ".", "1.", " Second message."})
+        for (const auto& chunk : stream.append(delta))
+            service.speak(chunk);
     check(service.speech_active() && service.queued_speech() == 1,
           "last sentence already queued while the stream is still open");
     check(pump_voice_until([&] { return audio->play_calls == 1; }),
@@ -898,7 +921,7 @@ void test_chimpflow_voice_service() {
           "speech queue drains to idle");
     {
         std::lock_guard lock(state->mutex);
-        check(state->spoken.size() == 2 && state->spoken[0] == "First message." &&
+        check(state->spoken.size() == 2 && state->spoken[0] == "Git tag 0.16.1." &&
                   state->spoken[1] == "Second message.",
               "assistant speech is Markdown-clean and FIFO");
     }

@@ -51,6 +51,12 @@ std::size_t sentence_end(std::string_view text) {
         // many seconds later. Queue finished prose on this delta, without
         // consuming an isolated ! that could start a Markdown image.
         if (after == text.size()) {
+            // §CHIMPFLOW-STREAM 2026-12-22. A token boundary in "0." + "16." + "1"
+            // leaves a decimal or version separator ambiguous. Keep it until
+            // the next character or bubble close, even if the stream stalls.
+            if (text[i] == '.' && i + 1 == after && i > 0 &&
+                text[i - 1] >= '0' && text[i - 1] <= '9')
+                return 0;
             if (text[i] == '!' && text.substr(0, i).find_first_not_of(" \t\r\n") == text.npos)
                 return 0;
             return after;

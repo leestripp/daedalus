@@ -1735,7 +1735,9 @@ re-configure (`CONFIGURE_DEPENDS`).
   Normal deltas use SpeechStream; complete `tell_user` bubbles need their own
   direct `speak()` call (the separate-handler omission caused silent first
   messages). Queue a completed sentence immediately, even at the end of
-  a delta. Bubble close flushes only the segmenter's unspoken remainder.
+  a delta. A trailing period after a digit needs lookahead to distinguish
+  version and decimal separators. Bubble close flushes only the segmenter's
+  unspoken remainder.
 
 
 - Desktop tools are served by MonkeyByte. Icarus, Codex and Kimi Code

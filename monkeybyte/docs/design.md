@@ -608,7 +608,9 @@ Mute sets gain to zero and unmute restores the last
 audible level. `io.github.monkeybyte.chat playback-volume` is loaded at startup
 and saved by the window close handler.
 Read-aloud queues complete assistant sentences in order as soon as punctuation
-arrives, even at the end of a streaming delta. Bubble close flushes only the
+arrives, even at the end of a streaming delta. A trailing period after a digit
+waits for the next character or bubble close so a version such as `0.16.1`
+or a decimal stays in one utterance. Bubble close flushes only the
 unspoken remainder. Complete `tell_user` messages go straight to the same queue.
 Restored history, user messages, tool cards and status notices are not spoken.
 Recording, Stop and workspace changes interrupt playback, discard queued
