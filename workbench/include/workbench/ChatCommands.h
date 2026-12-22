@@ -9,6 +9,8 @@ struct ChatCommand {
     }
 };
 inline constexpr ChatCommand chat_commands[] = {
+    {"/goal", "Show or start a goal"},
+    {"/goals", "Manage goals and follow-ups"},
     {"/compact", "Summarise context"},
     {"/status", "Show usage and limits"},
     {"/model", "Choose a model"},
@@ -20,6 +22,7 @@ inline constexpr ChatCommand chat_commands[] = {
 inline std::string_view chat_command(std::string_view text) {
     if (!text.starts_with('/')) return {};
     text = text.substr(0, text.find_last_not_of(" \t\r\n") + 1);
+    if (text.starts_with("/goal ")) return "/goal";
     for (auto& cmd : chat_commands)
         if (cmd.name == text) return cmd.name;
     return {};

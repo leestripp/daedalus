@@ -121,6 +121,7 @@ public:
     sigc::signal<void(bool)> verifier_active_changed;
     sigc::signal<void(std::string)> user_message_sent; // echo for the UI
     sigc::signal<void(std::string)> text_delta;        // assistant text chunk
+    sigc::signal<void(nlohmann::json)> goals_changed;
     sigc::signal<void(std::string)> agent_summary;     // stop-tool summary (§7.3)
     // Presentation only. Keep media paths and progress out of voice synthesis.
     sigc::signal<void(std::string)> presentation_message;
@@ -191,6 +192,9 @@ private:
     // turn thread has returned, the wake starts a fresh drain via send_message("").
     // Icarus owns pending messages. The host only forwards a drain request.
     bool turn_requested_ = false;
+    bool goal_active_ = false;
+    bool goal_completed_ = false;
+    bool goal_pending_ = false; // worker only, cleared after joining
 };
 
 } // namespace monkeybyte

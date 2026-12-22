@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <numeric>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <thread>
@@ -23,6 +24,11 @@ bool identifier(const std::string &s) {
     return !s.empty() && s.size() < 256 &&
            s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") ==
                std::string::npos;
+}
+long long latest_ordinal(const nlohmann::json& turns) {
+    return std::accumulate(turns.begin(), turns.end(), -1LL, [](long long latest, const nlohmann::json& t) {
+        return std::max(latest, t.at("ordinal").get<long long>());
+    });
 }
 std::string prompt_id() {
     return "mb-" + std::to_string(getpid()) + "-" +
@@ -349,6 +355,88 @@ AppSession::Result KimiServer::open(const Json &params) {
     return Json{{"thread", {{"id", session}}}};
 }
 
+// §Goals 2026-12-21. KAP 1.x intentionally omits goals from REST metadata.
+// Subscribe to the main agent and read its authoritative snapshot. Never
+// infer successful completion from a missing objective or an idle session.
+AppSession::Result KimiServer::goal(const std::string& action, const Json& desired) {
+    if (!action.empty()) {
+        Json config = Json::object();
+        if (action == "create" || action == "edit")
+            config["goal_objective"] = desired.at("objective");
+        if (action == "edit" || action == "pause" || action == "resume")
+            config["goal_control"] = action;
+        else if (action == "clear" || action == "cancel")
+            config["goal_control"] = "cancel";
+        else if (action != "create")
+            return std::unexpected("This Kimi control is unavailable");
+        if (action == "resume") {
+            auto last = request(base + "/agents/main/turns?page_size=1");
+            if (!last)
+                return last;
+            goal_cursor = latest_ordinal(last->at("turns"));
+        }
+        auto result = request(base + "/profile", {{"agent_config", config}});
+        if (!result)
+            return std::unexpected(result.error());
+    }
+#if LIBCURL_VERSION_NUM >= 0x075600
+    auto url = "ws" + origin.substr(4) + "/api/v1/ws";
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(
+        curl_slist_append(nullptr, ("Authorization: Bearer " + token).c_str()), curl_slist_free_all);
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> client(curl_easy_init(), curl_easy_cleanup);
+    if (!client || !headers)
+        return std::unexpected("Cannot initialize Kimi events");
+    auto* h = client.get();
+    curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(h, CURLOPT_PROXY, "");
+    curl_easy_setopt(h, CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(h, CURLOPT_CONNECT_ONLY, 2L);
+    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, 3000L);
+    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    if (curl_easy_perform(h) != CURLE_OK)
+        return std::unexpected("Kimi goal events unavailable");
+    auto msg = Json{{"type", "subscribe"}, {"request_id", prompt_id()}, {"session_id", session}}.dump();
+    size_t sent = 0;
+    if (curl_ws_send(h, msg.data(), msg.size(), &sent, 0, CURLWS_TEXT) != CURLE_OK || sent != msg.size())
+        return std::unexpected("Kimi goal subscription failed");
+    auto until = std::chrono::steady_clock::now() + 3s;
+    std::string buffer;
+    while (std::chrono::steady_clock::now() < until) {
+        char bytes[8192];
+        size_t n = 0;
+        const curl_ws_frame* meta = nullptr;
+        auto rc = curl_ws_recv(h, bytes, sizeof(bytes), &n, &meta);
+        if (rc == CURLE_AGAIN) {
+            std::this_thread::sleep_for(10ms);
+            continue;
+        }
+        if (rc != CURLE_OK || !meta || (meta->flags & CURLWS_CLOSE))
+            break;
+        if (!(meta->flags & (CURLWS_TEXT | CURLWS_CONT)))
+            continue;
+        buffer.append(bytes, n);
+        if (buffer.size() > 4 * 1024 * 1024)
+            break;
+        if (meta->bytesleft || (meta->flags & CURLWS_CONT))
+            continue;
+        auto frame = Json::parse(buffer, nullptr, false);
+        buffer.clear();
+        if (!frame.is_object() || frame.value("type", "") != "goal" ||
+            frame.value("session_id", "") != session || frame.value("agent_id", "") != "main")
+            continue;
+        if (!frame.contains("goal") || frame["goal"].is_null())
+            return Json(nullptr);
+        const auto& g = frame.at("goal");
+        return Json{{"objective", g.at("objective")},
+                    {"status", g.at("status")},
+                    {"turnsUsed", g.value("turns_used", 0LL)},
+                    {"tokensUsed", g.value("tokens_used", 0LL)},
+                    {"timeUsedSeconds", g.value("wall_clock_ms", 0LL) / 1000}};
+    }
+#endif
+    return std::unexpected("Kimi goal snapshot unavailable. Check KAP and libcurl WebSocket support.");
+}
+
 AppSession::Result KimiServer::answer(const Json &interaction) {
     auto id = interaction.value("interaction_id", "");
     if (!identifier(id) || interaction.value("session_id", "") != session)
@@ -428,19 +516,23 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
     auto last = request(base + "/agents/main/turns?page_size=1");
     if (!last)
         return last;
-    long long cursor = -1;
-    for (const auto &t : last->at("turns"))
-        cursor = std::max(cursor, t.at("ordinal").get<long long>());
+    long long cursor = latest_ordinal(last->at("turns"));
     {
         std::lock_guard lock(mutex);
         if (cancel)
             return Json{{"status", "interrupted"}};
     }
-    auto sent = request(base + "/prompts", {{"prompt_id", prompt_id()}, {"content", input}});
-    if (!sent)
-        return sent;
-    if (sent->value("status", "") != "running" && sent->value("status", "") != "queued")
-        return std::unexpected("Kimi did not accept the prompt");
+    const bool adopt = input.is_null();
+    if (adopt)
+        cursor = goal_cursor;
+    else {
+        auto sent = request(base + "/prompts", {{"prompt_id", prompt_id()}, {"content", input}});
+        if (!sent)
+            return sent;
+        if (sent->value("status", "") != "running" && sent->value("status", "") != "queued")
+            return std::unexpected("Kimi did not accept the prompt");
+    }
+    const auto wait_until = std::chrono::steady_clock::now() + 5s;
     running = true;
     struct Reset {
         bool &value;
@@ -450,6 +542,8 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
     auto next_limits = std::chrono::steady_clock::now() + 60s;
     std::map<std::string, std::string> seen;
     bool observed_turn = false;
+    bool goal_changed = false, goal_complete = false;
+    std::string goal_created;
     bool stopping = false;
     auto deadline = std::chrono::steady_clock::time_point::max();
     for (;;) {
@@ -521,6 +615,21 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
             }
             continuation = t.value("continuation", "") == "turn" || t.value("status", "") == "running";
             for (const auto &item : t.at("items")) {
+                // KAP drops the goal snapshot on completion. Require the
+                // successful main-agent tool decision as positive evidence.
+                if (item.value("type", "") == "tool_call" && item.value("status", "") == "ended" &&
+                    item.value("outcome", "") == "completed" && item.contains("input") &&
+                    item.at("input").is_object()) {
+                    auto name = item.value("name", "");
+                    auto& args = item.at("input");
+                    if (name == "UpdateGoal" || name == "CreateGoal" || name == "SetGoalBudget") {
+                        goal_changed = true;
+                        if (name == "CreateGoal")
+                            goal_created = args.value("objective", "");
+                        if (name != "SetGoalBudget")
+                            goal_complete = name == "UpdateGoal" && args.value("status", "") == "complete";
+                    }
+                }
                 if (!cb.event)
                     continue;
                 const auto type = item.value("type", "");
@@ -573,8 +682,18 @@ AppSession::Result KimiServer::turn(const Json &input, std::mutex &mutex, bool &
         // §KAP-COMPACT-TURN (2026-12-17): /prompts can return before KAP has
         // published the new turn. The idle session and completed outcome still
         // describe the preceding compaction until that new ordinal appears.
+        if (!observed_turn && adopt && std::chrono::steady_clock::now() > wait_until)
+            return Json{{"status", "completed"}, {"waiting", true}};
         if (!observed_turn)
             continue;
+        goal_cursor = cursor;
+        if (goal_changed) {
+            report_limits();
+            return Json{{"status", "completed"},
+                        {"goalChanged", true},
+                        {"goalComplete", goal_complete},
+                        {"goalCreated", goal_created}};
+        }
         report_limits();
         return Json{{"status", "completed"}};
     }

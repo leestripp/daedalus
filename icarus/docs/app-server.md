@@ -83,3 +83,25 @@ desktop tools. Before thread/start a short-lived client may call
 `icarus/history` or `icarus/clear` with an absolute cwd, or `icarus/discover`
 with a local provider name. Keep transcript handling and model HTTP calls
 inside Icarus. Codex and Kimi are separate CLI children of MonkeyByte.
+
+## Goal control
+
+After opening a thread, send `icarus/goal` with its `threadId` and a
+`command` from the [goal commands](cli.md#goals). Omit the command for
+status. The server rejects mismatched threads and busy mutations. Interrupt
+a running step with the usual `turn/interrupt` and wait for completion.
+
+```json
+{"id":15,"method":"icarus/goal","params":{"threadId":"THREAD","command":"/goal create --turns 3 Run and verify the tests"}}
+```
+
+The result contains `goal` (object or null), `queue` (ordered strings),
+`history` (newest first) and `goalPending`. A goal includes `objective`,
+`status`, `turnsUsed`, `tokensUsed`, `timeUsedSeconds`, `turnLimit`, and
+optional `note`, `tokenBudget` and `timeBudget`. On turns with a goal,
+`icarus/goals` carries the snapshot under `state` and `turn/completed`
+reports `turn.goalPending`. When pending, schedule one `icarus/drain` after
+queued user messages. Never resubmit the objective. A successful turn can
+leave a blocked, paused, budgetLimited or complete goal. Only a pending
+step grants automatic continuation. Clearing native history removes that
+branch's goal state too.

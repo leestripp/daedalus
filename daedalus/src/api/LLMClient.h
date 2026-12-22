@@ -155,6 +155,7 @@ private:
     // §Usage 2026-12-15. Context can be re-estimated during compaction.
     // Preserve the actual provider response count separately for host displays.
     std::optional<int> last_response_tokens_;
+    std::int64_t goal_tokens_ = 0, goal_work_calls_ = 0;
     int last_total_tokens_ = 0;
     int last_prompt_tokens_ = 0;
     int last_completion_tokens_ = 0;
@@ -647,6 +648,7 @@ public:
     
     // Stats getters for user display
     std::optional<int> get_response_tokens() const { return last_response_tokens_; }
+    auto goal_usage() const { return std::pair{goal_tokens_, goal_work_calls_}; }
     int get_total_tokens() const { return last_total_tokens_; }
     int get_prompt_tokens() const { return last_prompt_tokens_; }
     int get_completion_tokens() const { return last_completion_tokens_; }

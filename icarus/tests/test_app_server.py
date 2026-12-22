@@ -14,6 +14,7 @@ ICARUS = Path(sys.argv[1]).resolve()
 
 class Provider(http.server.BaseHTTPRequestHandler):
     requests = []
+    decision = None
 
     def do_GET(self):
         assert self.path == "/v1/models"
@@ -28,7 +29,17 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        if len(self.requests) in (1, 4):
+        if Provider.decision == "work":
+            Provider.decision = "progress"
+            fn = dict(name="app_ui_control", arguments='{"command":"app.geometry"}')
+            tool = dict(id="call_work", index=0, type="function", function=fn)
+            parts = [(dict(role="assistant", tool_calls=[tool]), "tool_calls")]
+        elif Provider.decision:
+            fn = dict(name="update_goal", arguments=json.dumps(dict(status=Provider.decision, evidence="fixture checked")))
+            Provider.decision = None
+            tool = dict(id="call_goal", index=0, type="function", function=fn)
+            parts = [(dict(role="assistant", tool_calls=[tool]), "tool_calls")]
+        elif len(self.requests) in (1, 4):
             fn = dict(name="app_ui_control", arguments='{"command":"app.geometry"}')
             tool = dict(id="call_test", index=0, type="function", function=fn)
             parts = [(dict(role="assistant", tool_calls=[tool]), "tool_calls")]
@@ -131,8 +142,64 @@ def check_server(root, env):
                 if frame.get("method") == "turn/completed":
                     assert frame["params"]["turn"]["status"] == "interrupted"
                     break
-            server.shutdown()
             assert len(Provider.requests) == 4
+            def goal(cmd):
+                return request(81, "icarus/goal", threadId=thread, command=cmd)["result"]
+            assert goal("/goal create --turns 4 --seconds 80 MVP")["goalPending"]
+            assert goal("status")["goal"]["timeBudget"] == 80
+            assert goal("next verify")["queue"] == ["verify"]
+            assert not goal("pause")["goalPending"]
+            assert goal("limit 1")["goal"]["turnLimit"] == 1
+            assert goal("resume")["goalPending"]
+            request(82, "icarus/drain", threadId=thread)
+            while True:
+                frame = read()
+                if frame.get("method") == "turn/completed":
+                    assert not frame["params"]["turn"]["goalPending"]
+                    break
+            assert goal("status")["goal"]["status"] == "blocked"
+            assert "update_goal" in str(Provider.requests[-1][1]["tools"])
+            assert "MVP" in str(Provider.requests[-1][1]["messages"])
+            assert "error" in request(83,"icarus/goal",threadId=thread,command="resume")
+            assert goal("clear")["goal"] is None
+            assert goal("replace first")["goalPending"]
+            Provider.decision = "complete"
+            request(84, "icarus/drain", threadId=thread)
+            while True:
+                frame = read()
+                if frame.get("method") == "turn/completed":
+                    assert frame["params"]["turn"]["goalPending"]
+                    break
+            state = goal("status")
+            assert state["goal"]["objective"] == "verify" and not state["queue"], state
+            assert state["history"][0]["status"] == "complete"
+            assert goal("limit 1")["goalPending"]
+            Provider.decision = "work"
+            request(85, "icarus/drain", threadId=thread)
+            while True:
+                frame = read()
+                if frame.get("method") == "icarus/hostTool":
+                    send(id=frame["id"], result=dict(status="success", text="fixture checked"))
+                if frame.get("method") == "turn/completed":
+                    assert not frame["params"]["turn"]["goalPending"]
+                    break
+            assert goal("status")["goal"]["status"] == "budgetLimited"
+            assert not goal("limit 3")["goalPending"]
+            assert goal("resume")["goalPending"]
+            Provider.decision = "work"
+            turn = request(86, "icarus/drain", threadId=thread)
+            while read()["method"] != "icarus/hostTool":
+                pass
+            send(id=87, method="turn/interrupt",
+                 params=dict(threadId=thread, turnId=turn["result"]["turn"]["id"]))
+            while True:
+                frame = read()
+                if frame.get("method") == "turn/completed":
+                    assert frame["params"]["turn"]["status"] == "interrupted"
+                    assert not frame["params"]["turn"]["goalPending"]
+                    break
+            assert goal("status")["goal"]["status"] == "paused"
+            server.shutdown()
             assert all(path == "/v1/chat/completions" for path, _ in Provider.requests)
             assert "BRIDGE_OK" in str(Provider.requests[1][1]["messages"])
             assert "question 6" in str(Provider.requests[2][1]["messages"])
@@ -171,6 +238,26 @@ event("turn/completed",turn=dict(id="B",status="completed",error=None))
                             capture_output=True, timeout=10)
     assert result.returncode == 0 and result.stdout.strip() == "ROUTE", result
     fixture = fake.read_text()
+    # Codex starts its own goal turn. Never submit a duplicate prompt.
+    fake.write_text(fixture.split("reply(read()['id'],turn=")[0] + """
+msg=read()
+assert msg["method"]=="thread/goal/get"
+reply(msg["id"],goal=None)
+msg=read()
+assert msg["method"]=="thread/goal/set" and msg["params"]["origin"]=="user"
+g=dict(objective="MVP",status="active")
+event("turn/started",turn=dict(id="B"))
+reply(msg["id"],goal=g)
+event("item/agentMessage/delta",delta="AUTONOMOUS")
+event("thread/goal/updated",goal=dict(g,status="complete"))
+event("turn/completed",turn=dict(id="B",status="completed"))
+msg=read()
+assert msg["method"]=="thread/goal/get"
+reply(msg["id"],goal=dict(g,status="complete"))
+""")
+    result = subprocess.run(args, input="/goal MVP\n/goals\n/quit\n", text=True, env=env,
+                            capture_output=True, timeout=10)
+    assert result.returncode == 0 and result.stdout.count("AUTONOMOUS")==1 and "complete" in result.stdout, result
     # A workspace-write client must reject any mismatch, including a silent downgrade.
     for sandbox in ('None', 'dict(type="readOnly")', 'dict(type="dangerFullAccess")'):
         fake.write_text(fixture.replace('sandbox=dict(type="workspaceWrite")', 'sandbox=' + sandbox))

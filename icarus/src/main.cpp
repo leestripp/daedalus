@@ -1,3 +1,4 @@
+#include <daedalus/GoalRunner.h>
 #include <workbench/ChatCommands.h>
 #include <workbench/CliAgents.h>
 // SPDX-License-Identifier: BSL-1.0
@@ -680,14 +681,22 @@ int main(int argc, char* argv[]) {
             input_queue.wake();
         });
 
+        daedalus::GoalRunner goals(agent);
         bool header_printed = false;
         while (!g_shutting_down.load()) {
-            if (agent.pending_count() > 0 || agent.pending_steer_count() > 0) {
+            if (agent.pending_count() > 0 || agent.pending_steer_count() > 0 ||
+                (goals.pending() && input_queue.empty())) {
                 header_printed = false;
                 input_thread.resume();
                 sink->start_agent_turn();
-                agent.run_one_turn();
+                const bool pursuing = goals.pending();
+                goals.run_one_turn();
                 sink->stop_agent_turn();
+                if (pursuing) {
+                    auto state = goals.command("status");
+                    if (state)
+                        std::cout << workbench::Goals::describe(*state) << "\n";
+                }
                 continue;
             }
 
@@ -744,6 +753,11 @@ int main(int argc, char* argv[]) {
                 icarus::ui::InputReader::add_history(line);
             }
 
+            if (line == "/goal" || line == "/goals" || line.starts_with("/goal ")) {
+                auto result = goals.command(line);
+                std::cout << (result ? workbench::Goals::describe(*result) : result.error()) << "\n";
+                continue;
+            }
             // -------- In-session commands --------
             if (line == "/quit" || line == "/exit") {
                 std::cout << "Exiting. Goodbye!\n";
@@ -1774,7 +1788,7 @@ int main(int argc, char* argv[]) {
             // pause/resume around output in between.
             sink->start_agent_turn();
             agent.submit_user_message(std::move(line));
-            agent.run_one_turn();
+            goals.run_one_turn();
             sink->stop_agent_turn();
             // The next iteration prints the prompt before reading a line.
         }

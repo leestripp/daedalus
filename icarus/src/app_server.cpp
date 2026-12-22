@@ -1,3 +1,4 @@
+#include <daedalus/GoalRunner.h>
 #include <daedalus/CliAgents.h>
 #include <daedalus/default_paths.h>
 #include <daedalus/model_discovery.h>
@@ -173,6 +174,7 @@ class DesktopTool final : public daedalus::BaseTool {
 struct Server {
     std::shared_ptr<Channel> channel;
     std::unique_ptr<Agent> agent;
+    std::unique_ptr<GoalRunner> goals;
     std::jthread worker;
     std::atomic<bool> busy{false};
     bool initialized = false;
@@ -201,7 +203,7 @@ struct Server {
                 if (!text.empty())
                     agent->submit_user_message(std::move(text), {}, source);
                 if (!channel->cancelled)
-                    agent->run_one_turn();
+                    goals->run_one_turn();
             }
             if (channel->cancelled || agent->state() == AgentState::Cancelled) {
                 agent->clear_pending_messages();
@@ -217,6 +219,12 @@ struct Server {
         json turn = {{"id", std::to_string(channel->turn.load())}, {"status", status}};
         if (!error.empty())
             turn["error"] = {{"message", error}};
+        if (status != "completed" && goals->pending())
+            (void)goals->command("pause");
+        if (auto state = goals->command("status"); state && !state->at("goal").is_null()) {
+            channel->event("icarus/goals", {{"state", *state}});
+            turn["goalPending"] = status == "completed" && goals->pending();
+        }
         channel->publish_stats();
         busy = false;
         channel->event("turn/completed", {{"turn", turn}});
@@ -266,6 +274,7 @@ struct Server {
                 });
             } else {
                 std::vector<fs::path> dirs{resolve_agent_dir(root, branch)};
+                fs::remove(dirs.front() / "goals.json");
                 if (branch.empty()) dirs.push_back(root / ".daedalus");
                 for (const auto &dir : dirs) {
                     for (auto suffix : {"", ".tmp", ".crash"})
@@ -378,6 +387,7 @@ struct Server {
                 next->register_tool(std::make_unique<DesktopTool>(channel, def));
             }
             agent = std::move(next);
+            goals = std::make_unique<GoalRunner>(*agent);
             channel->current = agent.get();
             json tools = json::array(), skills = json::array();
             auto describe = [](const auto &entry) {
@@ -396,6 +406,17 @@ struct Server {
         }
         if (!agent || p.value("threadId", "") != channel->thread_id)
             return fail("Invalid thread");
+        if (method == "icarus/goal") {
+            if (busy)
+                return fail("Wait for the turn to finish or press Stop");
+            if (worker.joinable())
+                worker.join();
+            auto result = goals->command(p.value("command", "status"));
+            if (!result)
+                return fail(result.error());
+            (*result)["goalPending"] = goals->pending();
+            return reply(*result);
+        }
         if (method == "icarus/fork") {
             if (busy) return fail("Wait for the turn to finish");
             if (worker.joinable()) worker.join();

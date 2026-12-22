@@ -181,6 +181,14 @@ or a compatible version with KAP 1.x.
 
 Each CLI manages its own history, permissions and tools.
 
+Click **Goals** or enter `/goals` to see the current objective, usage, queue
+and history. Use **Start goal** for a new objective and **Queue next** for
+follow-ups that should run after successful completion. You can reuse a name
+such as MVP. Pause or interrupt before editing an active goal. Clear archives
+the current objective. **Start next** runs the first waiting item manually.
+The [goal controls](docs/design.md#conversation-goals) vary by engine.
+Kimi goal controls require libcurl with WebSocket support.
+
 - **Keep typing while it works** — the input is never disabled. Messages
   sent mid-turn with **Send** are queued (FIFO) and run when the current
   turn finishes. To steer an active task, type the guidance and click

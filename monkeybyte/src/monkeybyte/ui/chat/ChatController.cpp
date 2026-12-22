@@ -1,3 +1,4 @@
+#include <workbench/Goals.h>
 #include <climits>
 #include "monkeybyte/backend/ChatMedia.h"
 #include "DesktopContext.h"
@@ -506,7 +507,14 @@ void ChatController::ensure_remote(const std::string& display) {
     }
     auto session = std::make_shared<workbench::AppSession>(workbench::AppSession::Callbacks{
         .event = [this,workspace,codex](const std::string& name, const json& p) {
-            if (name == "thread/compacted" || name == "kimi/compacted") {
+            if (name == "goals/state") {
+                const auto& goal = p.at("goal");
+                auto status = goal.is_object() ? goal.value("status", "") : "";
+                if (goal_active_ && status == "complete") goal_completed_ = true;
+                goal_active_ = status == "active";
+                if (goal_active_) goal_completed_ = false;
+                goals_changed.emit({{"workspace", workspace}, {"engine", engine_}, {"state", p}});
+            } else if (name == "thread/compacted" || name == "kimi/compacted") {
                 if (!compaction_reported_) {
                     compaction_reported_ = true;
                     sink_->on_compaction(0, 0);
@@ -658,17 +666,20 @@ void ChatController::ensure_remote(const std::string& display) {
             turn_request_received.emit();
         },
         .interrupted = [this] { return state() == ChatState::Cancelling; },
-        .host_tool = [this,codex,workspace](const std::string& name, const json& args) -> json {
+        .host_tool = [this, codex, workspace](const std::string& name, const json& args) -> json {
             if (state() == ChatState::Processing && args.is_object()) {
                 auto blocked = services_.store.load_disabled_tools();
-                if (std::ranges::find(blocked,name)!=blocked.end()) return {{"error","Tool disabled"}};
+                if (std::ranges::find(blocked,name)!=blocked.end())
+                    return {{"error", "Tool disabled"}};
                 const bool read_only = codex && remote_config_.value("sandbox","read-only")=="read-only";
                 if (name == "show_media") {
                     auto preview = media::presentation(workspace,args);
-                    if (preview.empty()) return {{"error","Expected a supported local workspace media file"}};
+                    if (preview.empty())
+                        return {{"error", "Expected a supported local workspace media file"}};
                     presentation_message.emit(preview);
                     json receipt = {{"status","ok"},{"presented",true}};
-                    if (!codex) receipt["historyMarkdown"] = preview;
+                    if (!codex)
+                        receipt["historyMarkdown"] = preview;
                     return receipt;
                 }
                 if (name == "vault") {
@@ -681,7 +692,8 @@ void ChatController::ensure_remote(const std::string& display) {
                                state() == ChatState::Processing;
                     });
                 }
-                if (name=="web_search") return workbench::run_search(args);
+                if (name=="web_search")
+                    return workbench::run_search(args);
                 if (name=="brain") {
                     auto action = args.value("action","");
                     if (read_only && action != "list" && action != "read" && action != "search" &&
@@ -716,14 +728,16 @@ void ChatController::ensure_remote(const std::string& display) {
                     }
                     return {{"pages", pages}};
                 }
-                if (name == "web_fetch") return WebFetchTool::run(args);
+                if (name == "web_fetch")
+                    return WebFetchTool::run(args);
                 auto action = workbench::desktop_action(name);
                 if (name == "app_ui_control" || action) {
                     if (std::ranges::find(blocked,"app_ui_control")!=blocked.end())
                         return {{"error","Desktop control disabled"}};
                     const auto cmd = action ? std::string(action->command) : args.value("command","");
                     json values = action ? args : args.value("args",json::object());
-                    if (!values.is_object()) return {{"error","Expected an argument object"}};
+                    if (!values.is_object())
+                        return {{"error", "Expected an argument object"}};
                     for (const auto &alias : workbench::desktop_actions())
                         if (cmd==alias.command && std::ranges::find(blocked,alias.name)!=blocked.end())
                             return {{"error","Tool disabled"}};
@@ -911,8 +925,7 @@ void ChatController::ensure_remote(const std::string& display) {
                 }
             }
             return {{"status","error"},{"error","Host operation unavailable"}};
-        }
-    });
+        }});
     if (engine_!="icarus") {
         std::lock_guard lock(snapshot_mutex_);
         servers_ = {"monkeybyte"};
@@ -941,6 +954,26 @@ std::string ChatController::remote_turn(const std::string& text, std::string_vie
     const auto effort = engine_ == "codex" ?
         services_.store.get("codex.effort." + active_model_display_).value_or("") : "";
     auto session = remote_.load();
+    if (command == "/goal" || command == "/goals") {
+        auto result = session->goal(text);
+        // A follow-up submitted during the final step reaches the owner
+        // just after the engine checked its empty queue. Start it once.
+        if (result && goal_completed_ && text.starts_with("/goal next ") &&
+            result->at("goal").is_object() && result->at("goal").value("status","") == "complete" &&
+            result->at("queue").size() == 1 && state() == ChatState::Processing)
+            result = session->goal("/goal start");
+        goal_completed_ = false;
+        if (!result) {
+            error_message.emit(result.error());
+            return "done";
+        }
+        goals_changed.emit({{"workspace", active_workspace_}, {"engine", engine_}, {"state", *result}});
+        goal_active_ = result->at("goal").is_object() && result->at("goal").value("status","") == "active";
+        goal_pending_ = result->value("goalPending", goal_pending_);
+        if (text != "/goals")
+            agent_summary.emit(workbench::Goals::describe(*result));
+        return "done";
+    }
     if (command == "/skills") {
         std::string report = "Available skills";
         if (engine_ == "icarus") {
@@ -959,6 +992,8 @@ std::string ChatController::remote_turn(const std::string& text, std::string_vie
         if (!result) throw std::runtime_error(result.error());
         auto branch = result->at("branch").get<std::string>();
         services_.store.set(engine_ + ".thread." + active_workspace_, branch);
+        goals_changed.emit({{"workspace", active_workspace_}, {"engine", engine_}, {"state", nullptr}});
+        goal_pending_ = goal_completed_ = goal_active_ = false;
         remote_.store(nullptr); // Reopen with normal workspace and permission checks.
         agent_summary.emit("Continuing on fork " + branch);
         return "done";
@@ -975,6 +1010,7 @@ std::string ChatController::remote_turn(const std::string& text, std::string_vie
         startup_steers_.clear();
     }, review && engine_ == "codex");
     if (!result) throw std::runtime_error(result.error());
+    goal_pending_ = result->value("goalPending", false);
     auto status = result->value("status","");
     if (status == "completed") return "done";
     if (status == "interrupted") return "cancelled";
@@ -1063,7 +1099,11 @@ void ChatController::send_message(const std::string& text,
         mid_turn = state_ == ChatState::Processing ||
                    state_ == ChatState::Cancelling;
         if (text.empty()) turn_requested_ = true;
-        else queued_messages_.push_back({command.empty() ? std::move(full) : std::string{}, command});
+        else
+            queued_messages_.push_back({(command.empty() || command == "/goal" || command == "/goals")
+                                            ? std::move(full)
+                                            : std::string{},
+                                        command});
         if (!mid_turn) state_ = ChatState::Processing;
     }
     if (!text.empty() && (command.empty() || command == "/review")) user_message_sent.emit(text); // immediate user echo
@@ -1082,6 +1122,7 @@ void ChatController::send_message(const std::string& text,
             // Per-turn capture — errors from a previous turn must not
             // leak into this turn's banner.
             sink_->clear_errors();
+            goal_completed_ = false;
             bool first_turn = true;
             for (;;) {
                 std::string next;
@@ -1093,6 +1134,12 @@ void ChatController::send_message(const std::string& text,
                         startup_steers_.clear();
                         turn_requested_ = false;
                         if (state_ == ChatState::Cancelling) reason = "cancelled";
+                        goal_pending_ = false;
+                    } else if (goal_pending_ && engine_ != "icarus" &&
+                               (queued_messages_.empty() ||
+                                !queued_messages_.front().text.starts_with("/goal next "))) {
+                        // These turns have already started in the CLI.
+                        goal_pending_ = false;
                     } else if (!queued_messages_.empty()) {
                         // §Commands 2026-12-17. Merge adjacent prompts only.
                         // A command separates the prompts before and after it.
@@ -1109,6 +1156,8 @@ void ChatController::send_message(const std::string& text,
                         // Click between the CLI finishing and the drain check.
                         next = std::move(startup_steers_.front());
                         startup_steers_.pop_front();
+                    } else if (goal_pending_) {
+                        goal_pending_ = false;
                     } else {
                         state_ = ChatState::Idle;
                         transitioned = true;
@@ -1125,6 +1174,7 @@ void ChatController::send_message(const std::string& text,
             }
         } catch (const std::exception& e) {
             remote_.store(nullptr);
+            goal_pending_ = false;
             reason = state() == ChatState::Cancelling ? "cancelled" : "error";
             {
                 std::lock_guard lock(state_mutex_);
@@ -1321,6 +1371,7 @@ void ChatController::clear(bool wipe_session) {
     sink_->cancel_all_approvals();
     if (turn_thread_.joinable()) turn_thread_.join();
     remote_.store(nullptr);
+    goal_pending_ = goal_completed_ = goal_active_ = false;
     remote_pending_ = false;
     external_thread_.clear();
     // Resolve the target root before active_workspace_ is reset below.

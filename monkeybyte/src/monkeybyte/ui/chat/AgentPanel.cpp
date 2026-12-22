@@ -123,6 +123,7 @@ AgentPanel::AgentPanel(AppServices& services)
 }
 
 AgentPanel::~AgentPanel() {
+    goals_window_.hide();
     commands_.unparent();
     state_cache_timer_.disconnect();
     ++history_generation_;
@@ -452,7 +453,28 @@ void AgentPanel::build_header() {
     permissions->set_margin_bottom(8);
     permissions->append(access_dropdown_);
     permissions->append(approval_dropdown_);
+    goals_button_.set_tooltip_text("Manage goals and follow-ups");
+    goals_button_.signal_clicked().connect([this] { ui_guard("open goals", [this] { show_goals(); }); });
+    permissions->append(goals_button_);
     append(*permissions);
+    goal_strip_.set_ellipsize(Pango::EllipsizeMode::END);
+    goal_strip_.set_xalign(0);
+    goal_strip_.set_margin_start(14);
+    goal_strip_.set_margin_end(14);
+    goal_strip_.set_margin_bottom(6);
+    goal_strip_.add_css_class("accent");
+    goal_strip_.set_visible(false);
+    append(goal_strip_);
+    goals_window_.set_title("Agent goals");
+    goals_window_.set_default_size(530, 560);
+    goals_window_.set_hide_on_close(true);
+    goals_scroll_.set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+    goals_rows_.set_margin(20);
+    goals_scroll_.set_child(goals_rows_);
+    goals_window_.set_child(goals_scroll_);
+    goal_entry_.set_placeholder_text("Objective and completion criteria");
+    goal_error_.set_wrap(true);
+    goal_error_.add_css_class("error");
 
     // error banner (§7.2)
     error_banner_.add_css_class("error-banner");
@@ -694,6 +716,19 @@ void AgentPanel::wire_controller() {
         conversation_view_->follow_tail();
     });
 
+    marshal<nlohmann::json>(controller_->goals_changed, [this](const nlohmann::json& payload) {
+        ui_guard("goal update", [&] {
+            if (payload.at("engine") != engine_ ||
+                payload.at("workspace") !=
+                    std::filesystem::weakly_canonical(services_.files.workspace()).string())
+                return;
+            goals_state_ = payload.at("state");
+            if (goals_state_.is_null())
+                reset_goals();
+            else
+                render_goals();
+        });
+    });
     marshal<std::string>(controller_->agent_summary, [this](const std::string& summary) {
         finalize_active_bubble();
         conversation_model_.append_assistant(summary, "system:context-status");
@@ -929,6 +964,8 @@ void AgentPanel::set_processing(ChatState state) {
     if (steering) steer_btn_.add_css_class("suggested-action");
     else steer_btn_.remove_css_class("suggested-action");
     processing_ = processing;
+    if (goals_window_.get_visible())
+        render_goals();
     engine_dropdown_.set_sensitive(!processing);
     access_dropdown_.set_sensitive(!processing);
     approval_dropdown_.set_sensitive(!processing);
@@ -945,6 +982,8 @@ void AgentPanel::refresh_stop_button() {
 }
 
 void AgentPanel::show_error(const std::string& message) {
+    if (goals_window_.get_visible())
+        goal_error_.set_text(message);
     error_banner_.set_text(message);
     error_banner_.set_visible(true);
 }
@@ -1001,6 +1040,14 @@ bool AgentPanel::command_key(guint key) {
 bool AgentPanel::local_command(const std::string& text) {
     auto command = workbench::chat_command(text);
     std::ostringstream out;
+    if (command == "/goals") {
+        show_goals();
+        return true;
+    }
+    if (command == "/goal" && text == "/goal pause" && processing_) {
+        cancel_session();
+        return true;
+    }
     if (command == "/help") {
         out << "Commands for " << engine_;
         for (auto& cmd : workbench::chat_commands)
@@ -1047,6 +1094,10 @@ void AgentPanel::on_send() {
     error_banner_.set_visible(false);
     input_.get_buffer()->set_text("");
     if (local_command(text)) return;
+    if (workbench::chat_command(text.raw()) == "/goal") {
+        goal_command(text.raw());
+        return;
+    }
     controller_->send_message(text, current_model_display());
     // Activate in the Send handler, before GTK dispatches the next click.
     set_processing(controller_->state());
@@ -1198,38 +1249,46 @@ nlohmann::json AgentPanel::conversation_state() const {
     const auto regions_done = g_get_monotonic_time();
     const auto adjustment = conversation_view_->scroller().get_vadjustment();
     return {
-        {"engine",engine_},
-        {"command_matches",commands_.get_mapped() ? matches_.size() : 0},
-        {"model",current_model_display()},
+        {"engine", engine_},
+        {"command_matches", commands_.get_mapped() ? matches_.size() : 0},
+        {"model", current_model_display()},
         {"access_visible", access_dropdown_.get_visible()},
         {"approval_visible", approval_dropdown_.get_visible()},
         {"approval_index", approval_dropdown_.get_selected()},
         {"approval_choices", approval_dropdown_.get_model()->get_n_items()},
-        {"thinking_levels",efforts_.value(current_model_display(),json::array())},
-        {"thinking",thinking_dropdown_.get_selected_item() ?
-            std::dynamic_pointer_cast<const Gtk::StringObject>(thinking_dropdown_.get_selected_item())->get_string().raw() : ""},
-        {"discovering",discovering_},
+        {"thinking_levels", efforts_.value(current_model_display(), json::array())},
+        {"thinking",
+         thinking_dropdown_.get_selected_item()
+             ? std::dynamic_pointer_cast<const Gtk::StringObject>(thinking_dropdown_.get_selected_item())
+                   ->get_string()
+                   .raw()
+             : ""},
+        {"discovering", discovering_},
         {"model_size", conversation_model_.size()},
         {"revision", conversation_model_.revision()},
         {"user_turns", conversation_model_.user_turns()},
         {"message_count", conversation_model_.message_count()},
         {"history_loading", history_loading_},
         {"processing", processing_},
+        {"goal_status", goals_state_.is_object() && goals_state_.at("goal").is_object()
+                            ? goals_state_.at("goal").value("status", "")
+                            : ""},
         {"steer_enabled", steer_btn_.is_sensitive()},
         {"steer_highlighted", steer_btn_.has_css_class("suggested-action")},
         {"following", conversation_view_->following()},
         {"unseen_count", conversation_view_->unseen_count()},
         {"bound_rows", bound_rows},
         {"visible_text", std::move(visible_text)},
-        {"scroll", {{"value", adjustment->get_value()},
-                    {"upper", adjustment->get_upper()},
-                    {"page_size", adjustment->get_page_size()}}},
+        {"scroll",
+         {{"value", adjustment->get_value()},
+          {"upper", adjustment->get_upper()},
+          {"page_size", adjustment->get_page_size()}}},
         {"regions", std::move(regions)},
-        {"diagnostic_ms", {
-            {"bound", (bound_done - started) / 1000.0},
-            {"labels", (labels_done - bound_done) / 1000.0},
-            {"regions", (regions_done - labels_done) / 1000.0},
-            {"total", (regions_done - started) / 1000.0}}},
+        {"diagnostic_ms",
+         {{"bound", (bound_done - started) / 1000.0},
+          {"labels", (labels_done - bound_done) / 1000.0},
+          {"regions", (regions_done - labels_done) / 1000.0},
+          {"total", (regions_done - started) / 1000.0}}},
     };
 }
 
@@ -1259,6 +1318,7 @@ void AgentPanel::cancel_session() {
 }
 
 void AgentPanel::reset_agent() {
+    reset_goals();
     interrupt_narration();
     services_.voice->stop_all();
     // Agent teardown only; chat AND the persisted daedalus session are
@@ -1267,6 +1327,7 @@ void AgentPanel::reset_agent() {
 }
 
 void AgentPanel::clear_history() {
+    reset_goals();
     ++history_generation_;
     history_loading_ = false;
     send_btn_.set_sensitive(true);
@@ -1281,6 +1342,7 @@ void AgentPanel::clear_history() {
 }
 
 void AgentPanel::leave_workspace() {
+    reset_goals();
     ++catalog_generation_;
     discovering_ = false;
     always_approved_commands_.clear();

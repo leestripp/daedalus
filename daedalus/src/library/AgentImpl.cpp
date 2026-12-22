@@ -1159,6 +1159,12 @@ void AgentImpl::run_one_turn(std::stop_token st)
     set_state(map_from_internal(r));
 }
 
+std::pair<std::int64_t, std::int64_t> AgentImpl::goal_usage() const noexcept {
+    if (body_->client)
+        return body_->client->goal_usage();
+    return {};
+}
+
 AgentStats AgentImpl::stats() const noexcept
 {
     AgentStats s = stats_;

@@ -178,6 +178,13 @@ private:
             if (n <= 0) break;
             in.append(buf, static_cast<size_t>(n));
         }
+        // A parallel UI readiness probe must never count as a model turn.
+        if (!in.starts_with("POST /v1/chat/completions ")) {
+            constexpr std::string_view missing =
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            ::send(cfd, missing.data(), missing.size(), MSG_NOSIGNAL);
+            return;
+        }
         const std::string body = in.substr(body_start + 4);
 
         if (body.find("\"max_tokens\"") != std::string::npos) {

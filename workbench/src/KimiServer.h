@@ -16,6 +16,7 @@ class KimiServer {
     std::filesystem::path home;
     std::string origin, token, session, base;
     bool running = false;
+    long long goal_cursor = -1;
     Result request(const std::string &path, const Json &body = nullptr);
     void report_limits();
     Result turns(long long after);
@@ -30,6 +31,7 @@ class KimiServer {
     Result fork_session() { return request(base + ":fork", Json::object()); }
     Json limits();
     Result open(const Json &params);
+    Result goal(const std::string& action = {}, const Json& desired = nullptr);
     Result compact(std::mutex &mutex, bool &cancel);
     Result turn(const Json &input, std::mutex &mutex, bool &cancel, std::deque<std::string> &steers);
 };

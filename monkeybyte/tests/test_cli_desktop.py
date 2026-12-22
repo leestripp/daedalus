@@ -74,6 +74,26 @@ def call(command, **args):
         return json.load(response)
 
 
+def claim_control_port():
+    # bind(0) followed by close lets a parallel model server claim our port
+    # while GTK starts. Pick outside the kernel's ephemeral range and hold
+    # a Linux abstract-socket reservation across the handoff to the child.
+    low, high = map(int, Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split())
+    for offset in range(65536 - 1024):
+        candidate = 1024 + (os.getpid() + offset) % (65536 - 1024)
+        if low <= candidate <= high:
+            continue
+        reservation = socket.socket(socket.AF_UNIX)
+        try:
+            reservation.bind(f'\0monkeybyte-test-{candidate}')
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', candidate))
+            return reservation, candidate
+        except OSError:
+            reservation.close()
+    raise RuntimeError('No free loopback control port')
+
+
 def ready(engine):
     for _ in range(120):
         assert child.poll() is None
@@ -88,6 +108,14 @@ def ready(engine):
 
 
 def check_commands():
+    def wait_goal(expected):
+        for _ in range(60):
+            status = call('chat.state')['goal_status']
+            if status == expected:
+                return
+            time.sleep(.05)
+        raise AssertionError((engine, expected, status))
+
     def send(command, *expected):
         result = call('chat.send', text=command, timeout_s=15)
         assert result.get('reason') == 'done', (command, result, call('chat.state')['visible_text'])
@@ -137,7 +165,10 @@ def check_commands():
             send('/review', 'WORKS')
             assert 'Review the uncommitted changes' in str(LocalModel.requests[-1]['messages'])
             assert 'Workspace checked successfully' in str(LocalModel.requests[-1]['messages'])
+        send('/goal create test goal', 'test goal')
+        wait_goal('blocked' if engine == 'icarus' else 'complete')
         send('/fork', 'Continuing on fork')
+        wait_goal('')
         if engine == 'icarus':
             send('test after fork', 'WORKS')
             assert 'Review the uncommitted changes' in str(LocalModel.requests[-1]['messages'])
@@ -172,9 +203,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         path = root / name
         shutil.copyfile(Path(__file__).with_name('cli_fixture.py'), path)
         path.chmod(0o700)
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
+    control_reservation, port = claim_control_port()
     env = dict(HOME=home, XDG_DATA_HOME=home+'/data', XDG_CONFIG_HOME=home+'/config',
                XDG_CACHE_HOME=home+'/cache', GSETTINGS_SCHEMA_DIR=sys.argv[2],
                GSETTINGS_BACKEND='memory', MONKEYBYTE_CONTROL_PORT=str(port),
@@ -350,3 +379,4 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         if child.poll() is None:
             child.terminate()
         child.wait(timeout=8)
+        control_reservation.close()

@@ -106,6 +106,7 @@ void Agent::clear_pending_messages() noexcept { impl_->clear_pending_messages();
 // ---- Read-only views -------------------------------------------------------
 
 AgentState  Agent::state() const noexcept { return impl_->state(); }
+std::pair<std::int64_t, std::int64_t> Agent::goal_usage() const noexcept { return impl_->goal_usage(); }
 AgentStats  Agent::stats() const noexcept { return impl_->stats(); }
 const AgentConfig& Agent::config() const noexcept { return impl_->config(); }
 

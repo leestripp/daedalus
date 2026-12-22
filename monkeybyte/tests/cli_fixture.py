@@ -169,6 +169,7 @@ class Kap(http.server.BaseHTTPRequestHandler):
     limit5h = .0122
     ordinal = 0
     post_compact = 0
+    goal = None
 
     def reply(self, data):
         self.send_response(200)
@@ -181,7 +182,28 @@ class Kap(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         assert self.headers['Authorization'] == 'Bearer fixture'
-        if self.path == '/api/v1/models':
+        if self.path == '/api/v1/ws':
+            import base64, hashlib
+            key = self.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+            self.protocol_version = 'HTTP/1.1'
+            self.send_response(101)
+            self.send_header('Upgrade', 'websocket')
+            self.send_header('Connection', 'Upgrade')
+            self.send_header('Sec-WebSocket-Accept', base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            self.connection.settimeout(3)
+            opcode, size = self.rfile.read(2)
+            assert opcode == 129 and size & 128
+            size &= 127
+            if size == 126:
+                size = int.from_bytes(self.rfile.read(2),'big')
+            mask = self.rfile.read(4)
+            msg = json.loads(bytes(b ^ mask[i%4] for i,b in enumerate(self.rfile.read(size))))
+            assert msg['type'] == 'subscribe' and msg['session_id'] == 'x'
+            data = json.dumps(dict(type='goal', session_id='x', agent_id='main', goal=Kap.goal)).encode()
+            self.wfile.write(bytes([129,126])+len(data).to_bytes(2,'big')+data if len(data)>=126 else bytes([129,len(data)])+data)
+            self.close_connection = True
+        elif self.path == '/api/v1/models':
             self.reply(dict(items=[dict(model='fixture', support_efforts=['low'])]))
         elif self.path == '/api/v1/oauth/usage':
             quota = dict(limit5h=dict(usedRatio=Kap.limit5h, resetAt='2099-01-01T04:00:00Z'),
@@ -204,7 +226,10 @@ class Kap(http.server.BaseHTTPRequestHandler):
                 [dict(type='assistant_message', item_id='item', text=Kap.text)] +
                 ([dict(type='tool_call', item_id='tool-kimi', name='fixture_tool', status='ended',
                        outcome='completed', input=dict(query='fixture'), output='fixture output')]
-                 if Kap.text == 'WORKS' else [])))]
+                 if Kap.text == 'WORKS' else []) +
+                ([dict(type='tool_call', item_id='goal', name='UpdateGoal', status='ended',
+                       outcome='completed', input=dict(status='complete'), output='done')]
+                 if Kap.text == 'GOAL DONE' else [])))]
             self.reply(dict(turns=turns, has_more=False))
         else:
             raise AssertionError(self.path)
@@ -219,11 +244,21 @@ class Kap(http.server.BaseHTTPRequestHandler):
             connect(cfg['mcpServers']['monkeybyte'], True)
             Kap.text = ''
             self.reply(self.session())
+        elif self.path.endswith('/profile') and 'goal_objective' in body['agent_config']:
+            Kap.goal = dict(objective=body['agent_config']['goal_objective'], status='active')
+            self.reply(self.session())
         elif self.path.endswith('/profile'):
             assert body['agent_config']['permission_mode'] == 'yolo'
             self.reply(self.session())
         elif self.path.endswith('/prompts'):
             assert 'test' in body['content'][0]['text']
+            if body['content'][0]['text'] == 'test goal':
+                assert Kap.goal['objective'] == 'test goal'
+                Kap.goal = None
+                Kap.ordinal += 1
+                Kap.text = 'GOAL DONE'
+                self.reply(dict(status='running'))
+                return
             if 'interrupt test' in body['content'][0]['text']:
                 Kap.limit5h = .25
             if body['content'][0]['text'] == 'test after compact':
@@ -276,7 +311,12 @@ if sys.argv[1] == 'web':
     assert sys.argv[2:] == ['--json', '--host', '127.0.0.1', '--port', '0']
     with http.server.HTTPServer(('127.0.0.1', 0), Kap) as server:
         emit(origin=f'http://127.0.0.1:{server.server_port}', token='fixture', kimi_agent_protocol_version='1.0.0')
-        server.serve_forever()
+        # A failed desktop assertion can terminate the parent before the
+        # CLI teardown. Do not keep CTest's output pipe open in that case.
+        parent = os.getppid()
+        server.timeout = .25
+        while parent != 1 and os.getppid() == parent:
+            server.handle_request()
     sys.exit()
 
 for line in sys.stdin:
@@ -292,6 +332,14 @@ for line in sys.stdin:
     elif method == 'account/rateLimits/read':
         window = dict(usedPercent=20, windowDurationMins=10080, resetsAt=4070908800)
         emit(id=number, result=dict(rateLimits=dict(limitId='codex', primary=window, secondary=None)))
+    elif method == 'thread/goal/get':
+        emit(id=number,result=dict(goal=None))
+    elif method == 'thread/goal/set':
+        assert args['origin']=='user' and args['objective']=='test goal'
+        emit(id=number,result=dict(goal=dict(status='active',objective='test goal')))
+        emit(method='turn/started',params=dict(threadId='x',turn=dict(id='auto')))
+        emit(method='thread/goal/updated',params=dict(threadId='x',goal=dict(status='complete',objective='test goal')))
+        emit(method='turn/completed',params=dict(threadId='x',turn=dict(id='auto',status='completed')))
     elif method == 'thread/start':
         workspace = args['cwd']
         connect(tomllib.loads(sys.argv[-1])['mcp_servers']['monkeybyte'], False)

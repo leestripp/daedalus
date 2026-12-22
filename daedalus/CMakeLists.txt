@@ -314,6 +314,7 @@ set(LIBRARY_PUBLIC_SOURCES
 	src/library/ApprovalBridge.cpp
 	src/library/Agent.cpp
 	src/library/AgentImpl.cpp
+    src/library/GoalRunner.cpp
 	src/library/AgentSink.cpp
 	src/library/AgentState.cpp
 	src/library/LibraryToolContext.cpp

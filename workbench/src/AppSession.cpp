@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSL-1.0
 #include "KimiServer.h"
+#include <workbench/Goals.h>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -30,6 +32,27 @@ struct AppSession::Impl {
     DesktopMcp desktop;
     std::unique_ptr<KimiServer> kimi;
     std::string relay;
+    std::unique_ptr<Goals> goals;
+    std::string kimi_start;
+    Goals& goal_book() {
+        if (!goals) {
+            if (thread.empty() || thread.size() > 200 ||
+                thread.find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != thread.npos)
+                throw std::runtime_error("Invalid goal thread ID");
+            auto path = std::filesystem::path(field(options, "cwd")) / ".daedalus" / "goals" /
+                        (kimi ? "kimi" : "codex") / (thread + ".json");
+            goals = std::make_unique<Goals>(path);
+        }
+        return *goals;
+    }
+    void publish_goal(const Json& g) {
+        auto state = goal_book().observe(g);
+        if (!state)
+            throw std::runtime_error(state.error());
+        if (cb.event)
+            cb.event("goals/state", *state);
+    }
 
     explicit Impl(Callbacks c) : cb(std::move(c)) {}
     pid_t child = -1;
@@ -44,6 +67,7 @@ struct AppSession::Impl {
     std::deque<std::string> steers;
     std::string thread, failure;
     Json options;
+    bool wake_on_goal = false;
     bool accepting_steers = false;
     bool active = false, cancel = false, native = false;
     size_t buffered = 0;
@@ -94,12 +118,18 @@ struct AppSession::Impl {
                     cb.pending();
                     continue;
                 }
-                std::lock_guard lock(mutex);
+                std::unique_lock lock(mutex);
+                bool notify = wake_on_goal && field(msg, "method") == "turn/started";
+                if (notify)
+                    wake_on_goal = false;
                 buffered += size;
                 if (buffered > limit || frames.size() > 32768)
                     return "Agent event backlog exceeded";
                 frames.emplace_back(std::move(msg), size);
                 ready.notify_one();
+                lock.unlock();
+                if (notify && cb.pending)
+                    cb.pending();
             }
             line.erase(0, start);
         }
@@ -123,6 +153,9 @@ struct AppSession::Impl {
     }
     Result exchange(std::string method, Json params, bool running = false) {
         const bool compact = method == "thread/compact/start";
+        // Codex creates goal turns itself. Adopt the server's ID without
+        // resending the prompt or losing approval and interrupt routing.
+        const bool adopt = method == "goal/wait";
         {
             std::lock_guard lock(mutex);
             if (cancel)
@@ -137,12 +170,15 @@ struct AppSession::Impl {
                         {"params", {{"excludeResetCreditDetails", true}}}});
         }
         int id = ++sequence;
-        if (!send_frame({{"id", id}, {"method", method}, {"params", params}}))
+        if (!adopt && !send_frame({{"id", id}, {"method", method}, {"params", params}}))
             return std::unexpected("Cannot write to agent");
         std::string turn, review_text;
         Json review_exit;
+        if (adopt)
+            id = -1;
         bool interrupted = false;
-        auto deadline = std::chrono::steady_clock::now() + (method == "account/rateLimits/read" ? 2s : 40s);
+        const auto timeout = adopt ? 5s : method == "account/rateLimits/read" ? 2s : 40s;
+        auto deadline = std::chrono::steady_clock::now() + timeout;
         for (;;) {
             if (cb.interrupted && cb.interrupted()) {
                 std::lock_guard lock(mutex);
@@ -161,6 +197,10 @@ struct AppSession::Impl {
                             {"method", "turn/interrupt"},
                             {"params", {{"threadId", thread}, {"turnId", turn}}}});
                 continue;
+            }
+            if (adopt && turn.empty() && frames.empty() && std::chrono::steady_clock::now() > deadline) {
+                wake_on_goal = true;
+                return Json{{"status", "completed"}, {"waiting", true}};
             }
             if ((turn.empty() || interrupted) && std::chrono::steady_clock::now() > deadline)
                 return std::unexpected("Agent response timed out");
@@ -182,9 +222,23 @@ struct AppSession::Impl {
                 ready.wait_for(lock, 100ms);
                 continue;
             }
-            Json f = std::move(frames.front().first);
-            buffered -= frames.front().second;
-            frames.pop_front();
+            auto next = frames.begin();
+            // A Codex goal can start before the set acknowledgement arrives.
+            // Preserve that turn (including approvals) for the adopting drain.
+            if (method == "thread/goal/set" && field(next->first, "method") == "turn/started") {
+                next = std::find_if(next, frames.end(), [id](const auto& frame) {
+                    const auto& msg = frame.first;
+                    return !msg.contains("method") && msg.contains("id") && msg.at("id") == id;
+                });
+                if (next == frames.end()) {
+                    if (!failure.empty()) return std::unexpected(failure);
+                    ready.wait_for(lock, 100ms);
+                    continue;
+                }
+            }
+            Json f = std::move(next->first);
+            buffered -= next->second;
+            frames.erase(next);
             lock.unlock();
             auto name = field(f, "method");
             if (name.empty()) {
@@ -221,7 +275,19 @@ struct AppSession::Impl {
             auto current = field(p, "turnId");
             if (current.empty() && p.contains("turn"))
                 current = field(p["turn"], "id");
-            if (compact && turn.empty() && name == "turn/started" && tid == thread)
+            if (!native && tid == thread &&
+                (name == "thread/goal/updated" || name == "thread/goal/cleared")) {
+                if (running)
+                    publish_goal(name == "thread/goal/cleared" ? Json(nullptr) : p.at("goal"));
+                if (adopt && turn.empty() && !goal_book().active())
+                    return Json{{"status", "completed"}};
+                continue;
+            }
+            if (native && name == "icarus/goals" && cb.event) {
+                cb.event("goals/state", p.at("state"));
+                continue;
+            }
+            if ((compact || adopt) && turn.empty() && name == "turn/started" && tid == thread)
                 turn = current;
             bool matches = running && tid == thread && (current.empty() || current == turn);
             if (f.contains("id")) {
@@ -536,6 +602,77 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
     return result;
 }
 
+AppSession::Result AppSession::goal(std::string command) {
+    if (impl_->thread.empty())
+        return std::unexpected("No open session");
+    if (impl_->native)
+        return impl_->exchange("icarus/goal", {{"threadId", impl_->thread}, {"command", command}});
+    auto& book = impl_->goal_book();
+    // A local queue operation must never consume a server-started turn.
+    if (command.starts_with("/goal next ") && book.active())
+        return book.command(command);
+    auto snapshot =
+        impl_->kimi ? impl_->kimi->goal() : impl_->exchange("thread/goal/get", {{"threadId", impl_->thread}});
+    if (!snapshot)
+        return std::unexpected(snapshot.error());
+    if (!impl_->kimi && !snapshot->contains("goal"))
+        return std::unexpected("Unsupported Codex goal response");
+    if (impl_->kimi && snapshot->is_null() && !book.current().is_null() &&
+        book.current()["status"] == "complete")
+        *snapshot = book.current();
+    auto state = book.observe(impl_->kimi ? *snapshot : snapshot->at("goal"));
+    if (!state)
+        return state;
+    bool run = false;
+    auto result = book.command(std::move(command), [&](const std::string& action, const Json& g) -> Result {
+        if (action == "time" || action == "limit" || (impl_->kimi && action == "budget"))
+            return std::unexpected("This engine does not expose that budget control");
+        run = action == "create" || action == "replace" || action == "resume";
+        if ((action == "create" || action == "replace") &&
+            (g.contains("timeBudget") || g.contains("turnLimit") ||
+             (impl_->kimi && g.contains("tokenBudget"))))
+            return std::unexpected("This engine does not expose that budget control");
+        if (impl_->kimi) {
+            if (!book.current().is_null() && book.current()["status"] == "complete" && g.is_null())
+                return Json(nullptr);
+            if (action == "replace" && !book.current().is_null() && book.current()["status"] != "complete")
+                return std::unexpected("Use Edit to keep progress or Cancel then Create in Kimi");
+            auto changed = impl_->kimi->goal(action == "replace" ? "create" : action, g);
+            if (changed && run && action != "resume")
+                impl_->kimi_start = field(g, "objective");
+            else if (changed && action != "edit")
+                impl_->kimi_start.clear();
+            return changed;
+        }
+        Json params = {{"threadId", impl_->thread}, {"origin", "user"}};
+        if (g.is_null()) {
+            auto cleared = impl_->exchange("thread/goal/clear", params);
+            if (!cleared)
+                return std::unexpected(cleared.error());
+            if (!cleared->value("cleared", false))
+                return std::unexpected("Goal was not cleared");
+            return Json(nullptr);
+        }
+        if (action == "budget")
+            params["tokenBudget"] = g.at("tokenBudget");
+        else if (action == "pause" || action == "resume")
+            params["status"] = g.at("status");
+        else {
+            if (run && g.contains("tokenBudget"))
+                params["tokenBudget"] = g.at("tokenBudget");
+            params["objective"] = g.at("objective");
+            params["status"] = g.at("status");
+        }
+        auto changed = impl_->exchange("thread/goal/set", params);
+        if (!changed)
+            return std::unexpected(changed.error());
+        return changed->at("goal");
+    });
+    if (result)
+        (*result)["goalPending"] = run && book.active();
+    return result;
+}
+
 AppSession::Result AppSession::list_skills() {
     if (impl_->kimi) return impl_->kimi->skills();
     if (impl_->native) return std::unexpected("Use the Icarus session catalog");
@@ -573,13 +710,25 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
             return std::unexpected("Turn already active");
         if (review && (impl_->native || impl_->kimi || compress || !text.empty()))
             return std::unexpected("Review requires a dedicated Codex turn");
-        if (!impl_->native && !compress && !review && text.empty())
+        if (!impl_->native && !compress && !review && text.empty() && !impl_->goals)
             return std::unexpected("External CLI requires a text prompt");
+        impl_->wake_on_goal = false;
         impl_->active = true;
         impl_->accepting_steers = !compress;
     }
+    struct Finish {
+        Impl& driver;
+        ~Finish() {
+            std::lock_guard lock(driver.mutex);
+            driver.active = driver.cancel = driver.accepting_steers = false;
+            driver.steers.clear();
+        }
+    } finish{*impl_};
+    const bool already_complete = impl_->goals && impl_->goals->advance();
     if (on_active) on_active();
     Json params = {{"threadId", impl_->thread}};
+    if (impl_->kimi && text.empty() && !compress)
+        text = std::exchange(impl_->kimi_start, {});
     bool drain = text.empty();
     if (!drain)
         params["input"] = input(std::move(text));
@@ -587,18 +736,49 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
         params["target"] = {{"type", "uncommittedChanges"}};
     if (!review && !compress && !effort.empty())
         params["effort"] = effort;
-    Result result = impl_->kimi
-                        ? compress ? impl_->kimi->compact(impl_->mutex, impl_->cancel)
-                                   : impl_->kimi->turn(params["input"], impl_->mutex, impl_->cancel,
-                                                       impl_->steers)
-                        : impl_->exchange(review ? "review/start" : compress ? (impl_->native ? "icarus/compress"
-                                                                    : "thread/compact/start")
-                                          : drain  ? "icarus/drain"
-                                                   : "turn/start",
-                                          params, true);
-    std::lock_guard lock(impl_->mutex);
-    impl_->active = impl_->cancel = false;
-    impl_->steers.clear();
+    Result result =
+        impl_->kimi
+            ? compress ? impl_->kimi->compact(impl_->mutex, impl_->cancel)
+                       : impl_->kimi->turn(params["input"], impl_->mutex, impl_->cancel, impl_->steers)
+            : impl_->exchange(review     ? "review/start"
+                              : compress ? (impl_->native ? "icarus/compress" : "thread/compact/start")
+                              : drain    ? (impl_->native ? "icarus/drain" : "goal/wait")
+                                         : "turn/start",
+                              params, true);
+    if (result && impl_->kimi && result->value("goalChanged", false))
+        impl_->goal_book();
+    if (result && !impl_->native && !compress && !review && impl_->goals) {
+        const auto& book = *impl_->goals;
+        if (impl_->kimi && (book.active() || result->value("goalChanged", false))) {
+            auto g = impl_->kimi->goal();
+            if (!g)
+                return std::unexpected(g.error());
+            if (g->is_null() && result->value("goalComplete", false)) {
+                auto created = field(*result, "goalCreated");
+                if (!created.empty())
+                    *g = Json{{"objective", created}, {"status", "complete"}};
+                else if (book.active()) {
+                    *g = book.current();
+                    (*g)["status"] = "complete";
+                    g->erase("tokensUsed");
+                    g->erase("turnsUsed");
+                    g->erase("timeUsedSeconds");
+                }
+            }
+            impl_->publish_goal(*g);
+        }
+        if (result->value("status", "") == "completed" && !result->value("waiting", false)) {
+            if (!already_complete && book.advance() && !(impl_->cb.interrupted && impl_->cb.interrupted())) {
+                auto next = goal("start");
+                if (!next)
+                    return std::unexpected(next.error());
+                if (impl_->cb.event)
+                    impl_->cb.event("goals/state", *next);
+            }
+            if (book.active())
+                (*result)["goalPending"] = true;
+        }
+    }
     return result;
 }
 void AppSession::interrupt() {

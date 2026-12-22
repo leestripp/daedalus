@@ -263,6 +263,7 @@ public:
     // ------------------------------------------------------------------
 
     [[nodiscard]] AgentState  state()  const noexcept;
+    [[nodiscard]] std::pair<std::int64_t, std::int64_t> goal_usage() const noexcept;
     [[nodiscard]] AgentStats  stats()  const noexcept;
     [[nodiscard]] const AgentConfig& config() const noexcept;
 

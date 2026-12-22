@@ -684,6 +684,8 @@ inline const SlashCommand kSlashCommands[] = {
     {"/compress",        "compress conversation context"},
     {"/continue",        "re-submit last user message"},
     {"/last",            "show last assistant reply"},
+    {"/goal",            "manage the current objective and follow-ups"},
+    {"/goals",           "show current, queued and past goals"},
     {"/providers",       "list configured providers"},
     {"/provider-add",    "add provider: name host api_key|- [plugin]"},
     {"/provider-delete", "delete provider by name|#"},

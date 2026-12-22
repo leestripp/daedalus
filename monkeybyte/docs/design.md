@@ -424,6 +424,35 @@ approval applies. Auto-approve is not a sandbox. Web results and fetched pages
 are untrusted content. `browser.eval` executes agent-provided JavaScript in the
 selected tab and therefore inherits that tab's authenticated web authority.
 
+### Conversation goals
+
+The Goals button and `/goals` open the same manager. It fetches state on
+demand. The header strip shows the last reported status and objective. Stop
+interrupts the running turn through the current driver's cancellation path.
+Refresh checks what the engine retained. Clear archives the current goal,
+leaving the queue idle. Replacing, clearing and removing via the composer or
+manager prompt for confirmation. The manager resets on workspace, engine and
+branch changes. See the [command reference](../../icarus/docs/cli.md#goals).
+
+| Engine | State and execution | Limits exposed to the manager |
+|---|---|---|
+| Icarus | `icarus/goal`, `icarus/goals` and one `icarus/drain` per pending step | Tokens, elapsed seconds and turns |
+| Codex | `thread/goal/get`, `set`, `clear`, update and clear notifications. Adopt the server-started turn ID for output, approvals, steering and cancellation. | Tokens |
+| Kimi Code | KAP session profile and authenticated WebSocket subscription for main-agent snapshots. Create sends one initial prompt. Resume adopts Kimi's continuation. | The profile API has no direct budget control. |
+
+Kimi Code 2.10.1 can remove the objective on completion. Require a successful
+`UpdateGoal` decision with status `complete` before treating a disappeared
+goal as finished. A missing snapshot alone cannot trigger follow-ups. Kimi
+requires libcurl with WebSocket support for goal controls. Use Update to keep
+progress, or Clear followed by Start goal to replace an unfinished Kimi goal.
+
+Workbench stores external queues and locally observed history under
+`<workspace>/.daedalus/goals/<engine>/<thread-id>.json`. The remote engine
+remains authoritative for its current goal. A new thread starts with its
+own queue. The manager lists one conversation at a time. Queue entries are
+plain objectives and use default budgets. History captures what the host
+observed and does not reconstruct goals from old chat messages.
+
 ## 5. Browser, previews, and terminals
 
 WebKitGTK browser tabs support navigation, arbitrary JavaScript-rendered pages,

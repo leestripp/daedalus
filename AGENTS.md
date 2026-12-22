@@ -55,6 +55,15 @@ requests, streaming events and decisions. Never invoke a second agent loop,
 scrape terminal output, or use the A2A daemon as an interactive approval path.
 See [the Icarus app-server contract](icarus/docs/app-server.md).
 
+§Goals (2026-12-22). Native Icarus drives one opt-in `daedalus::GoalRunner`
+per initialized agent. Keep the model's evidence tools separate from user
+commands. Drain one step at idle after queued user work. Reopen native
+`goals.json` paused. Workbench owns the command parser, follow-ups and
+observed history. Codex and Kimi own their live objectives and autonomous
+turns. Never issue a duplicate prompt to continue them. See the
+[goal controls](monkeybyte/docs/design.md#conversation-goals) and
+[app-server contract](icarus/docs/app-server.md#goal-control).
+
 Scheduled work uses the core `schedule_task` tool, persisted at
 `agent_dir/scheduled_tasks.json`. A per-agent `std::jthread` queues due prompts
 with source `trigger:task-<id>` and calls `on_turn_requested()`; hosts must
@@ -1108,6 +1117,7 @@ Type at the `> ` prompt (full reference in `docs/cli.md`):
 | `/provider <name\|#>` | Switch provider by name or index |
 | `/provider-add`, `/provider-delete` | Add / delete a provider |
 | `/mcp-servers` | List configured MCP servers (`enable/disable <name|#>` toggles them) |
+| `/goal`, `/goals` | Inspect and manage the current goal, queue and history |
 | `/skills` | List loaded skills |
 | `/skills enable/disable <name>` | Enable or disable a skill |
 | `/tools` | List registered tools |

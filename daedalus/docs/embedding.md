@@ -1430,3 +1430,32 @@ that used to be flags are now host-side loops driving multiple Agents:
 See `demos/daedalus-cli/` for the canonical interactive host and
 `demos/basic/`, `demos/multi-turn/`, `demos/streaming/`, and
 `demos/with-mcp/` for smaller embedding examples.
+## Opt-in goal execution
+
+Include `<daedalus/GoalRunner.h>` and construct one `daedalus::GoalRunner goals(agent)`
+after initializing the agent. Keep it alive while the agent is in use. Serialize
+`command()`, `pending()` and `run_one_turn()` on the driver thread. Use the
+existing cancellation path from the UI thread. Hosts without a runner retain
+the ordinary agent loop.
+
+Pass trusted user commands to `goals.command("/goal create --turns 4 Check the build")`.
+It returns an expected JSON snapshot or an error string. Use
+`workbench::Goals::describe(*result)` for text. Drive `goals.run_one_turn()`
+in place of `agent.run_one_turn()` and schedule one further step at an idle
+boundary when `goals.pending()` is true. Give queued user work and steering
+priority. Keep the normal verifier and approval policies.
+
+A step submits a `trigger:goal` message through the existing agent. The
+model can inspect `get_goal` and report `update_goal` with a status and
+evidence during that step. Progress requires a successful non-status tool
+and changed evidence. A missing or repeated progress report blocks the
+goal. Completion is the model's assessment with evidence. It advances one
+queued objective. No second model checks the claim by default.
+
+Native state lives in `goals.json` beside the agent's transcript. An active
+record reopens paused. Interruptions and terminal failures pause work.
+The default limit is 20 goal turns per objective. Token counts use provider
+usage and time counts elapsed goal steps rounded up to seconds. Limits are
+checked after each step, so the final step can overshoot. Missing usage
+during a step with an explicit token limit stops further progress. See
+[goal commands](../../icarus/docs/cli.md#goals) for controls.

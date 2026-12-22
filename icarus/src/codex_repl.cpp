@@ -1,3 +1,4 @@
+#include <workbench/Goals.h>
 #include "util.h"
 #include <workbench/ChatCommands.h>
 #include <daedalus/AppSession.h>
@@ -82,6 +83,16 @@ int run_codex_repl(const CliArgs &args) {
         if (line.empty()) continue;
         stopped = 0;
         auto command = workbench::chat_command(line);
+        if (command == "/goal" || command == "/goals") {
+            auto goal_result = session.goal(line);
+            if (!goal_result) {
+                std::cerr << goal_result.error() << '\n';
+                continue;
+            }
+            std::cout << workbench::Goals::describe(*goal_result) << '\n';
+            if (!goal_result->value("goalPending", false))
+                continue;
+        }
         if (command == "/help") {
             for (const auto& cmd : workbench::chat_commands)
                 std::cout << cmd.name << "  " << cmd.description << '\n';
@@ -119,6 +130,8 @@ int run_codex_repl(const CliArgs &args) {
         }
         auto turn = session.turn(command.empty() ? line : "", command == "/compact", {}, {},
                                  command == "/review");
+        while (turn && turn->value("goalPending", false) && !stopped)
+            turn = session.turn("");
         std::cout << '\n';
         if (!turn) {
             std::cerr << turn.error() << '\n';

@@ -121,6 +121,7 @@ public:
 
     // Read-only views
     [[nodiscard]] AgentState state() const noexcept { return state_.load(std::memory_order_acquire); }
+    [[nodiscard]] std::pair<std::int64_t, std::int64_t> goal_usage() const noexcept;
     [[nodiscard]] AgentStats stats() const noexcept;
     [[nodiscard]] const AgentConfig& config() const noexcept { return cfg_; }
 

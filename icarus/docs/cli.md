@@ -344,6 +344,7 @@ hints and tab-completion as you type them.
 
 ### Shared chat commands
 
+- `/goal` and `/goals` manage [conversation goals](#goals).
 - `/help` lists commands, `/model` lists models and `/skills` lists skills.
 - `/status` shows model and usage. Native mode includes tool and iteration counters.
 - `/compact` summarises the conversation. Native mode also accepts `/compress`.
@@ -681,6 +682,38 @@ history, and the per-project session files (messages, memory, sessions,
 logs).
 
 ---
+
+### Goals
+
+Use `/goals` or `/goal` to inspect the current objective, queue and history.
+One unfinished objective belongs to each conversation. Names are free text
+and can be reused. To run a second MVP after the first, use
+`/goal next Build and test the second MVP`. A completed objective can
+also be followed immediately by a fresh `/goal create MVP`.
+
+| Command | Effect |
+|---|---|
+| `/goal create TEXT` or `/goal TEXT` | Start a goal. Use explicit create if TEXT starts with a command word. |
+| `/goal edit TEXT` | Update the current objective. |
+| `/goal replace TEXT` | Archive and supersede an unfinished goal. |
+| `/goal pause`, `/goal resume` | Stop or continue an unfinished objective. |
+| `/goal clear` or `/goal cancel` | Archive the current goal and leave the queue idle. |
+| `/goal next TEXT`, `/goal start` | Append an objective or start the first queued item. |
+| `/goal move N M`, `/goal change N TEXT`, `/goal remove N` | Reorder, edit or drop a queued item. |
+| `/goal reuse N` | Append the objective from history row N. |
+| `/goal budget N`, `/goal limit N`, `/goal time N` | Set the total token, turn or elapsed-second limit. |
+
+Rows start at 1. Queue and history each hold up to 100 entries. Only
+completion advances the queue automatically. Queued entries store objective
+text and start with engine defaults. Use `/goal create --turns 5 --seconds 600
+--tokens 50000 Verify the importer` to set native limits before work begins.
+Native Icarus defaults to 20 goal steps. Limits apply at step boundaries.
+Use Ctrl+C to interrupt ongoing work. Review the evidence, increase any
+exhausted limit and explicitly resume. Reopened native goals stay paused.
+
+The Codex REPL uses the same commands with Codex's own lifecycle and
+token budget. Turn and time limits are native Icarus controls. Codex
+owns automatic turns and streams them through the current session.
 
 ## 4. Environment Variables
 

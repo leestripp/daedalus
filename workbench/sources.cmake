@@ -2,6 +2,7 @@
 set(WORKBENCH_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/KimiServer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/AppSession.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/Goals.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/BrainService.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/ErrorKind.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/InterprocessLock.cpp

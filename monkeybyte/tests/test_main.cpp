@@ -2,6 +2,7 @@
 // Simple assert-based runner (design §14: tests for WorkspaceTree, Markdown,
 // SettingsStore, FileService).
 
+#include <workbench/Goals.h>
 #include "monkeybyte/Version.h"
 #include "monkeybyte/backend/VaultBroker.h"
 #include "monkeybyte/backend/FileService.h"
@@ -2763,6 +2764,39 @@ static void test_vault_broker() {
     fs::remove_all(dir);
 }
 
+void test_goals() {
+    const auto file = make_temp_dir("goals") / "goals.json";
+    workbench::Goals book(file, true);
+    check(book.command("/goal create MVP").has_value() && book.active(), "create native goal");
+    check(!book.command("/goal MVP"), "reject silent overwrite");
+    check(!book.command("clear the cache"), "reject ambiguous destructive command");
+    check(book.command("next test").has_value() && book.command("next document").has_value(), "queue");
+    auto moved = book.command("move 1 2");
+    check(moved && moved->at("queue").at(0) == "document", "reorder to last");
+    check(!book.command("move 1 3") && !book.command("remove 0"), "check queue bounds");
+    workbench::Goals restart(file, true);
+    check(restart.current()["status"] == "paused" && !restart.advance(), "no implicit restart");
+    check(!restart.command("budget -1") && restart.command("budget 9000").has_value(), "budget");
+    check(restart.command("resume").has_value(), "resume");
+    auto complete = restart.current();
+    complete["status"] = "complete";
+    check(restart.observe(complete).has_value() && restart.advance(), "advance after completion");
+    check(!restart.command(
+              "start", [](auto&, auto&) -> workbench::Goals::Result { return std::unexpected("offline"); }) &&
+              restart.advance(),
+          "rejected operation preserves queue");
+    auto result = restart.command("start");
+    check(result && result->at("goal")["objective"] == "document" &&
+              result->at("history")[0]["status"] == "complete",
+          "start next and archive");
+    check(restart.command("cancel").has_value() && !restart.advance(), "cancel stops queue");
+    auto reused = restart.command("reuse 1");
+    check(reused && reused->at("queue").size() == 2, "reuse history");
+    std::ofstream(file) << "broken";
+    workbench::Goals broken(file, true);
+    check(!broken.command("create x") && fs::file_size(file) == 6, "preserve damaged file");
+    fs::remove_all(file.parent_path());
+}
 int main() {
     // §CHIMPFLOW (2026-12-21) Deliberate synthesis and playback failures
     // must never appear in the running desktop's diagnostic log.
@@ -2778,6 +2812,7 @@ int main() {
     // giomm object wrapping (FileKind content-type queries) needs glibmm
     // initialized; in the app Gtk::Application does this for us.
     Glib::init();
+    test_goals();
     Gio::init(); // giomm wrap table (GFileInfo, GAppInfo, …)
 
     test_version();

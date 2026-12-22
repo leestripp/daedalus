@@ -29,6 +29,7 @@ class AppSession {
     // Owner thread only, between turns. Reopen on the returned branch ID.
     Result fork_thread();
     Result list_skills();
+    Result goal(std::string command);
     void interrupt();
     bool steer(std::string text);
     static Result models(bool codex, Json* limits = nullptr);

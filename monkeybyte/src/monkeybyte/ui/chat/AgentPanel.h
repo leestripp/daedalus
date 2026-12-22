@@ -85,6 +85,18 @@ public:
 
 private:
     void build_header();
+    void show_goals();
+    void render_goals();
+    void goal_command(std::string cmd);
+    void reset_goals();
+    Gtk::Button goals_button_{"Goals"};
+    Gtk::Window goals_window_;
+    Gtk::ScrolledWindow goals_scroll_;
+    Gtk::Box goals_rows_{Gtk::Orientation::VERTICAL, 12};
+    Gtk::Entry goal_entry_;
+    Gtk::Label goal_strip_, goal_error_;
+    nlohmann::json goals_state_;
+    std::uint64_t goal_generation_ = 0;
     void build_volume_controls();
     void update_volume_controls();
     void build_conversation();

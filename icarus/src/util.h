@@ -328,6 +328,8 @@ inline void print_help(const char* program_name) {
     std::cout << "  /todo clear            Delete all todos\n";
     std::cout << "  /todo max <N>          Set max allowed todos\n";
     std::cout << "\n";
+    std::cout << "  /goal [objective]      Show or start goal. Controls: pause, resume, next, replace, "
+                 "clear, budget, time, limit\n";
     std::cout << "  /settings              Open the interactive settings TUI\n";
     std::cout << "                         (table summary when not on a terminal)\n";
     std::cout << "\n";

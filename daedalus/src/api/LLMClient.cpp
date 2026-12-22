@@ -1047,6 +1047,8 @@ void LLMClient::update_token_usage(const json& response_json) {
             last_response_tokens_ = last_prompt_tokens_ + last_completion_tokens_;
         }
 
+        goal_tokens_ += std::max(0, last_response_tokens_.value_or(0));
+
         // §ContextCache: provider prompt-cache hit count (both wire
         // shapes folded in daedalus::context_status::extract_cached_tokens).
         last_cached_tokens_ = daedalus::context_status::extract_cached_tokens(usage);
@@ -2748,6 +2750,9 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
                     function_name, args_for_display, result, messages);
 
                 std::string status = result.value("status", "unknown");
+                if ((status == "success" || status == "ok") && function_name != "update_goal" &&
+                    function_name != "get_goal" && function_name != "set_status")
+                    ++goal_work_calls_;
                 LOG_INFO("Tool executed: " + function_name + " | Status: " + status);
 
                 // §Phase 9.6: notify the host of the tool's outcome.
