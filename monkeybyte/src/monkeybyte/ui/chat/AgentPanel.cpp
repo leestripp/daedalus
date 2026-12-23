@@ -23,12 +23,6 @@ namespace monkeybyte {
 using nlohmann::json;
 
 namespace {
-unsigned driver_index(std::string_view id) {
-    auto driver = workbench::cli_agent(id);
-    return driver ? driver - workbench::cli_agents.data() : 0;
-}
-
-
 // 950 → "950", 12800 → "12.8k", 250000 → "250k" (same style as StatusBar)
 std::string kformat(int n) {
     char buf[32];
@@ -367,19 +361,21 @@ void AgentPanel::build_header() {
                 services_.store.set("codex.approval_policy", index == 1 ? "never" : "on-request");
         });
     });
-    auto drivers = Gtk::StringList::create({});
-    for (auto &driver : workbench::cli_agents) drivers->append(driver.label);
-    engine_dropdown_.set_model(drivers);
     engine_dropdown_.set_tooltip_text("Choose the CLI agent for this workspace");
     auto saved = services_.store.get("agent.engine").value_or("icarus");
-    if (workbench::cli_agent(saved)) engine_ = saved;
-    engine_dropdown_.set_selected(driver_index(engine_));
+    if (auto driver = workbench::cli_agent(saved); driver &&
+        !Glib::find_program_in_path(driver->command).empty())
+        engine_ = saved;
+    else
+        services_.store.set("agent.engine", engine_);
+    refresh_engines();
     controller_->set_engine(engine_);
     engine_dropdown_.property_selected().signal_changed().connect([this] {
         ui_guard("change engine", [this] {
             auto index = engine_dropdown_.get_selected();
-            if (!select_engine(workbench::cli_agents.at(index).id))
-                engine_dropdown_.set_selected(driver_index(engine_));
+            if (refreshing_engines_ || index >= engine_ids_.size()) return;
+            if (!select_engine(engine_ids_[index]))
+                engine_dropdown_.set_selected(engine_index());
         });
     });
     model_dropdown_.set_hexpand(true);
@@ -1419,8 +1415,27 @@ void AgentPanel::scroll_conversation(const std::string& destination) {
 // Disk/JSON parsing runs on AgentHistoryLoader, which also projects logical
 // rows. GTK performs one model splice; ListView binds visible rows lazily,
 // independently of total history size.
+unsigned AgentPanel::engine_index() const {
+    return std::ranges::find(engine_ids_, engine_) - engine_ids_.begin();
+}
+
+void AgentPanel::refresh_engines() {
+    auto drivers = Gtk::StringList::create({});
+    engine_ids_.clear();
+    for (const auto& driver : workbench::cli_agents) {
+        if (driver.protocol != workbench::Protocol::Icarus && engine_ != driver.id &&
+            Glib::find_program_in_path(driver.command).empty()) continue;
+        drivers->append(driver.label);
+        engine_ids_.emplace_back(driver.id);
+    }
+    refreshing_engines_ = true;
+    engine_dropdown_.set_model(drivers);
+    engine_dropdown_.set_selected(engine_index());
+    refreshing_engines_ = false;
+}
+
 bool AgentPanel::select_engine(const std::string& engine) {
-    if (!workbench::cli_agent(engine)) return false;
+    if (std::ranges::find(engine_ids_, engine) == engine_ids_.end()) return false;
     if (engine == engine_) return true;
     if (processing_ || controller_->state() == ChatState::Processing ||
         controller_->state() == ChatState::Cancelling) return false;
@@ -1435,7 +1450,7 @@ bool AgentPanel::select_engine(const std::string& engine) {
     controller_->set_engine(engine_);
     services_.store.set("agent.engine",engine_);
     engine_changed_.emit();
-    engine_dropdown_.set_selected(driver_index(engine));
+    engine_dropdown_.set_selected(engine_index());
     populate_models();
     restore_history();
     return true;
@@ -1474,7 +1489,10 @@ void AgentPanel::restore_history() {
                 [this, alive, generation,
                  error, prepared = std::move(prepared)]() mutable {
                     if (!*alive || generation != history_generation_) return;
-                    if (!error.empty()) show_error(error);
+                    if (error.starts_with("thread not loaded:"))
+                        show_error("Couldn’t restore this conversation. Earlier messages may be missing from view.");
+                    else if (!error.empty())
+                        show_error(error);
                     conversation_model_.replace_history(std::move(prepared));
                     refresh_counts();
                     conversation_view_->restore_latest();

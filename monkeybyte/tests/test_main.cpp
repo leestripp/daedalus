@@ -4,6 +4,7 @@
 
 #include <workbench/Goals.h>
 #include "monkeybyte/Version.h"
+#include "monkeybyte/ui/CliUpdateWindow.h"
 #include "monkeybyte/backend/VaultBroker.h"
 #include "monkeybyte/backend/FileService.h"
 #include "monkeybyte/backend/GitService.h"
@@ -132,6 +133,9 @@ void test_git_service() {
               git(local, {"push", "-u", "origin", "main"}),
           "publish initial main branch");
 
+    check(git(local, {"branch", "feature/local"}) &&
+              git(local, {"remote", "set-head", "origin", "main"}),
+          "create a local branch and symbolic remote HEAD");
     auto status = monkeybyte::GitService::status(local);
     check(status.is_repo && status.branch == "main",
           "read repository and branch");
@@ -149,7 +153,7 @@ void test_git_service() {
     write(other / "remote.txt", "remote\n");
     check(git(other, {"add", "remote.txt"}) &&
               git(other, {"commit", "-m", "Remote commit"}) &&
-              git(other, {"push", "origin", "main"}),
+              git(other, {"push", "origin", "main", "HEAD:refs/heads/devel"}),
           "push a commit from the second clone");
 
     status = monkeybyte::GitService::status(local);
@@ -174,6 +178,12 @@ void test_git_service() {
     check(trace.find("maintenance run --auto") == std::string::npos,
           "fetch does not spawn detached automatic maintenance");
     status = monkeybyte::GitService::status(local);
+    check(!status.branches_loaded, "ordinary status skips branch enumeration");
+    status = monkeybyte::GitService::status(local, true);
+    check(status.branches_loaded && !status.detached && status.branch == "main" &&
+              status.local_branches == std::vector<std::string>{"feature/local", "main"} &&
+              status.remote_branches == std::vector<std::string>{"origin/devel", "origin/main"},
+          "include remote-only devel and nested local branch, omit symbolic origin/HEAD");
     check(status.ahead == 0 && status.behind == 1,
           "remote commit is reported as incoming");
     check(monkeybyte::format_git_status(status) ==
@@ -200,6 +210,9 @@ void test_git_service() {
     check(git(dir, {"init", "--initial-branch=main", unlinked.c_str()}) &&
               configure_identity(unlinked),
           "create repository without an upstream");
+    status = monkeybyte::GitService::status(unlinked, true);
+    check(!status.detached && status.branch == "main" && status.branches_loaded &&
+              status.local_branches.empty(), "unborn branch is still current");
     write(unlinked / "file.txt", "content\n");
     check(git(unlinked, {"add", "file.txt"}) && git(unlinked, {"commit", "-m", "Local only"}),
           "commit branch without an upstream");
@@ -210,6 +223,11 @@ void test_git_service() {
           "fetch is a no-op without an upstream");
     check(monkeybyte::format_git_status(status) == "main · no upstream",
           "format missing-upstream status-bar label");
+    check(git(unlinked, {"switch", "--detach"}), "detach HEAD");
+    status = monkeybyte::GitService::status(unlinked, true);
+    check(status.detached && !status.branch.empty() && status.remote_branches.empty() &&
+              status.local_branches == std::vector<std::string>{"main"},
+          "detached checkout retains local branches without marking one current");
 
     fs::remove_all(dir);
 }
@@ -2084,6 +2102,88 @@ void pump_browser_events(int milliseconds) {
     }
 }
 
+void test_cli_updates(const fs::path& root) {
+    using namespace monkeybyte::updates;
+    check(newer("2.10.0", "2.9.99") && !newer("2.1.0", "2.1.0") &&
+          !newer("0.12.0", "0.13.0") && !newer("2.0.0-rc1", "1.0.0") &&
+          !newer("2.1.0;echo", "1.0.0"), "compare only stable numeric CLI versions");
+    check(!fresh_cache(R"({"time":1})") && !fresh_cache("invalid"), "ignore stale or invalid update cache");
+    auto app = Gtk::Application::create();
+    if (!Gdk::Display::get_default()) return;
+
+    const auto prefix = root / "CLI user's prefix";
+    auto script = [](const fs::path& file, const std::string& body) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "#!/bin/sh\nset -eu\n" << body << "\n";
+        fs::permissions(file, fs::perms::owner_all);
+    };
+    const auto bin = prefix / "bin";
+    const auto js = prefix / "lib/node_modules/@openai/codex/bin/codex.js";
+    script(js, R"(test "$1" = --version
+if test -e "$0.done"; then echo codex-cli 0.10.0; else echo codex-cli 0.9.0; fi)");
+    fs::create_directories(bin);
+    fs::create_symlink(js, bin / "codex");
+    script(bin / "npm", R"(test "$1 $2 $3" = "install --global --prefix"
+test "$4/bin/npm" = "$0"
+test "$5" = "@openai/codex@latest"
+: > "$4/bin/codex.done")");
+    script(bin / "kimi", R"(if test "$1" = --version; then
+    if test -e "$0.done"; then echo 2.10.2; else echo 2.10.1; fi
+else
+    test "$*" = "upgrade --yes"
+    : > "$0.done"
+fi)");
+    std::string old_path = g_getenv("PATH");
+    setenv("PATH", bin.c_str(), 1);
+    monkeybyte::SettingsStore store((prefix / "updates.db").string());
+    Tool codex{}, kimi{};
+    codex.id = "codex";
+    codex.latest = "0.10.0";
+    kimi.id = "kimi";
+    kimi.latest = "2.10.2";
+    check(package("icarus").id.empty() && package("unknown").id.empty(),
+          "Icarus and unknown executables have no package actions");
+    auto external = package("kimi");
+    check(!can_remove(external), "do not delete an externally managed executable");
+    change_installation(external);
+    check(fs::exists(bin / "kimi") && external.message.starts_with("Use the original"),
+          "external CLI remains installed");
+    auto cache = cache_versions({codex, kimi});
+    store.set("cli_updates.releases", cache);
+    bool busy = true;
+    Gtk::Window parent;
+    monkeybyte::CliUpdateWindow popup(parent, store, [&] { return busy; });
+    popup.check(false);
+    for (int i = 0; i < 300 && !popup.get_visible(); ++i) pump_browser_events(10);
+    check(popup.get_visible() && !fs::exists(bin / "kimi.done") && !fs::exists(bin / "codex.done"),
+          "startup displays available CLI updates without installing");
+    auto* all = dynamic_cast<Gtk::Button*>(popup.get_child()->get_last_child()->get_last_child());
+    check(all && all->get_visible() && all->get_label() == "Update all", "offer both updates");
+    if (all && popup.get_visible()) {
+        g_signal_emit_by_name(all->gobj(), "clicked");
+        check(!popup.get_modal(), "active chat prevents CLI installation");
+        busy = false;
+        g_signal_emit_by_name(all->gobj(), "clicked");
+        check(popup.get_modal(), "installation starts from Update all");
+        for (int i = 0; i < 500 && popup.get_modal(); ++i) pump_browser_events(10);
+        check(!popup.get_modal() && !all->get_visible() && fs::exists(bin / "codex.done") &&
+              fs::exists(bin / "kimi.done"), "verify both updates in the original installation prefix");
+    }
+    popup.hide();
+    auto tools = monkeybyte::updates::check(cache);
+    check(tools.size() == 2 && tools[0].installed == "0.10.0" && tools[1].installed == "2.10.2" &&
+          !tools[0].available() && !tools[1].available(), "recheck local versions even with cached releases");
+    script(bin / "kimi", "if test \"$1\" = --version; then echo 2.9.0; else exit 1; fi");
+    tools[1].latest = "2.11.0";
+    update(tools[1]);
+    check(tools[1].message.starts_with("Installation changed"), "reject a stale update action");
+    tools = monkeybyte::updates::check(cache);
+    update(tools[1]);
+    check(tools[1].available() && tools[1].message.starts_with("Update not verified"),
+          "installer failure retains the previous version and retry action");
+    setenv("PATH", old_path.c_str(), 1);
+}
+
 void settle_browser(WebKitWebView* view) {
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::seconds(5);
@@ -2872,6 +2972,7 @@ int main() {
     test_tool_result_policy();
     test_html_to_text();
     test_fountain_zoom();
+    test_cli_updates(test_data);
     test_markdown_preview_reload();
     test_browser_device_tool_schema();
     test_browser_device_viewport();

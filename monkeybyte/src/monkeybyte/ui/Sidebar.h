@@ -21,6 +21,7 @@ public:
 
     void show_panel(ActivityBar::Panel panel);
     void refresh_workspace();
+    GitPanel* git_panel() const { return git_panel_; }
     void reveal_in_tree(const std::string& path);
 
     sigc::signal<void(const std::string&, int)> signal_open_file() { return signal_open_file_; }

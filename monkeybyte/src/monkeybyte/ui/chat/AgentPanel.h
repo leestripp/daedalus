@@ -12,6 +12,7 @@
 #include <sigc++/sigc++.h>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace monkeybyte {
 
@@ -24,6 +25,10 @@ public:
     explicit AgentPanel(AppServices& services);
     ~AgentPanel() override;
 
+    bool busy_for_update() const {
+        const auto state = controller_->state();
+        return discovering_ || history_loading_ || state == ChatState::Processing || state == ChatState::Cancelling;
+    }
     bool steer(const std::string& text) { return controller_->steer_message(text); }
     void cancel_session(); // §12.1 — safe when idle
     void clear_history();
@@ -36,6 +41,7 @@ public:
     void reload_history();
     bool approve_terminal(const std::string& input) { return controller_->approve_terminal(input); }
     sigc::signal<void()>& signal_engine_changed() { return engine_changed_; }
+    void refresh_engines();
     bool select_engine(const std::string& engine);
     // Tear down the cached agent so the next message rebuilds it with
     // current settings (e.g. after MCP servers change). Chat is kept.
@@ -154,6 +160,9 @@ private:
     // header
     sigc::signal<void()> engine_changed_;
     Gtk::DropDown engine_dropdown_;
+    std::vector<std::string> engine_ids_;
+    bool refreshing_engines_ = false;
+    unsigned engine_index() const;
     Gtk::DropDown access_dropdown_;
     Gtk::DropDown approval_dropdown_;
     sigc::connection approval_changed_;

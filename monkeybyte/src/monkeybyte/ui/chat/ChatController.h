@@ -169,6 +169,7 @@ private:
     nlohmann::json remote_config_;
     bool streamed_ = false;
     std::string external_thread_;
+    void remember_codex_thread();
     void ensure_remote(const std::string& display);
     std::string remote_turn(const std::string& text, std::string_view command);
     AgentHistoryLoader history_loader_;

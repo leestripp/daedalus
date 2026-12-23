@@ -341,6 +341,7 @@ for line in sys.stdin:
         emit(method='thread/goal/updated',params=dict(threadId='x',goal=dict(status='complete',objective='test goal')))
         emit(method='turn/completed',params=dict(threadId='x',turn=dict(id='auto',status='completed')))
     elif method == 'thread/start':
+        assert 'threadId' not in args
         workspace = args['cwd']
         connect(tomllib.loads(sys.argv[-1])['mcp_servers']['monkeybyte'], False)
         emit(id=number, result=dict(thread=dict(id='x'), sandbox=dict(type='readOnly'), cwd=workspace))
@@ -351,8 +352,13 @@ for line in sys.stdin:
         assert args['threadId'] == 'x'
         emit(id=number, result=dict(thread=dict(id='branch'), cwd=workspace))
     elif method == 'thread/read':
-        assert args['threadId'] == 'branch'
-        emit(id=number, result=dict(thread=dict(id='branch', cwd=str(Path.home()/'project'), turns=[])))
+        tid = args['threadId']
+        if tid == 'missing':
+            code = -32000 if (Path.home() / 'read-error').exists() else -32600
+            emit(id=number, error=dict(code=code, message='thread not loaded: missing'))
+        else:
+            assert tid in ('branch', 'x')
+            emit(id=number, result=dict(thread=dict(id=tid, cwd=str(Path.home()/'project'), turns=[])))
     elif method == 'thread/resume':
         assert args['threadId'] == 'branch'
         workspace = args['cwd']

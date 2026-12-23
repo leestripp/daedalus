@@ -1126,26 +1126,21 @@ target_link_libraries(daedalus_sink_call_id_tests PRIVATE
 add_test(NAME sink_call_id_tests COMMAND daedalus_sink_call_id_tests)
 
 # ============================================================================
-# LLM lifecycle callbacks: on_llm_wait_started / on_llm_response_started /
-# on_llm_request_finished. Hermetic portion runs always; live-LLM portion
-# is skipped unless DAEDALUS_RUN_LIVE_LLM_TESTS=1.
+# Streaming agent regressions use an in-process loopback server.
+# Preserve the original CTest names for existing filters.
 # ============================================================================
-add_executable(daedalus_llm_lifecycle_callbacks_tests
-    test_llm_lifecycle_callbacks.cpp
-)
-target_include_directories(daedalus_llm_lifecycle_callbacks_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-)
-target_link_libraries(daedalus_llm_lifecycle_callbacks_tests PRIVATE
-    daedalus
-    pthread
-)
-add_test(NAME llm_lifecycle_callbacks_tests COMMAND daedalus_llm_lifecycle_callbacks_tests)
-set_tests_properties(llm_lifecycle_callbacks_tests PROPERTIES
-    SKIP_RETURN_CODE 77
-    LABELS "live-llm"
-    TIMEOUT 300
-)
+function(add_streaming_test component test_name)
+    set(target daedalus_${component}_tests)
+    add_executable(${target} test_${component}.cpp)
+    target_include_directories(${target} PRIVATE ${OmniNet_SOURCE_DIR}/src)
+    target_link_libraries(${target} PRIVATE daedalus OmniNet pthread)
+    add_test(NAME ${test_name} COMMAND ${target})
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 30)
+endfunction()
+
+add_streaming_test(llm_lifecycle_callbacks llm_lifecycle_callbacks_tests)
+add_streaming_test(token_counts_sse daedalus_token_counts_sse_tests)
+add_streaming_test(no_content_duplicate daedalus_no_content_duplicate_tests)
 
 # Library does not call std::cin / std::cout / std::cerr (Phase 2.5: REPL
 # belongs to the host, not the library).
@@ -1822,63 +1817,6 @@ target_link_libraries(daedalus_history_snapshot_tests PRIVATE
 add_test(NAME history_snapshot_tests COMMAND daedalus_history_snapshot_tests)
 
 # ============================================================================
-# §Phase 9.10: SSE streaming token count smoke test.
-# Exercises one real LLM turn via daedalus-cli with model minimax-m2.7.
-# Verifies:
-#   1. SSE streaming produces assistant deltas (SSE pipeline works)
-#   2. Turn completes without crash (state = Done)
-#   3. Log messages are emitted (Warn about null usage is expected)
-#   4. Either token counts > 0 OR Warn was emitted explaining why
-# ============================================================================
-add_executable(daedalus_token_counts_sse_tests
-    test_token_counts_sse.cpp
-)
-target_include_directories(daedalus_token_counts_sse_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-)
-target_link_libraries(daedalus_token_counts_sse_tests PRIVATE
-    daedalus
-    pthread
-)
-add_test(NAME daedalus_token_counts_sse_tests COMMAND daedalus_token_counts_sse_tests)
-set_tests_properties(daedalus_token_counts_sse_tests PROPERTIES
-    SKIP_RETURN_CODE 77
-    LABELS "live-llm"
-    TIMEOUT 300
-)
-# §Phase 14: this test is skipped unless DAEDALUS_RUN_LIVE_LLM_TESTS=1.
-# It makes a real MiniMax API call; see test_token_counts_sse.cpp.
-
-# ============================================================================
-# daedalus_no_content_duplicate_tests — Phase 9.11 regression test
-# Verifies that assistant text is emitted EXACTLY ONCE via
-# `on_assistant_delta` during SSE streaming.  Bug: icarus host reported
-# (see prompt.txt) that text appeared twice — once streamed live, then
-# again at line 2029 when the synthesized message's full content was
-# re-emitted.
-#
-# The test asks the model to output a unique sentinel string and asserts
-# it appears exactly once in the concatenated delta buffer.
-# ============================================================================
-add_executable(daedalus_no_content_duplicate_tests
-    test_no_content_duplicate.cpp
-)
-target_include_directories(daedalus_no_content_duplicate_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-)
-target_link_libraries(daedalus_no_content_duplicate_tests PRIVATE
-    daedalus
-    pthread
-)
-add_test(NAME daedalus_no_content_duplicate_tests COMMAND daedalus_no_content_duplicate_tests)
-set_tests_properties(daedalus_no_content_duplicate_tests PROPERTIES
-    SKIP_RETURN_CODE 77
-    LABELS "live-llm"
-    TIMEOUT 300
-)
-# §Phase 14: skipped unless DAEDALUS_RUN_LIVE_LLM_TESTS=1 (above).
-
-# ============================================================================
 # Plan.md Phase 1: XDG-compliant paths singleton + env-var resolution.
 # Tests Paths::global() singleton, set_override(), and all 6 env vars
 # from Plan.md §3.7 (DAEDALUS_HOME / XDG_CONFIG_HOME / XDG_DATA_HOME /
@@ -2300,7 +2238,7 @@ add_test(NAME web_search_tests COMMAND daedalus_web_search_tests)
 # ============================================================================
 
 # Never let an intermittent test deadlock block the suite indefinitely.
-# Preserve intentional longer timeouts (concurrency, scheduler, live LLM).
+# Preserve explicit timeouts for individual suites.
 get_property(_daedalus_all_tests DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY TESTS)
 foreach(_test IN LISTS _daedalus_all_tests)
     get_property(_timeout TEST ${_test} PROPERTY TIMEOUT)

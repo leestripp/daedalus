@@ -61,6 +61,35 @@ detail. Scope session bindings by canonical workspace and driver ID. Keep CLI
 credentials with their owner. Show only negotiated features. Switching while
 idle closes the old session and revokes its desktop access before rebinding.
 
+**CLI updates.** At launch MonkeyByte checks installed Codex and Kimi Code
+versions in the background. It caches stable releases from the npm registry
+and Kimi Code's latest-version endpoint in the user settings database for
+24 hours. A popup appears only for newer releases. Use **Later** to dismiss
+it or **Update** / **Update all** to install. Settings → CLI Agents has a
+startup toggle and a manual check that bypasses the cache. The monorepo
+installer handles Icarus.
+
+**Install and remove.** Settings → CLI Agents manages Codex and Kimi Code
+independently and refreshes the chat picker after changes. Both actions
+require confirmation. New installs target `~/.local/bin` on Linux x86-64 or
+ARM64. MonkeyByte appends that directory and Kimi's default bin directory
+to its own search path before starting threads. It leaves shell profiles alone.
+Use the OpenAI GitHub release digest or Kimi's platform manifest to verify
+the SHA-256 of a private download. Check the executable's version before
+publishing it. Never overwrite an existing file during initial installation.
+
+Updates require an idle chat and run sequentially as the current user.
+Replace standalone user binaries in `~/.local/bin` atomically using the
+same verification. For a global npm Codex symlink, pass the detected prefix
+to npm explicitly. Other installations use the vendor update command.
+Verify the installed version and restart MonkeyByte to use it in existing
+sessions. The timeout is five minutes per installer subprocess.
+
+Removal supports user-owned standalone binaries in the locations above
+and the user-local npm Codex layout. Show the exact target, switch an active
+agent to Icarus before removal and keep credentials, history and settings.
+For other layouts, direct the user to the original package manager.
+
 **Desktop bridge.** Give each session a filtered tool catalog. Each CLI launches
 the headless `monkeybyte --desktop-mcp` stdio relay. The relay forwards
 [MCP discovery and calls](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
@@ -142,8 +171,11 @@ have a dedicated preview and external-tool PDF export.
 The workspace tree watches for filesystem changes. Refresh logic must avoid
 clobbering a dirty editor and must tolerate agent-generated changes. Search is
 performed by `SearchService`, with persisted exclude patterns. Git status is
-read through `GitService`; staging/commit UI is intentionally not implied by
-the read-only panel. The bottom status bar also shows the upstream branch,
+read through `GitService`. The read-only Source Control panel identifies the
+current branch or detached HEAD and lists local branches and fetched
+remote-tracking branches separately. Symbolic aliases such as `origin/HEAD`
+are omitted. The list follows the visible panel's status poll and reflects
+the clone's fetch configuration. The bottom status bar also shows the upstream branch,
 incoming commits (`↓`, remote ahead), outgoing commits (`↑`, local ahead), and
 the working-tree change count. Local state is polled every three seconds;
 remote-tracking refs are fetched off-thread at most once a minute with a
@@ -199,6 +231,12 @@ needed** sends `on-request` by default. **Never ask** sends `never` and declines
 any unexpected approval request. Changing policy reopens the current thread
 on the next message with the same sandbox. Clear detaches the thread binding
 without deleting Codex history. Restoration checks the workspace before reuse.
+A new Codex thread ID stays in memory until Codex completes a user message
+or finishes a non-compaction turn. Explicit forks retain their own binding.
+If the preflight read returns `-32600` with `thread not loaded` for the exact
+saved ID, the desktop opens a fresh thread before sending the prompt.
+Other read errors and workspace mismatches stop the request. History
+restoration alone never creates a replacement or erases the binding.
 
 `ConversationModel` is the single ordered store for user, assistant, tool,
 info, and welcome rows. `ConversationView` renders that store through one
@@ -588,6 +626,13 @@ empty key field resolves `CHIMPFLOW_KEY` at request time. Voice support is
 opt-in. Discovery uses `GET /v1/voices?model=<selected-model>`; changing the
 TTS model refreshes its voices and discards a saved voice that is unavailable
 for that model. A stale saved model falls back to the first discovered model.
+
+Settings pages own their actions and feedback. In **Settings → ChimpFlow**,
+the draft stays in the form across tab changes. A dot in the navigation and
+an enabled **Save & Reload ChimpFlow** button indicate that the form differs
+from the loaded voice settings. Validation failures remain on the page for
+correction. Saving writes the settings and reloads MonkeyByte’s voice service.
+Discovery and preview operate on the draft without persisting it.
 
 PipeWorker capture/playback and ChimpFlow network calls run on worker threads;
 `VoiceService` public operations and widget callbacks remain on the UI thread.

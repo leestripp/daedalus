@@ -545,6 +545,8 @@ void ChatController::ensure_remote(const std::string& display) {
                 const auto& item = p.at("item");
                 auto type = item.value("type","");
                 bool start = name == "item/started";
+                if (codex && !start && type == "userMessage")
+                    remember_codex_thread();
                 if (type == "contextCompaction") {
                     if (!start && !compaction_reported_) {
                         compaction_reported_ = true;
@@ -936,14 +938,26 @@ void ChatController::ensure_remote(const std::string& display) {
         }
     }
     remote_.store(session);
-    auto opened = session->open_cli(engine_,params);
+    auto opened = session->open_cli(engine_, params, codex);
     if (!opened) throw std::runtime_error(opened.error());
     if (engine_ != "icarus") {
-        external_thread_ = opened->at("thread").at("id").get<std::string>();
-        services_.store.set(engine_+".thread." + workspace,external_thread_);
+        const auto id = opened->at("thread").at("id").get<std::string>();
+        if (codex && !external_thread_.empty() && external_thread_ != id)
+            agent_summary.emit("Codex couldn’t find the saved conversation. Started a new one.");
+        external_thread_ = id;
+        if (!codex)
+            services_.store.set(engine_ + ".thread." + workspace, id);
     }
     active_model_display_ = display;
     active_workspace_ = workspace;
+}
+
+// §Codex (2026-12-22) Opening a session for /skills alone creates no saved history.
+void ChatController::remember_codex_thread() {
+    if (external_thread_.empty() || active_workspace_.empty()) return;
+    const auto key = "codex.thread." + active_workspace_;
+    if (services_.store.get(key) != external_thread_)
+        services_.store.set(key, external_thread_);
 }
 
 std::string ChatController::remote_turn(const std::string& text, std::string_view command) {
@@ -1010,6 +1024,9 @@ std::string ChatController::remote_turn(const std::string& text, std::string_vie
         startup_steers_.clear();
     }, review && engine_ == "codex");
     if (!result) throw std::runtime_error(result.error());
+    if (engine_ == "codex" && !compress && result->value("status", "") == "completed" &&
+        !result->value("id", "").empty())
+        remember_codex_thread();
     goal_pending_ = result->value("goalPending", false);
     auto status = result->value("status","");
     if (status == "completed") return "done";

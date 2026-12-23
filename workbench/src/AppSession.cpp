@@ -151,7 +151,7 @@ struct AppSession::Impl {
         }
         return true;
     }
-    Result exchange(std::string method, Json params, bool running = false) {
+    Result exchange(std::string method, Json params, bool running = false, bool* missing_thread = nullptr) {
         const bool compact = method == "thread/compact/start";
         // Codex creates goal turns itself. Adopt the server's ID without
         // resending the prompt or losing approval and interrupt routing.
@@ -249,8 +249,13 @@ struct AppSession::Impl {
                 }
                 if (f.contains("error") && !f["error"].is_null()) {
                     auto message = field(f["error"], "message");
-                    if (f["id"] == id)
+                    if (f["id"] == id) {
+                        if (missing_thread && method == "thread/read" && f["error"].contains("code") &&
+                            f["error"]["code"] == -32600 && !field(params, "threadId").empty() &&
+                            message == "thread not loaded: " + field(params, "threadId"))
+                            *missing_thread = true;
                         return std::unexpected(message.empty() ? "Request rejected" : message);
+                    }
                     if (cb.event)
                         cb.event("control/error", f);
                     continue;
@@ -365,8 +370,8 @@ struct AppSession::Impl {
                 cb.event(name, p);
         }
     }
-    Result read(const std::string &id, const std::string &cwd, bool history) {
-        auto data = exchange("thread/read", {{"threadId", id}, {"includeTurns", history}});
+    Result read(const std::string &id, const std::string &cwd, bool history, bool* missing = nullptr) {
+        auto data = exchange("thread/read", {{"threadId", id}, {"includeTurns", history}}, false, missing);
         if (!data)
             return data;
         const auto &thread_info = (*data)["thread"];
@@ -545,7 +550,7 @@ AppSession::Result AppSession::open(bool codex, Json params) {
     return open_cli(codex ? "codex" : "icarus", std::move(params));
 }
 
-AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
+AppSession::Result AppSession::open_cli(std::string_view id, Json params, bool recover_missing_codex) {
     auto driver = cli_agent(id);
     if (!driver)
         return std::unexpected("Unknown CLI agent");
@@ -574,9 +579,17 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params) {
         return result;
     }
     if (resume) {
-        auto check = impl_->read(field(params, "threadId"), field(params, "cwd"), false);
-        if (!check)
-            return check;
+        bool missing = false;
+        auto check = impl_->read(field(params, "threadId"), field(params, "cwd"), false, &missing);
+        if (!check) {
+            // §Codex (2026-12-22) A new thread can vanish before its first turn.
+            // Never retry a submitted turn or bypass a workspace mismatch.
+            if (!codex || !recover_missing_codex || !missing)
+                return check;
+            params.erase("threadId");
+            impl_->options = params;
+            resume = false;
+        }
     }
     auto result = impl_->exchange(resume ? "thread/resume" : "thread/start", params);
     if (!result)

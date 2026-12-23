@@ -42,7 +42,7 @@ Gtk::Window* toplevel_of(Gtk::Widget& w) {
 }
 
 // SettingsStore throws std::runtime_error on any SQLite failure. The
-// settings panel auto-saves on every control change, so a DB hiccup would
+// Interface page auto-saves on every control change, so a DB hiccup would
 // otherwise kill the app straight out of a GTK signal handler — log and
 // degrade instead (§7.2).
 // NOTE: returns nullopt when the load fails. Callers that auto-save MUST
@@ -345,7 +345,14 @@ SettingsPanel::SettingsPanel(AppServices& services)
         if (auto* child = b->get_child()) child->set_halign(Gtk::Align::START);
         b->signal_clicked().connect([this, i, id = ids[i]] {
             stack_->set_visible_child(id);
-            if (std::string_view(id) == "chimpflow") refresh_chimpflow_catalog();
+            if (std::string_view(id) == "providers") ui_guard("CLI availability", [this] { refresh_cli_agents(); });
+            if (std::string_view(id) == "chimpflow") {
+                ui_guard("ChimpFlow discovery", [this] {
+                    if (!chimpflow_save_->get_sensitive() &&
+                        !resolved_chimpflow_api_key(services_.voice->settings()).empty())
+                        refresh_chimpflow_catalog();
+                });
+            }
             for (size_t j = 0; j < tab_buttons_.size(); ++j) {
                 if (static_cast<int>(j) == i)
                     tab_buttons_[j]->add_css_class("active");
@@ -374,20 +381,6 @@ SettingsPanel::SettingsPanel(AppServices& services)
     stack_->add(*build_paths_tab(), "paths");
     body->append(*stack_);
     append(*body);
-
-    // ── footer ───────────────────────────────────────────────────────
-    auto* footer = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-    footer->add_css_class("settings-footer");
-    footer->set_margin(8);
-    status_label_.set_halign(Gtk::Align::START);
-    status_label_.set_hexpand(true);
-    status_label_.add_css_class("muted");
-    auto* save = Gtk::make_managed<Gtk::Button>("Save Settings");
-    save->add_css_class("suggested-action");
-    save->signal_clicked().connect([this] { on_save(); });
-    footer->append(status_label_);
-    footer->append(*save);
-    append(*footer);
 }
 
 // ── Tab 1: Interface (§4.5) ─────────────────────────────────────────
@@ -400,8 +393,6 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
     // saved on construct).
     const auto current =
         load_interface_guarded(services_.store).value_or(InterfaceSettings{});
-
-    auto persist = [this] { status_label_.set_text(""); };
 
     // Workspace group (design §12.1: Settings is a workspace-change entry point)
     box->append(*group_header("WORKSPACE"));
@@ -442,14 +433,13 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
     auto* font_dd = Gtk::make_managed<Gtk::DropDown>(
         Gtk::StringList::create({"12", "13", "14", "15", "16", "17", "18", "19", "20"}));
     font_dd->set_selected(static_cast<unsigned>(current.font_size - 12));
-    font_dd->property_selected().signal_changed().connect([this, font_dd, persist] {
+    font_dd->property_selected().signal_changed().connect([this, font_dd] {
         const int v = 12 + static_cast<int>(font_dd->get_selected());
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
         s->font_size = v;
         save_interface_guarded(services_.store, *s);
         services_.editor->set_int("font-size", v); // live apply (§4.5)
-        persist();
     });
     box->append(*field_row("Font Size", *font_dd));
 
@@ -457,56 +447,52 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
         Gtk::StringList::create({"2 spaces", "4 spaces", "8 spaces"}));
     const unsigned tab_idx = current.tab_size == 4 ? 1 : (current.tab_size == 8 ? 2 : 0);
     tab_dd->set_selected(tab_idx);
-    tab_dd->property_selected().signal_changed().connect([this, tab_dd, persist] {
+    tab_dd->property_selected().signal_changed().connect([this, tab_dd] {
         const int v = 2 << static_cast<int>(tab_dd->get_selected()); // 2/4/8
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
         s->tab_size = v;
         save_interface_guarded(services_.store, *s);
         services_.editor->set_int("tab-size", v);
-        persist();
     });
     box->append(*field_row("Tab Size", *tab_dd));
 
     auto* wrap_dd = Gtk::make_managed<Gtk::DropDown>(
         Gtk::StringList::create({"Off", "On"}));
     wrap_dd->set_selected(current.word_wrap ? 1 : 0);
-    wrap_dd->property_selected().signal_changed().connect([this, wrap_dd, persist] {
+    wrap_dd->property_selected().signal_changed().connect([this, wrap_dd] {
         const bool v = wrap_dd->get_selected() == 1;
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
         s->word_wrap = v;
         save_interface_guarded(services_.store, *s);
         services_.editor->set_boolean("word-wrap", v);
-        persist();
     });
     box->append(*field_row("Word Wrap", *wrap_dd));
 
     auto* lines_dd = Gtk::make_managed<Gtk::DropDown>(
         Gtk::StringList::create({"Off", "On"}));
     lines_dd->set_selected(current.show_line_numbers ? 1 : 0);
-    lines_dd->property_selected().signal_changed().connect([this, lines_dd, persist] {
+    lines_dd->property_selected().signal_changed().connect([this, lines_dd] {
         const bool v = lines_dd->get_selected() == 1;
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
         s->show_line_numbers = v;
         save_interface_guarded(services_.store, *s);
         services_.editor->set_boolean("line-numbers", v);
-        persist();
     });
     box->append(*field_row("Line Numbers", *lines_dd));
 
     auto* hl_dd = Gtk::make_managed<Gtk::DropDown>(
         Gtk::StringList::create({"Off", "On"}));
     hl_dd->set_selected(current.highlight_current_line ? 1 : 0);
-    hl_dd->property_selected().signal_changed().connect([this, hl_dd, persist] {
+    hl_dd->property_selected().signal_changed().connect([this, hl_dd] {
         const bool v = hl_dd->get_selected() == 1;
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
         s->highlight_current_line = v;
         save_interface_guarded(services_.store, *s);
         services_.editor->set_boolean("highlight-current-line", v);
-        persist();
     });
     box->append(*field_row("Highlight Current Line", *hl_dd));
 
@@ -535,7 +521,7 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
     auto* hidden_dd = Gtk::make_managed<Gtk::DropDown>(
         Gtk::StringList::create({"Off", "On"}));
     hidden_dd->set_selected(current.show_hidden ? 1 : 0);
-    hidden_dd->property_selected().signal_changed().connect([this, hidden_dd, persist] {
+    hidden_dd->property_selected().signal_changed().connect([this, hidden_dd] {
         const bool v = hidden_dd->get_selected() == 1;
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
@@ -543,7 +529,6 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
         save_interface_guarded(services_.store, *s);
         services_.files.set_show_hidden(v); // live apply
         signal_tree_refresh_.emit();
-        persist();
     });
     box->append(*field_row("Show Hidden Files", *hidden_dd));
 
@@ -553,12 +538,11 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
     home_entry->set_text(current.browser_home_url);
     home_entry->set_placeholder_text("https://… (empty = blank tab)");
     home_entry->set_width_chars(28);
-    home_entry->signal_changed().connect([this, home_entry, persist] {
+    home_entry->signal_changed().connect([this, home_entry] {
         auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
         s->browser_home_url = home_entry->get_text();
         save_interface_guarded(services_.store, *s);
-        persist();
     });
     box->append(*field_row("Home URL", *home_entry));
 
@@ -579,14 +563,13 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
             ? static_cast<unsigned>(current.chat_font_size - 9)
             : 0);
     chat_font_dd->property_selected().signal_changed().connect(
-        [this, chat_font_dd, apply_chat, persist] {
+        [this, chat_font_dd, apply_chat] {
             const auto sel = chat_font_dd->get_selected();
             auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
             s->chat_font_size = sel == 0 ? 0 : static_cast<int>(sel + 9);
             save_interface_guarded(services_.store, *s);
             apply_chat();
-            persist();
         });
     box->append(*field_row("Bubble Font Size", *chat_font_dd));
 
@@ -638,14 +621,13 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
         rgba.set((current.*(cc.member)).empty() ? fallback : current.*(cc.member));
         btn->set_rgba(rgba);
         btn->property_rgba().signal_changed().connect(
-            [this, btn, member = cc.member, to_hex, apply_chat, persist, resetting] {
+            [this, btn, member = cc.member, to_hex, apply_chat, resetting] {
                 if (*resetting) return;
                 auto s = load_interface_guarded(services_.store);
                 if (!s) return; // DB hiccup: don't clobber settings with defaults
                 (*s).*member = to_hex(btn->get_rgba());
                 save_interface_guarded(services_.store, *s);
                 apply_chat();
-                persist();
             });
         color_btns.push_back({btn, &cc});
         box->append(*field_row(cc.label, *btn));
@@ -672,7 +654,7 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
     reset_btn->set_halign(Gtk::Align::START);
     reset_btn->set_margin_start(8);
     reset_btn->signal_clicked().connect(
-        [this, chat_font_dd, color_btns, apply_chat, persist, resetting, fallback_for] {
+        [this, chat_font_dd, color_btns, apply_chat, resetting, fallback_for] {
             auto s = load_interface_guarded(services_.store);
         if (!s) return; // DB hiccup: don't clobber settings with defaults
             s->chat_font_size = 0;
@@ -691,7 +673,6 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
                 btn->set_rgba(rgba);
             }
             *resetting = false;
-            persist();
         });
     box->append(*reset_btn);
 
@@ -702,9 +683,19 @@ Gtk::Widget* SettingsPanel::build_interface_tab() {
 void SettingsPanel::refresh_cli_agents() {
     const auto selected = services_.store.get("agent.engine").value_or("icarus");
     for (size_t i = 0; i < cli_buttons_.size(); ++i) {
-        const bool active = selected == workbench::cli_agents.at(i).id;
-        cli_buttons_[i]->set_label(active ? "Selected" : "Select");
-        cli_buttons_[i]->set_sensitive(!active);
+        const auto& driver = workbench::cli_agents.at(i);
+        const auto path = Glib::find_program_in_path(driver.command);
+        auto& row = cli_buttons_[i];
+        const bool active = selected == driver.id;
+        row.select->set_label(active ? "Selected" : "Select");
+        row.select->set_sensitive(!active && !path.empty());
+        row.select->set_visible(!path.empty() || !row.manage);
+        row.detail->set_text(path.empty() ? "Not installed" : driver.hint);
+        row.detail->set_tooltip_text(path.empty() ? driver.command : path);
+        if (row.manage) {
+            row.manage->set_label(path.empty() ? "Install" : "Uninstall");
+            row.manage->set_tooltip_text(std::string(path.empty() ? "Install " : "Uninstall ") + driver.label);
+        }
     }
 }
 
@@ -714,18 +705,19 @@ Gtk::Widget* SettingsPanel::build_providers_tab() {
     box->set_margin(12);
 
     box->append(*group_header("CLI AGENTS"));
+    auto* cli_status = Gtk::make_managed<Gtk::Label>("Wait for the current turn to finish.");
+    cli_status->set_xalign(0);
+    cli_status->set_visible(false);
     for (auto &driver : workbench::cli_agents) {
         auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+        row->add_css_class("card");
         auto* info = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 3);
         info->set_hexpand(true);
         auto* label = Gtk::make_managed<Gtk::Label>(driver.label);
         label->set_halign(Gtk::Align::START);
         label->add_css_class("heading");
         info->append(*label);
-        const auto path = Glib::find_program_in_path(driver.command);
-        auto* detail = Gtk::make_managed<Gtk::Label>(
-            path.empty() ? "Missing from PATH" : driver.hint);
-        detail->set_tooltip_text(path.empty() ? driver.command : path);
+        auto* detail = Gtk::make_managed<Gtk::Label>();
         detail->set_wrap(true);
         detail->set_xalign(0);
         detail->add_css_class("caption");
@@ -734,19 +726,42 @@ Gtk::Widget* SettingsPanel::build_providers_tab() {
         auto* button = Gtk::make_managed<Gtk::Button>();
         button->set_valign(Gtk::Align::CENTER);
         button->set_tooltip_text(std::string("Use ") + driver.label);
-        button->signal_clicked().connect([this, id = driver.id] {
-            ui_guard("CLI selection", [this, id] {
-                if (!choose_cli_ || !choose_cli_(id))
-                    status_label_.set_text("Wait for the current turn to finish.");
-                else status_label_.set_text("");
+        button->signal_clicked().connect([this, cli_status, id = driver.id] {
+            ui_guard("CLI selection", [&] {
+                cli_status->set_visible(!choose_cli_ || !choose_cli_(id));
                 refresh_cli_agents();
             });
         });
-        cli_buttons_.push_back(button);
-        row->append(*button);
+        auto* actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+        actions->set_valign(Gtk::Align::CENTER);
+        actions->append(*button);
+        Gtk::Button* manage = nullptr;
+        if (driver.protocol != workbench::Protocol::Icarus) {
+            manage = Gtk::make_managed<Gtk::Button>();
+            manage->signal_clicked().connect([this, id = driver.id] {
+                ui_guard("manage CLI", [&] { manage_cli_.emit(id); });
+            });
+            actions->append(*manage);
+        }
+        cli_buttons_.push_back({button, manage, detail});
+        row->append(*actions);
         box->append(*row);
     }
     refresh_cli_agents();
+    box->append(*cli_status);
+    auto* startup = Gtk::make_managed<Gtk::CheckButton>("Check for CLI updates at startup");
+    startup->set_active(services_.store.get("cli_updates.startup").value_or("1") == "1");
+    startup->signal_toggled().connect([this, startup] {
+        ui_guard("CLI update preference", [&] {
+            services_.store.set("cli_updates.startup", startup->get_active() ? "1" : "0");
+        });
+    });
+    box->append(*startup);
+    auto* check = Gtk::make_managed<Gtk::Button>("Check for CLI updates");
+    check->signal_clicked().connect([this] {
+        ui_guard("CLI update check", [this] { check_updates_.emit(); });
+    });
+    box->append(*check);
     box->append(*group_header("ICARUS · LOCAL MODEL SERVERS"));
     providers_list_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
     box->append(*providers_list_);
@@ -994,6 +1009,7 @@ Gtk::Widget* SettingsPanel::build_models_tab() {
 
 void SettingsPanel::refresh_models() {
     ui_guard("refresh_models", [this] {
+    refresh_cli_agents();
     const auto models = model_bridge::list_models(
         workbench::SettingsStore::instance(), services_.store);
     const auto prompts = services_.store.list_system_prompts();
@@ -1627,14 +1643,19 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     brain_directory->set_tooltip_text(
         "Absolute directory for Second Brain Markdown notes. Created on "
         "first use. Existing notes are not moved when this changes.");
-    auto apply_brain_directory = [this, brain_directory] {
+    auto* brain_status = Gtk::make_managed<Gtk::Label>();
+    brain_status->set_xalign(0);
+    brain_status->set_wrap(true);
+    brain_status->set_visible(false);
+    auto apply_brain_directory = [brain_status, brain_directory] {
+        brain_status->set_visible(true);
         try {
             workbench::SettingsStore::instance().set_second_brain_directory(
                 brain_directory->get_text().raw());
-            status_label_.set_text(
+            brain_status->set_text(
                 "Second Brain directory saved; the next brain operation uses it.");
         } catch (const std::exception& e) {
-            status_label_.set_text(std::string("Second Brain directory: ") + e.what());
+            brain_status->set_text(std::string("Second Brain directory: ") + e.what());
         }
     };
     brain_directory->signal_activate().connect(apply_brain_directory);
@@ -1644,7 +1665,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     brain_buttons->set_halign(Gtk::Align::END);
     auto* choose_brain_directory = Gtk::make_managed<Gtk::Button>("Choose folder…");
     choose_brain_directory->signal_clicked().connect(
-        [this, brain_directory, apply_brain_directory] {
+        [this, brain_directory, brain_status, apply_brain_directory] {
             auto* toplevel = toplevel_of(*this);
             if (!toplevel) return;
             auto dialog = Gtk::FileDialog::create();
@@ -1656,7 +1677,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
             }
             dialog->select_folder(
                 *toplevel,
-                [this, dialog, brain_directory, apply_brain_directory](
+                [dialog, brain_directory, brain_status, apply_brain_directory](
                     Glib::RefPtr<Gio::AsyncResult>& result) {
                     try {
                         auto folder = dialog->select_folder_finish(result);
@@ -1666,7 +1687,8 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
                     } catch (const Gtk::DialogError&) {
                         return;  // cancelled
                     } catch (const std::exception& e) {
-                        status_label_.set_text(
+                        brain_status->set_visible(true);
+                        brain_status->set_text(
                             std::string("Choose Second Brain directory: ") + e.what());
                     }
                 });
@@ -1676,6 +1698,7 @@ Gtk::Widget* SettingsPanel::build_agent_tab() {
     brain_buttons->append(*choose_brain_directory);
     brain_buttons->append(*save_brain_directory);
     box->append(*brain_buttons);
+    box->append(*brain_status);
     auto* brain_hint = Gtk::make_managed<Gtk::Label>(
         "Shared by MonkeyByte and Icarus. The next brain operation uses the "
         "new location; notes are never moved automatically. Default: the "
@@ -2023,7 +2046,7 @@ Gtk::Widget* SettingsPanel::build_search_tab() {
 
 // ── Tab 8: Paths (§4.5) ─────────────────────────────────────────────
 // Read-only listing of every filesystem location MonkeyByte and its
-// embedded libraries use. Not affected by the Save button.
+// embedded libraries use.
 Gtk::Widget* SettingsPanel::build_paths_tab() {
     auto* scroll = Gtk::make_managed<SettingsScroll>();
     auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
@@ -2124,14 +2147,11 @@ Gtk::Widget* SettingsPanel::build_paths_tab() {
 // ── ChimpFlow (§CHIMPFLOW) ──────────────────────────────────────────
 Gtk::Widget* SettingsPanel::build_chimpflow_tab() {
     auto* scroll = Gtk::make_managed<SettingsScroll>();
-    auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
+    auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
     box->set_margin(12);
 
-    ChimpFlowSettings current;
-    ui_guard("settings load_chimpflow",
-             [&] { current = services_.store.load_chimpflow(); });
+    const auto& current = services_.voice->settings();
 
-    box->append(*group_header("CHIMPFLOW"));
     chimpflow_enabled_ = Gtk::make_managed<Gtk::Switch>();
     chimpflow_enabled_->set_active(current.enabled);
     box->append(*field_row("Enable local voice support", *chimpflow_enabled_));
@@ -2167,7 +2187,11 @@ Gtk::Widget* SettingsPanel::build_chimpflow_tab() {
     replace_dropdown_items(*chimpflow_tts_model_, chimpflow_tts_items_, {},
                            current.tts_model, updating_chimpflow_);
     chimpflow_tts_model_->property_selected().signal_changed().connect([this] {
-        if (!updating_chimpflow_) refresh_chimpflow_catalog();
+        if (updating_chimpflow_) return;
+        ui_guard("ChimpFlow model", [this] {
+            update_chimpflow_save();
+            refresh_chimpflow_catalog();
+        });
     });
     box->append(*field_row("TTS model", *chimpflow_tts_model_));
 
@@ -2180,20 +2204,26 @@ Gtk::Widget* SettingsPanel::build_chimpflow_tab() {
                            current.voice, updating_chimpflow_);
     box->append(*field_row("Agent voice", *chimpflow_voice_));
     chimpflow_voice_->property_selected().signal_changed().connect([this] {
-        if (!updating_chimpflow_) preview_chimpflow_voice();
+        if (updating_chimpflow_) return;
+        ui_guard("ChimpFlow voice", [this] {
+            update_chimpflow_save();
+            preview_chimpflow_voice();
+        });
     });
 
     auto* buttons = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     buttons->set_margin_start(8);
     chimpflow_refresh_ = Gtk::make_managed<Gtk::Button>("Refresh Models / Voices");
     chimpflow_refresh_->signal_clicked().connect(
-        [this] { refresh_chimpflow_catalog(); });
+        [this] { ui_guard("ChimpFlow refresh", [this] { refresh_chimpflow_catalog(); }); });
     chimpflow_preview_ = Gtk::make_managed<Gtk::Button>("Preview Voice");
     chimpflow_preview_->set_sensitive(!current.voice.empty());
     chimpflow_preview_->signal_clicked().connect(
-        [this] { preview_chimpflow_voice(); });
+        [this] { ui_guard("ChimpFlow preview", [this] { preview_chimpflow_voice(); }); });
     buttons->append(*chimpflow_refresh_);
     buttons->append(*chimpflow_preview_);
+    buttons->set_margin_top(4);
+    buttons->set_margin_end(8);
     box->append(*buttons);
 
     chimpflow_status_ = Gtk::make_managed<Gtk::Label>(
@@ -2203,8 +2233,41 @@ Gtk::Widget* SettingsPanel::build_chimpflow_tab() {
     chimpflow_status_->add_css_class("dim-label");
     box->append(*chimpflow_status_);
 
+    chimpflow_save_status_ = Gtk::make_managed<Gtk::Label>();
+    chimpflow_save_status_->set_xalign(0);
+    chimpflow_save_status_->set_wrap(true);
+
+    chimpflow_save_ = Gtk::make_managed<Gtk::Button>("Save & Reload ChimpFlow");
+    chimpflow_save_status_->set_hexpand(true);
+    chimpflow_save_->set_valign(Gtk::Align::CENTER);
+    chimpflow_save_->set_halign(Gtk::Align::END);
+    chimpflow_save_->add_css_class("suggested-action");
+    chimpflow_save_->set_sensitive(false);
+    chimpflow_save_->signal_clicked().connect([this] {
+        ui_guard("save ChimpFlow", [this] { save_chimpflow(); });
+    });
+    auto* actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    actions->set_margin(12);
+    actions->append(*chimpflow_save_status_);
+    actions->append(*chimpflow_save_);
+
+    const auto edited = [this] {
+        ui_guard("ChimpFlow edit", [this] { update_chimpflow_save(); });
+    };
+    for (auto* toggle : {chimpflow_enabled_, chimpflow_read_assistant_, chimpflow_dictation_})
+        toggle->property_active().signal_changed().connect(edited);
+    chimpflow_server_->signal_changed().connect(edited);
+    chimpflow_key_->signal_changed().connect(edited);
+    chimpflow_stt_model_->signal_changed().connect(edited);
+    chimpflow_port_->signal_changed().connect(edited);
+    chimpflow_port_->signal_value_changed().connect(edited);
+
     finish_settings_page(*scroll, *box);
-    return scroll;
+    auto* page = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL);
+    scroll->set_vexpand(true);
+    page->append(*scroll);
+    page->append(*actions);
+    return page;
 }
 
 ChimpFlowSettings SettingsPanel::chimpflow_from_widgets() const {
@@ -2255,6 +2318,7 @@ void SettingsPanel::refresh_chimpflow_catalog() {
                                    catalog.voices,
                                    voice_is_available ? current.voice : "",
                                    updating_chimpflow_);
+            update_chimpflow_save();
             chimpflow_preview_->set_sensitive(
                 !selected_dropdown_text(*chimpflow_voice_).empty());
             chimpflow_status_->set_text(
@@ -2289,9 +2353,25 @@ void SettingsPanel::preview_chimpflow_voice() {
         });
 }
 
-void SettingsPanel::on_save() {
+void SettingsPanel::update_chimpflow_save() {
+    const auto& saved = services_.voice->settings();
+    // A typed spin-button value is pending until focus moves or update() runs.
+    const bool dirty = chimpflow_from_widgets() != saved ||
+                       chimpflow_port_->get_text().raw() != std::to_string(saved.port);
+    chimpflow_save_->set_sensitive(dirty);
+    tab_buttons_[ChimpFlow]->set_label(dirty ? "ChimpFlow  ●" : "ChimpFlow");
+    tab_buttons_[ChimpFlow]->set_tooltip_text(dirty ? "Unsaved ChimpFlow changes" : "");
+    chimpflow_save_status_->set_text(dirty ? "Unsaved changes" : "");
+}
+
+void SettingsPanel::save_chimpflow() {
     try {
+        chimpflow_port_->update();
         const auto config = chimpflow_from_widgets();
+        if (config == services_.voice->settings()) {
+            update_chimpflow_save();
+            return;
+        }
         (void)chimpflow_base_url(config);
         if (config.enabled) {
             if (resolved_chimpflow_api_key(config).empty())
@@ -2312,10 +2392,11 @@ void SettingsPanel::on_save() {
         chimpflow_refresh_->set_sensitive(true);
         chimpflow_preview_->set_sensitive(!config.voice.empty());
         services_.voice->reload();
-        chimpflow_status_->set_text("ChimpFlow settings saved and reloaded");
-        status_label_.set_text("Settings saved successfully");
+        chimpflow_status_->set_text("");
+        update_chimpflow_save();
+        chimpflow_save_status_->set_text("Saved and reloaded");
     } catch (const std::exception& e) {
-        status_label_.set_text(Glib::ustring("Failed to save: ") + e.what());
+        chimpflow_save_status_->set_text(Glib::ustring("Couldn’t save ChimpFlow settings. ") + e.what());
     }
 }
 

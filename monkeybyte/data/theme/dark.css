@@ -244,7 +244,6 @@ scrollbar slider:hover { background-color: #6c7086; }
 .settings-section-title { color: #89b4fa; font-size: 12px; font-weight: 700; }
 .settings-section-rule { background-color: #45475a; }
 .settings-field { min-height: 36px; padding: 4px 8px; }
-.settings-footer { padding: 4px 16px; }
 
 .sidebar { background-color: #181825; }
 .sidebar-header { padding: 8px 12px; }

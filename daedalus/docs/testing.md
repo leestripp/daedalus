@@ -24,8 +24,7 @@ CTest labels select the library (`-L lib`), Icarus (`-L cli`) or MonkeyByte
 - Most tests compile into a standalone executable target named
   `daedalus_<name>_tests`.
 - Targets are registered with `add_test()` in `tests/CMakeLists.txt`.
-- Tests that require live LLM calls use `SKIP_RETURN_CODE 77` and the
-  `live-llm` label. They are skipped unless `DAEDALUS_RUN_LIVE_LLM_TESTS=1`.
+- Agent streaming tests run by default without credentials or a model server.
 
 ### Key test files
 
@@ -34,10 +33,10 @@ CTest labels select the library (`-L lib`), Icarus (`-L cli`) or MonkeyByte
 | `test_messages.cpp` | Message editing, compression, atomic saves and crash recovery |
 | `test_minimax_sse_parser.cpp` | SSE wire format, `is_usage_only_chunk()` gate (BUG-001) |
 | `test_token_usage_graceful.cpp` | Contract: missing/null `usage` JSON → tokens=0 + warning, no throw |
-| `test_token_counts_sse.cpp` | Live LLM smoke test for SSE token-count path (skipped by default) |
-| `test_no_content_duplicate.cpp` | Regression: streamed text must not duplicate in `content` (skipped by default) |
+| `test_token_counts_sse.cpp` | Exact token counts and warning behaviour for null usage |
+| `test_no_content_duplicate.cpp` | Streamed text reaches the assistant sink exactly once |
 | `test_http_session.cpp` | HTTP session lifecycle, retries, cancellation |
-| `test_llm_lifecycle_callbacks.cpp` | LLM lifecycle events and optional live callbacks |
+| `test_llm_lifecycle_callbacks.cpp` | Callback ordering and the no-model case |
 | `test_metrics.cpp` | Token/iteration metrics accounting |
 
 ### Adding a new unit test
@@ -58,22 +57,19 @@ unit tests (e.g. `test_demos_hello_world.cpp`). For the browser demo, enable
 [the Node and Playwright smoke tests](../tests/webui/README.md) and
 [the Firefox BiDi guide](webui_testing.md).
 
-## Live model tests
+## Streaming agent tests
 
-The `live-llm` tests use a real MiniMax model and may incur provider charges.
-Configure `minimax-m2.7` and its credentials before opting in.
-The environment variable below applies only to that invocation.
+`tests/streaming_agent_fixture.h` runs the public agent against an OmniNet
+server on a temporary loopback port. Each test has an isolated workspace
+and settings directory. The server sends two text deltas and a usage trailer.
+The tests check the request count, callback order, final answer and token
+statistics. A null usage trailer must emit one warning and preserve the answer.
+
+Run just these regressions from the monorepo root with
 
 ```bash
-ctest --test-dir build -N -L live-llm
-DAEDALUS_RUN_LIVE_LLM_TESTS=1 ctest --test-dir build -L live-llm --output-on-failure
+ctest --test-dir build -R 'llm_lifecycle_callbacks|token_counts_sse|no_content_duplicate' --output-on-failure
 ```
-
-Use deterministic fixtures for parser, transport and queue regressions.
-Use live tests to check provider behavior such as token usage on the final
-SSE chunk, duplicate streamed content and lifecycle callbacks. The legacy
-external integration scripts are separate from this repository. The CTest
-workflow above requires no external test checkout.
 
 ## Related
 

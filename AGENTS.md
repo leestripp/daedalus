@@ -207,8 +207,8 @@ cmake --build build --target static_analysis  # cppcheck umbrella
 When MonkeyByte is enabled, its own configure step also requires libcurl, libxml2,
 SQLite and PipeWire development packages, plus md4c-html at link time.
 
-Per-component test notes: daedalus is a doctest suite (100+ test binaries;
-live-LLM tests skipped unless `DAEDALUS_RUN_LIVE_LLM_TESTS=1`); icarus
+Per-component test notes: Daedalus uses doctest and local HTTP fixtures
+for agent streaming tests. Icarus
 has doctest tests (`cli_args`, `system_prompt`, `migrate`); monkeybyte
 has a hand-rolled assert runner (`unit_tests`) plus the three-route
 loopback ControlServer for UI automation (`./monkeybyte/run.sh` runs the app
@@ -390,8 +390,7 @@ Installs `libdaedalus.a`, public headers, and CMake config files to
 ctest --test-dir build --output-on-failure
 ```
 
-Expected: all hermetic tests pass; live-LLM tests are skipped unless
-`DAEDALUS_RUN_LIVE_LLM_TESTS=1`.
+All registered tests should pass without a configured model or provider credentials.
 
 #### Static analysis
 
@@ -481,12 +480,10 @@ cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-Live-LLM tests (label `live-llm`) return skip code `77` by default. To run
-them:
-
-```bash
-DAEDALUS_RUN_LIVE_LLM_TESTS=1 ctest --test-dir build --output-on-failure -L live-llm
-```
+The lifecycle, token-count and duplicate-content tests use
+`tests/streaming_agent_fixture.h` to serve scripted SSE responses over
+loopback. Keep them in the default suite and use doctest checks that
+remain active in Release builds.
 
 #### Running integration tests
 

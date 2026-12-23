@@ -107,6 +107,12 @@ def ready(engine):
     raise AssertionError(f'{engine} not ready')
 
 
+def saved_codex_thread():
+    with sqlite3.connect(root / 'data/monkeybyte/monkeybyte.db') as db:
+        return db.execute('select value from settings where key=?',
+                          ('codex.thread.' + str(ws),)).fetchone()
+
+
 def check_commands():
     def wait_goal(expected):
         for _ in range(60):
@@ -142,6 +148,7 @@ def check_commands():
         send('/model', 'Current model')
         send('/skills', *(['Available skills', 'No skills available.'] if engine == 'icarus' else ['fixture-skill']))
         if engine == 'codex':
+            assert saved_codex_thread() is None, '/skills must not save an empty session'
             # Hold the native compaction open while the user steers. The
             # correction must survive as the next prompt, exactly once.
             with concurrent.futures.ThreadPoolExecutor() as pool:
@@ -189,6 +196,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
         db.execute("create table settings(key text primary key,value text not null)")
         if '--commands' not in sys.argv:
             db.execute("insert into settings values('agent.auto_approve','1')")
+            db.execute("insert into settings values(?, 'missing')", ('codex.thread.' + str(root / 'project'),))
         db.execute("insert into settings values('codex.sandbox','read-only')")
         db.execute("insert into settings values('kimi.permission_mode','yolo')")
     ws = root / 'project'
@@ -293,7 +301,13 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                     assert call('chat.steer', text='correct')['ok']
                     result = pending.result()
             else:
+                # Identical message with a different error code must fail closed.
+                (root / 'read-error').touch()
+                assert call('chat.send', text='/skills', timeout_s=15)['reason'] == 'error'
+                assert saved_codex_thread() == ('missing',)
+                (root / 'read-error').unlink()
                 result = call('chat.send', text='test', timeout_s=15)
+                assert saved_codex_thread() == ('x',), result
             assert result['reason'] == 'done', result
             for _ in range(30):
                 if 'WORKS' in str(call('chat.state')['visible_text']):

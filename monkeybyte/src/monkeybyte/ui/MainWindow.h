@@ -24,6 +24,7 @@ struct AppServices;
 class Sidebar;
 class EditorArea;
 class AgentPanel;
+class CliUpdateWindow;
 class StatusBar;
 
 // Worker-side cancellation guard for asking the GTK main loop whether an
@@ -100,6 +101,7 @@ private:
     int chat_min() const;
 
     AppServices& services_;
+    std::unique_ptr<CliUpdateWindow> cli_updates_;
     ControlServer control_server_;
 
     ActivityBar* activity_bar_ = nullptr;

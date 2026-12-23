@@ -1,4 +1,5 @@
 #include "monkeybyte/ui/MainWindow.h"
+#include "monkeybyte/ui/CliUpdateWindow.h"
 
 #include "monkeybyte/AppServices.h"
 #include "monkeybyte/Version.h"
@@ -7,6 +8,7 @@
 #include "monkeybyte/ui/ActivityBar.h"
 #include "monkeybyte/ui/EditorArea.h"
 #include "monkeybyte/ui/Sidebar.h"
+#include "monkeybyte/ui/panels/GitPanel.h"
 #include "monkeybyte/ui/StatusBar.h"
 #include "monkeybyte/ui/TerminalPage.h"
 #include "monkeybyte/ui/UiControl.h"
@@ -284,6 +286,26 @@ MainWindow::MainWindow(AppServices& services) : services_(services) {
 
     build_layout();
     wire_signals();
+    cli_updates_ = std::make_unique<CliUpdateWindow>(*this, services_.store, [this] {
+        return chat_panel_->busy_for_update();
+    });
+    sidebar_->settings_panel()->signal_manage_cli().connect([this](std::string id) {
+        ui_guard("manage CLI", [&] { cli_updates_->manage(std::move(id)); });
+    });
+    cli_updates_->before_remove = [this](const std::string& id) {
+        return services_.store.get("agent.engine") != id || chat_panel_->select_engine("icarus");
+    };
+    cli_updates_->changed.connect([this] {
+        ui_guard("refresh installed CLIs", [this] {
+            chat_panel_->refresh_engines();
+            sidebar_->settings_panel()->refresh_cli_agents();
+        });
+    });
+    sidebar_->settings_panel()->signal_check_updates().connect([this] {
+        ui_guard("check CLI updates", [this] { cli_updates_->check(true); });
+    });
+    if (services_.store.get("cli_updates.startup").value_or("1") == "1")
+        cli_updates_->check(false);
     wire_shortcuts();
     register_ui_commands();
 
@@ -1476,16 +1498,18 @@ void MainWindow::poll_git_status() {
     // an exception escaping this GLib timeout would abort the process.
     try {
         std::thread([this, alive = alive_, in_flight = git_poll_in_flight_, ws,
-                     fetch_remote] {
+                     fetch_remote, branches = sidebar_->git_panel()->get_mapped()] {
             std::optional<GitService::Status> status;
             try {
                 if (fetch_remote) GitService::fetch_upstream(ws);
-                status = GitService::status(ws);
+                status = GitService::status(ws, branches);
             } catch (const std::exception&) {
                 // git spawn failed — leave the label alone this tick
             }
-            Glib::signal_idle().connect_once([this, alive, status] {
-                if (!*alive || !status) return;
+            Glib::signal_idle().connect_once([this, alive, ws, branches, status = std::move(status)] {
+                if (!*alive || !status || ws != services_.files.workspace()) return;
+                if (branches && sidebar_->git_panel()->get_mapped())
+                    ui_guard("update Git panel", [&] { sidebar_->git_panel()->update(*status); });
                 if (status->is_repo)
                     status_bar_->set_git_info(*status);
                 else

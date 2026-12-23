@@ -24,6 +24,16 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // §CLI installs (2026-12-22) A desktop login may predate ~/.local/bin.
+    // Append it before starting threads, preserving the user's PATH ordering.
+    const std::string home = g_get_home_dir();
+    std::string path = g_getenv("PATH") ? g_getenv("PATH") : "/usr/bin:/bin";
+    for (const auto& bin : {home + "/.local/bin", home + "/.kimi-code/bin"}) {
+        if ((":" + path + ":").find(":" + bin + ":") == std::string::npos)
+            path += (path.empty() ? "" : ":") + bin;
+    }
+    g_setenv("PATH", path.c_str(), true);
+
     // NON_UNIQUE: every process is its own primary (no D-Bus uniqueness), so
     // multiple monkeybyte instances can run side by side — one per workspace.
     // HANDLES_OPEN: `monkeybyte <dir>` is delivered to *this* process via

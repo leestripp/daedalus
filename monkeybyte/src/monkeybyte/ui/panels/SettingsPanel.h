@@ -15,7 +15,7 @@ struct VoiceCatalog;
 
 // §4.5 — Settings: Interface / Providers / Models / Workspace / MCP /
 // Agent / Web Search / ChimpFlow / Search / Paths, GtkStack content,
-// footer with status + Save.
+// Each page owns its actions and feedback.
 class SettingsPanel : public Gtk::Box {
 public:
     explicit SettingsPanel(AppServices& services);
@@ -47,6 +47,8 @@ public:
         return signal_open_file_;
     }
 
+    sigc::signal<void()>& signal_check_updates() { return check_updates_; }
+    sigc::signal<void(std::string)>& signal_manage_cli() { return manage_cli_; }
     void refresh_cli_agents();
     void set_cli_selector(std::function<bool(std::string)> select) { choose_cli_ = std::move(select); }
     void set_tool_list_provider(
@@ -59,7 +61,14 @@ public:
     void refresh_models();
 
 private:
-    std::vector<Gtk::Button*> cli_buttons_;
+    struct CliRow {
+        Gtk::Button* select;
+        Gtk::Button* manage;
+        Gtk::Label* detail;
+    };
+    std::vector<CliRow> cli_buttons_;
+    sigc::signal<void(std::string)> manage_cli_;
+    sigc::signal<void()> check_updates_;
     std::function<bool(std::string)> choose_cli_;
     enum Tab { Interface = 0, Providers = 1, Models = 2, Workspace = 3, Mcp = 4,
                Agent = 5, WebSearch = 6, ChimpFlow = 7, Search = 8, Paths = 9 };
@@ -79,10 +88,11 @@ private:
     void refresh_prompts();
     void refresh_project_types();
     void refresh_mcp();
-    void on_save();
 
     // ChimpFlow tab helpers
     ChimpFlowSettings chimpflow_from_widgets() const;
+    void update_chimpflow_save();
+    void save_chimpflow();
     void refresh_chimpflow_catalog();
     void preview_chimpflow_voice();
 
@@ -97,7 +107,6 @@ private:
 
     std::vector<Gtk::Button*> tab_buttons_;
     Gtk::Stack* stack_ = nullptr;
-    Gtk::Label status_label_;
 
     // Providers tab
     Gtk::Box* providers_list_ = nullptr;
@@ -139,6 +148,8 @@ private:
     Gtk::Button* chimpflow_refresh_ = nullptr;
     Gtk::Button* chimpflow_preview_ = nullptr;
     Gtk::Label* chimpflow_status_ = nullptr;
+    Gtk::Label* chimpflow_save_status_ = nullptr;
+    Gtk::Button* chimpflow_save_ = nullptr;
     bool updating_chimpflow_ = false;
     bool chimpflow_discovery_busy_ = false;
     bool chimpflow_preview_busy_ = false;

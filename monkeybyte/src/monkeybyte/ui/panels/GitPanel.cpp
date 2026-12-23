@@ -1,7 +1,7 @@
 #include "monkeybyte/ui/panels/GitPanel.h"
 
 #include "monkeybyte/AppServices.h"
-#include "monkeybyte/backend/GitService.h"
+#include "monkeybyte/ui/UiGuard.h"
 
 namespace monkeybyte {
 
@@ -35,34 +35,54 @@ void GitPanel::set_status(const Glib::ustring& text) {
 }
 
 void GitPanel::refresh() {
-    // clear previous rows
-    while (auto* child = content_.get_first_child())
-        content_.remove(*child);
-
-    if (services_.files.workspace().empty()) {
-        set_status("No repository — open a workspace that contains a .git directory.");
-        return;
-    }
-
-    GitService::Status st;
+    displayed_ = {};
     try {
-        st = GitService::status(services_.files.workspace());
+        const auto& workspace = services_.files.workspace();
+        update(workspace.empty() ? GitService::Status{} : GitService::status(workspace, true));
     } catch (const std::exception& e) {
         set_status(Glib::ustring("Error loading git status: ") + e.what());
-        return;
     }
+}
+
+void GitPanel::update(const GitService::Status& st) {
+    if (st.is_repo && displayed_ == st) return;
+    displayed_ = st;
+    while (auto* child = content_.get_first_child())
+        content_.remove(*child);
 
     if (!st.is_repo) {
         set_status("No repository — open a workspace that contains a .git directory.");
         return;
     }
 
-    // branch pill (§4.4)
-    auto* branch = Gtk::make_managed<Gtk::Label>("🌿 " + st.branch);
-    branch->set_halign(Gtk::Align::START);
-    branch->add_css_class("monospace");
-    content_.append(*branch);
+    auto label = [this](const std::string& text, const char* style) {
+        auto* row = Gtk::make_managed<Gtk::Label>();
+        row->set_text(Glib::ustring(text).make_valid());
+        row->set_xalign(0);
+        row->set_ellipsize(Pango::EllipsizeMode::MIDDLE);
+        row->set_tooltip_text(row->get_text());
+        row->add_css_class(style);
+        content_.append(*row);
+    };
+    label((st.detached ? "Detached HEAD · " : "Current · ") + st.branch, "heading");
+    if (!st.upstream.empty()) label("Tracking " + st.upstream, "muted");
 
+    if (!st.branches_loaded) {
+        label("Could not load branches", "muted");
+    } else {
+        label("Local branches", "heading");
+        if (st.local_branches.empty()) label("No commits yet", "muted");
+        for (const auto& name : st.local_branches) {
+            const bool current = !st.detached && name == st.branch;
+            label((current ? "✓ " : "    ") + name, current ? "accent" : "monospace");
+        }
+        label("Remote branches", "heading");
+        if (st.remote_branches.empty()) label("No remote branches fetched", "muted");
+        for (const auto& name : st.remote_branches)
+            label("    " + name, "monospace");
+    }
+
+    label("Changes", "heading");
     if (st.changes.empty()) {
         auto* clean = Gtk::make_managed<Gtk::Label>("No changes detected");
         clean->set_halign(Gtk::Align::START);
@@ -87,7 +107,7 @@ void GitPanel::refresh() {
             click->set_button(GDK_BUTTON_PRIMARY);
             click->signal_pressed().connect(
                 [this, abs](int, double, double) {
-                    signal_open_file_.emit(abs, 0);
+                    ui_guard("open Git change", [&] { signal_open_file_.emit(abs, 0); });
                 });
             row->add_controller(click);
 

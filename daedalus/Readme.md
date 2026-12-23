@@ -348,10 +348,9 @@ ctest --test-dir build --output-on-failure
 cmake --build build --target daedalus_static_analysis
 ```
 
-The tests use doctest. Live-LLM tests return CTest skip code 77 unless
-`DAEDALUS_RUN_LIVE_LLM_TESTS=1` is set; ordinary test runs require no provider
-credentials. The integration-test guide describes separate live-provider
-checks. Do not claim those checks ran when they were skipped.
+The tests use doctest and require no provider credentials. Streaming
+regressions run against a local HTTP fixture in every test run.
+See the [testing guide](docs/testing.md) for details.
 
 ## Documentation map
 

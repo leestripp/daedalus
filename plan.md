@@ -1,3 +1,19 @@
+# Contextual ChimpFlow settings · 2026-12-22
+
+- [x] Remove the global save button and reclaim the footer while retaining feedback for other pages.
+- [x] Add Save & Reload ChimpFlow below the voice settings. Compare edits against the saved configuration and mark the navigation entry while changes are pending.
+- [x] Show validation and save results locally. Verify editing, reverting, switching pages, saving and reopening in an isolated desktop. Update documentation and run tests.
+
+# MonkeyByte CLI updates · 2026-12-22
+
+- [x] Check installed Codex and Kimi Code versions asynchronously at launch. Use official stable release metadata, a daily cache and bounded requests. Skip missing tools and leave bundled Icarus alone.
+- [x] Show available updates in a startup popup with installed and available versions, per-tool actions, Update all and dismissal. Offer a manual check and a startup preference.
+- [x] Require a user click, avoid active turns, preserve the installation location, verify the result and report errors without elevating privileges.
+- [x] Provide independent Install and Uninstall actions in CLI Agents for Codex and Kimi Code. Keep Icarus bundled, confirm the exact path, preserve user data and refresh availability after changes.
+- [x] Test version handling, discovery, update execution and UI with isolated fixtures. Document the workflow and run the superbuild and CTest.
+
+Verified on Linux x86-64 with isolated home directories. Installed and removed Codex 0.179.0 and Kimi Code 2.10.2. Drove the Settings actions and startup popup under Xvfb. The superbuild succeeded and CTest reported 122 passed, three live-service tests skipped. Targeted cppcheck found no warnings.
+
 # Goals across Daedalus, Icarus and MonkeyByte
 
 ## Completed through 1.15.14

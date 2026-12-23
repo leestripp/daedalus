@@ -119,7 +119,12 @@ machine; MonkeyByte accepts only loopback HTTP URLs (`localhost`,
 3. Select the discovered TTS model, STT model, and voice. Selecting a voice
    plays a short preview; **Preview Voice** replays it.
 4. Enable local voice support, read-aloud, and/or dictation as desired,
-   then click **Save Settings**. The master switch is off by default.
+   then click **Save & Reload ChimpFlow** below the voice settings. The master
+   switch is off by default.
+
+A dot beside **ChimpFlow** marks unsaved changes. You can switch settings
+pages and return to your edits. Reverting all edits or saving clears the dot.
+Saving reloads MonkeyByte’s voice configuration and leaves the gateway running.
 
 ChimpFlow normalizes the generated speech. MonkeyByte plays those samples
 without another loudness pass; the speech-volume control applies only the
@@ -166,6 +171,23 @@ instance. Only the first instance owns the HTTP control port; later
 instances log a warning and run without it (override with
 `MONKEYBYTE_CONTROL_PORT`). Running two instances on the *same* workspace
 is not supported (they would share its `.daedalus/` agent state).
+
+## CLI installation and updates
+
+Open **Settings → CLI Agents** and choose **Install** beside Codex or Kimi
+Code. Install either or both. After installation, sign in using the command
+shown there and choose **Select**. Icarus is bundled and stays installed.
+
+The standalone installers support Linux x86-64 and ARM64 and use curl,
+GNU tar, sha256sum and timeout. Downloads go to a private staging directory
+under `~/.local/bin`. MonkeyByte checks the publisher's checksum and the CLI
+version before installing. **Uninstall** shows the exact target for confirmation
+and keeps your settings and chat history. Use the original package manager
+for system-wide installations.
+
+MonkeyByte checks for updates at startup. Choose **Update**, **Update all**
+or **Later** in the popup. To bypass the daily release cache or turn off
+automatic checks, use **Settings → CLI Agents**.
 
 ## Chat agent
 

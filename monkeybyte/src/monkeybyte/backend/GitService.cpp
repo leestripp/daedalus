@@ -54,16 +54,33 @@ std::string trim(std::string s) {
 
 } // namespace
 
-GitService::Status GitService::status(const std::filesystem::path& dir) {
+GitService::Status GitService::status(const std::filesystem::path& dir, bool include_branches) {
     Status st;
     int rc = 0;
-    run_git(dir, "rev-parse --is-inside-work-tree", rc);
-    if (rc != 0) return st; // not a repo
+    if (trim(run_git(dir, "rev-parse --is-inside-work-tree", rc)) != "true") return st; // not a repo
 
     st.is_repo = true;
     st.branch = trim(run_git(dir, "branch --show-current", rc));
-    if (st.branch.empty())
+    st.detached = st.branch.empty();
+    if (st.detached)
         st.branch = trim(run_git(dir, "rev-parse --short HEAD", rc));
+
+    if (include_branches) {
+        // §Branches (2026-12-22) Full ref names avoid ambiguity with tags.
+        // A symbolic remote HEAD aliases another branch, so omit it.
+        std::istringstream refs(run_git(dir,
+            "for-each-ref --sort=refname --format='%(refname)%09%(symref)' refs/heads refs/remotes", rc));
+        st.branches_loaded = rc == 0;
+        std::string ref;
+        while (st.branches_loaded && std::getline(refs, ref)) {
+            if (!ref.ends_with('\t')) continue;
+            ref.pop_back();
+            if (ref.starts_with("refs/heads/"))
+                st.local_branches.push_back(ref.substr(std::string_view("refs/heads/").size()));
+            else if (ref.starts_with("refs/remotes/"))
+                st.remote_branches.push_back(ref.substr(std::string_view("refs/remotes/").size()));
+        }
+    }
 
     st.upstream = trim(run_git(
         dir, "rev-parse --abbrev-ref --symbolic-full-name @{upstream}", rc));

@@ -23,7 +23,8 @@ class AppSession {
     explicit AppSession(Callbacks callbacks);
     ~AppSession();
     Result open(bool codex, Json params);
-    Result open_cli(std::string_view id, Json params);
+    // Desktop may recover an unpersisted Codex ID before sending any prompt.
+    Result open_cli(std::string_view id, Json params, bool recover_missing_codex = false);
     Result turn(std::string text, bool compress = false, const std::string &effort = {},
                 std::function<void()> on_active = {}, bool review = false);
     // Owner thread only, between turns. Reopen on the returned branch ID.
