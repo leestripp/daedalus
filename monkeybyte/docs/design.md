@@ -504,8 +504,9 @@ Supported limits have a separate numeric field in the current goal card.
 
 The Goals button, `/goal` and `/goals` open the same manager.
 `/goal edit` expands the current editor. The strip and card show remaining
-tokens for budgeted goals. Use Remove token limit to clear that budget. The manager fetches state on
-demand. The header strip shows the last reported status and objective. Stop
+tokens for budgeted goals. Use Remove token limit to clear that budget. Icarus publishes the current
+goal when the session opens and as goal tools run. Refresh stays available
+during native turns and requests the last published snapshot. The header strip shows the last reported status and objective. Stop
 interrupts the running turn through the current driver's cancellation path.
 Refresh checks what the engine retained. Clear archives the current goal,
 leaving the queue idle. Replacing, clearing and removing via the composer or

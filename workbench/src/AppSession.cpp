@@ -69,6 +69,7 @@ struct AppSession::Impl {
     std::deque<std::string> steers;
     std::string thread, failure;
     Json options;
+    bool refresh_requested = false;
     bool wake_on_goal = false;
     bool accepting_steers = false;
     bool active = false, cancel = false, native = false;
@@ -216,6 +217,13 @@ struct AppSession::Impl {
                          {"params",
                           {{"threadId", thread}, {"expectedTurnId", turn}, {"input", input(text)}}}}))
                     return std::unexpected("Could not steer agent");
+                continue;
+            }
+            if (native && refresh_requested && !interrupted) {
+                refresh_requested = false;
+                lock.unlock();
+                if (!send_frame({{"method", "icarus/goals/refresh"}}))
+                    return std::unexpected("Could not refresh goals");
                 continue;
             }
             if (frames.empty()) {
@@ -820,6 +828,11 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
         }
     }
     return result;
+}
+void AppSession::refresh_goals() {
+    std::lock_guard lock(impl_->mutex);
+    impl_->refresh_requested = true;
+    impl_->ready.notify_one();
 }
 void AppSession::interrupt() {
     std::lock_guard lock(impl_->mutex);

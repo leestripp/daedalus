@@ -204,6 +204,12 @@ def check_server(root, env):
             turn = request(86, "icarus/drain", threadId=thread)
             while read()["method"] != "icarus/hostTool":
                 pass
+            send(method="icarus/goals/refresh")
+            while True:
+                snapshot = read()
+                if snapshot.get("method") == "icarus/goals":
+                    assert snapshot["params"]["state"]["goal"]["objective"] == "verify"
+                    break
             send(id=87, method="turn/interrupt",
                  params=dict(threadId=thread, turnId=turn["result"]["turn"]["id"]))
             while True:
@@ -230,13 +236,15 @@ def check_server(root, env):
             created = goal("status")["goal"]
             assert created["objective"] == "--turns 99 literal" and created["turnLimit"] == 20
             assert created["tokenBudget"] == 50000 and created["tokensUsed"] == 40, created
+            assert chat_goal("progress")
+            assert goal("status")["goal"]["note"] == "fixture checked"
             assert not chat_goal("paused")
             assert goal("status")["goal"]["status"] == "paused"
             assert goal("resume")["goalPending"]
             assert not chat_goal("complete")
             completed = goal("status")["goal"]
             assert completed["status"] == "complete" and completed["note"] == "fixture checked"
-            assert completed["tokensUsed"] == 120, completed
+            assert completed["tokensUsed"] == 200, completed
             assert "completionBudgetReport" in str(Provider.requests[-1][1]["messages"])
             assert goal("edit revised")["goalPending"]
             assert "tokenBudget" not in goal("budget off")["goal"]

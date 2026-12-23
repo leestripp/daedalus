@@ -32,6 +32,7 @@ class AppSession {
     Result list_skills();
     Result goal(std::string command);
     void interrupt();
+    void refresh_goals();
     bool steer(std::string text);
     static Result models(bool codex, Json* limits = nullptr);
     static Result icarus_request(std::string method, Json params);

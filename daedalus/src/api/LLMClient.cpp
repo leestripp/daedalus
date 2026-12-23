@@ -2822,7 +2822,10 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
             bool is_error = (result.value("status", "") == "error");
             std::string error_prefix;
             if (is_error) {
-                std::string error_msg = result.value("message", "Unknown error");
+                std::string error_msg = result.value("message", "");
+                if (error_msg.empty())
+                    error_msg = result.contains("error") && result["error"].is_string()
+                                    ? result["error"].get<std::string>() : "Unknown error";
                 error_prefix = "Error: " + error_msg + "\n\n";
             }
             

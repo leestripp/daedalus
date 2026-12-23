@@ -20,6 +20,8 @@ class LocalModel(http.server.BaseHTTPRequestHandler):
     """Use the actual Icarus agent and MCP client with deterministic SSE."""
     requests = []
     intermediate_usage = None
+    goal_step = None
+    live_goal = None
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -33,7 +35,24 @@ class LocalModel(http.server.BaseHTTPRequestHandler):
             return
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
-        if len(self.requests) == 1:
+        if LocalModel.goal_step is not None:
+            step = LocalModel.goal_step
+            if step == 2:
+                # Hold the model turn open until GTK has shown the tool result.
+                for _ in range(50):
+                    state = call('chat.state')
+                    if 'Live objective' in state['goal_summary']:
+                        LocalModel.live_goal = state
+                        break
+                    time.sleep(.05)
+            name, args = [('create_goal', dict(objective='Live objective')),
+                          ('update_goal', dict(status='progress', evidence='Checked in chat')),
+                          ('update_goal', dict(status='complete', evidence='Verified'))][step]
+            LocalModel.goal_step = step + 1 if step < 2 else None
+            fn = dict(name=name, arguments=json.dumps(args))
+            tool = dict(id=f'live_{step}', index=0, type='function', function=fn)
+            parts = [(dict(role='assistant', tool_calls=[tool]), 'tool_calls')]
+        elif len(self.requests) == 1:
             fn = dict(name='mcp__monkeybyte__workspace_info', arguments='{}')
             tool = dict(id='call_workspace', index=0, type='function', function=fn)
             calls = [tool]
@@ -189,6 +208,20 @@ def check_commands():
         wait_goal('')
         if engine == 'icarus':
             send('test after fork', 'WORKS')
+            assert call('chat.send', text='/goals', timeout_s=5)['ok']
+            for _ in range(60):
+                state = call('chat.state')
+                if state['goals_visible'] and not state['processing']:
+                    break
+                time.sleep(.05)
+            LocalModel.goal_step = 0
+            send('Track this task', 'WORKS')
+            live = LocalModel.live_goal
+            assert live and live['processing'] and live['goals_visible'], live
+            assert live['goal_refresh_enabled'] and live['goal_status'] == 'active'
+            assert any(m.get('role') == 'tool' and 'Checked in chat' in str(m.get('content'))
+                       for m in LocalModel.requests[-2]['messages'])
+            wait_goal('complete')
             assert 'Review the uncommitted changes' in str(LocalModel.requests[-1]['messages'])
         else:
             send('/skills', 'fixture-skill')

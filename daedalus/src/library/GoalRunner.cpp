@@ -67,12 +67,12 @@ class GoalRunner::Tool final : public BaseTool {
     std::string get_name() const override { return name; }
     std::string get_description() const override {
         if (name == "create_goal")
-            return "Create and start a persistent goal when the user requests one. Cannot replace unfinished work.";
+            return "Create and start a persistent goal when the user requests one. Check get_goal first. For existing work use update_goal with progress and evidence.";
         if (name == "get_goal")
             return "Inspect the current goal and its limits.";
         return "Complete only after verifying every requirement. Block only after the same obstacle "
                "persists for three consecutive turns. Pause only on explicit user request. "
-               "Report progress during autonomous goal steps only.";
+               "Use progress with evidence in any turn for an active goal, including the creation turn.";
     }
     Json get_definition() const override {
         Json params = {{"type", "object"}, {"properties", Json::object()}, {"additionalProperties", false}};
@@ -112,6 +112,17 @@ class GoalRunner::Tool final : public BaseTool {
                     return {{"status", "error"}, {"error", "Invalid token budget"}};
                 cmd += "--tokens " + budget.dump() + " ";
             }
+            if (s->book.active()) {
+                auto current = s->response();
+                if (s->book.current()["objective"] == text && !args.contains("token_budget")) {
+                    current["alreadyActive"] = true;
+                    return current;
+                }
+                current["status"] = "error";
+                current["error"] = "An active goal exists. Use update_goal with progress and evidence for "
+                                   "this work. Only the user can queue or replace a different objective.";
+                return current;
+            }
             auto result = s->command(cmd + "-- " + text);
             if (!result)
                 return {{"status", "error"}, {"error", result.error()}};
@@ -129,8 +140,14 @@ class GoalRunner::Tool final : public BaseTool {
             proof.size() > 4000 || (args.contains("evidence") && proof.find_first_not_of(" \r\n\t") == proof.npos))
             return {{"status", "error"}, {"error", "Provide a valid status and concise evidence"}};
         if (status == "progress") {
-            if (!s->pursuing || proof.empty())
-                return {{"status", "error"}, {"error", "Progress requires a goal step and evidence"}};
+            if (proof.empty())
+                return {{"status", "error"}, {"error", "Provide evidence of progress"}};
+            // §Goals (2026-12-23) Persist the note immediately, but charge usage
+            // once at turn end. A subsequent get_goal sees this update.
+            auto goal = s->book.current();
+            goal["note"] = proof;
+            if (auto saved = s->save(goal); !saved)
+                return {{"status", "error"}, {"error", saved.error()}};
             s->evidence = proof;
         } else {
             auto goal = s->snapshot(true);
@@ -218,6 +235,7 @@ void GoalRunner::run_one_turn() {
     auto& s = *state_;
     s.pursuing = pending() && !agent_.pending_count() && !agent_.pending_steer_count();
     s.begin();
+    const auto prior = s.book.active() ? s.book.current().value("note", "") : "";
     if (s.pursuing) {
         agent_.submit_user_message(
             "Pursue the authorized goal in this state and respect its limits: " + s.response().dump() +
@@ -248,7 +266,8 @@ void GoalRunner::run_one_turn() {
         if (interrupted) {
             const bool limited = error && error->kind == ErrorKind::RateLimited;
             goal["status"] = limited ? "usageLimited" : "paused";
-            goal["note"] = limited ? "Provider rate limit reached. Resume when available." : "Interrupted or failed";
+            if (!goal.contains("note"))
+                goal["note"] = limited ? "Provider rate limit reached. Resume when available." : "Interrupted or failed";
         } else if (goal["turnsUsed"] >= goal.value("turnLimit", 20LL) ||
                    goal["tokensUsed"] >= goal.value("tokenBudget", INT64_MAX) ||
                    goal["timeUsedSeconds"] >= goal.value("timeBudget", INT64_MAX) ||
@@ -256,7 +275,7 @@ void GoalRunner::run_one_turn() {
             goal["status"] = "budgetLimited";
             goal["note"] = "Limit reached or token usage unavailable. " + s.evidence;
         } else if (s.pursuing) {
-            if (after.second > s.before.second && (s.evidence.empty() || s.evidence != goal.value("note", ""))) {
+            if (after.second > s.before.second && (s.evidence.empty() || s.evidence != prior)) {
                 goal.erase("stalledTurns");
                 if (!s.evidence.empty())
                     goal["note"] = s.evidence;

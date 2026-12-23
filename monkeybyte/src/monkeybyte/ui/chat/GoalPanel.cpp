@@ -17,7 +17,7 @@ void AgentPanel::show_goals() {
         goals_window_.set_transient_for(*parent);
     render_goals();
     goals_window_.present();
-    if (!processing_)
+    if (!processing_ || engine_ == "icarus")
         goal_command("/goals");
 }
 void AgentPanel::goal_command(std::string cmd) {
@@ -130,7 +130,7 @@ void AgentPanel::render_goals() {
     };
     goals_window_.set_title("Goals · " + engine_);
     const bool can_start = !has || status == "complete";
-    refresh_goals_.set_sensitive(!processing_);
+    refresh_goals_.set_sensitive(!processing_ || engine_ == "icarus");
     start_goal_.set_visible(can_start);
     start_goal_.set_sensitive(loaded && !processing_);
     queue_goal_.set_sensitive(loaded);
@@ -219,6 +219,8 @@ void AgentPanel::render_goals() {
             metrics += "    ·    " + remaining;
         if (!metrics.empty())
             label(current, metrics, "goal-detail");
+        if (engine_ == "icarus" && g.contains("updatedAt") && status == "active" && processing_)
+            label(current, "Work in progress", "goal-detail");
         if (auto note = g.value("note", ""); !note.empty())
             label(current, note);
         auto& controls = row(current);

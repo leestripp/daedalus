@@ -86,6 +86,11 @@ inside Icarus. Codex and Kimi are separate CLI children of MonkeyByte.
 
 ## Goal control
 
+Set `liveGoals: true` on `thread/start` to receive the initial `icarus/goals`
+snapshot. Native goal tool results publish snapshots during the turn.
+Send the `icarus/goals/refresh` notification without an ID to replay the
+latest snapshot while the worker is busy. This does not enqueue model work.
+
 After opening a thread, send `icarus/goal` with its `threadId` and a
 `command` from the [goal commands](cli.md#goals). Omit the command for
 status. The server rejects mismatched threads and busy mutations. Interrupt

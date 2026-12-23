@@ -1317,6 +1317,7 @@ nlohmann::json AgentPanel::conversation_state() const {
         {"history_loading", history_loading_},
         {"processing", processing_},
         {"goals_visible", goals_window_.get_visible()},
+        {"goal_refresh_enabled", refresh_goals_.is_sensitive()},
         {"goal_summary", goal_strip_.get_text().raw()},
         {"goal_status", goals_state_.is_object() && goals_state_.at("goal").is_object()
                             ? goals_state_.at("goal").value("status", "")

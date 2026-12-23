@@ -1455,8 +1455,9 @@ Completion is the model's assessment. No second model checks it by default.
 The next queued objective starts at the successful turn boundary.
 
 An automatic step submits a `trigger:goal` message with current limits.
-Only these steps count against the default 20-step limit and accept
-`progress` with evidence. Successful work can continue without a progress
+Only these steps count against the default 20-step limit. Active goals accept
+`progress` with evidence during any turn, including creation. The note is
+saved immediately and usage is charged once at the turn boundary. Successful work can continue without a progress
 call. Three consecutive idle steps or repeated progress reports block
 continuation. Editing or resuming resets this counter. A terminal rate
 limit leaves the objective `usageLimited`. Other interruptions pause it.

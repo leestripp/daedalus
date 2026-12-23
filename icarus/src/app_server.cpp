@@ -91,7 +91,29 @@ struct Channel final : AgentSink {
     void on_tool_progress(std::string_view name, std::string_view id, const json &data) noexcept override {
         event("icarus/progress", {{"name", name}, {"itemId", id}, {"progress", data}});
     }
+    // §Goals (2026-12-23) Refresh reads a published copy while the
+    // worker owns GoalRunner. Never touch its book on the reader thread.
+    std::mutex goal_mutex;
+    json goal_state;
+    void publish_goals(const json& state, bool notify = false) {
+        std::lock_guard lock(goal_mutex);
+        goal_state = state;
+        if (notify)
+            event("icarus/goals", {{"state", goal_state}});
+    }
+    void refresh_goals() {
+        std::lock_guard lock(goal_mutex);
+        if (goal_state.is_object())
+            event("icarus/goals", {{"state", goal_state}});
+    }
     void on_tool_result(std::string_view name, std::string_view id, const json &data) noexcept override {
+        if ((name == "create_goal" || name == "get_goal" || name == "update_goal") && data.contains("goal")) {
+            std::lock_guard lock(goal_mutex);
+            if (goal_state.is_object()) {
+                goal_state["goal"] = data.at("goal");
+                event("icarus/goals", {{"state", goal_state}});
+            }
+        }
         event("item/completed",
               {{"item", {{"type", "tool"}, {"id", id}, {"name", name}, {"result", data}}}});
     }
@@ -232,7 +254,7 @@ struct Server {
         if (status != "completed" && goals->pending())
             (void)goals->command("pause");
         if (auto state = goals->command("status"); state && !state->at("goal").is_null()) {
-            channel->event("icarus/goals", {{"state", *state}});
+            channel->publish_goals(*state, true);
             if (thread_goal_events)
                 channel->event("thread/goal/updated", {{"threadId", channel->thread_id}, {"turnId", turn["id"]},
                                                         {"goal", thread_goal(state->at("goal"))}});
@@ -254,8 +276,11 @@ struct Server {
             return;
         }
         auto method = msg.at("method").get<std::string>();
-        if (id.is_null())
+        if (id.is_null()) {
+            if (method == "icarus/goals/refresh" && goals)
+                channel->refresh_goals();
             return;
+        }
         auto p = msg.value("params", json::object());
         auto reply = [&](json r) { channel->send({{"id", id}, {"result", r}}); };
         auto fail = [&](std::string message, int code = -32602) {
@@ -401,6 +426,8 @@ struct Server {
             }
             agent = std::move(next);
             goals = std::make_unique<GoalRunner>(*agent);
+            if (auto state = goals->command("status"))
+                channel->publish_goals(*state, p.value("liveGoals", false));
             channel->current = agent.get();
             json tools = json::array(), skills = json::array();
             auto describe = [](const auto &entry) {
@@ -438,12 +465,14 @@ struct Server {
                 auto cleared = goals->command("clear");
                 if (!cleared)
                     return fail(cleared.error());
+                channel->publish_goals(*cleared);
                 reply({{"cleared", true}});
                 return channel->event("thread/goal/cleared", {{"threadId", channel->thread_id}});
             }
             auto changed = goals->set_goal(p);
             if (!changed)
                 return fail(changed.error());
+            channel->publish_goals(*changed);
             auto goal = thread_goal(changed->at("goal"));
             reply({{"goal", goal}, {"goalPending", goals->pending()}});
             return channel->event("thread/goal/updated", {{"threadId", channel->thread_id},
@@ -457,6 +486,7 @@ struct Server {
             auto result = goals->command(p.value("command", "status"));
             if (!result)
                 return fail(result.error());
+            channel->publish_goals(*result);
             (*result)["goalPending"] = goals->pending();
             return reply(*result);
         }

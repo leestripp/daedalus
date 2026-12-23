@@ -480,6 +480,7 @@ void ChatController::ensure_remote(const std::string& display) {
         if (selected == models.end()) throw std::runtime_error("Unknown Icarus model");
         params["model"] = selected->name;
         params["branch"] = services_.store.get("icarus.thread." + workspace).value_or("");
+        params["liveGoals"] = true;
         params["source"] = interactive_source();
         params["autoApprove"] = services_.store.get("agent.auto_approve").value_or("0") == "1";
         params["thinking"] = workbench::to_string(thinking_level_.load());
@@ -1098,6 +1099,12 @@ void ChatController::send_message(const std::string& text,
     // the chat bubble still shows just what the user typed. Evaluated on
     // the GTK main thread, before anything is queued.
     std::string full = text;
+    if (engine_ == "icarus" && (text == "/goals" || text == "/goal status") &&
+        state() == ChatState::Processing) {
+        if (auto session = remote_.load())
+            session->refresh_goals();
+        return;
+    }
     if (command.empty() && !text.empty() && context_provider_) {
         std::string ctx;
         ui_guard("context_provider", [&] { ctx = context_provider_(); });
