@@ -2144,6 +2144,8 @@ fi)");
     kimi.latest = "2.10.2";
     check(package("icarus").id.empty() && package("unknown").id.empty(),
           "Icarus and unknown executables have no package actions");
+    check(package("opencode").id == "opencode" && package("opencode").path.empty(),
+          "offer OpenCode independently on a fresh profile");
     auto external = package("kimi");
     check(!can_remove(external), "do not delete an externally managed executable");
     change_installation(external);
@@ -2181,14 +2183,15 @@ fi)");
     }
     popup.hide();
     auto tools = monkeybyte::updates::check(cache);
-    check(tools.size() == 2 && tools[0].installed == "0.10.0" && tools[1].installed == "2.10.2" &&
+    check(tools.size() == 3 && tools[2].id == "opencode" && tools[0].installed == "0.10.0" && tools[1].installed == "2.10.2" &&
           !tools[0].available() && !tools[1].available(), "recheck local versions even with cached releases");
     script(bin / "kimi", "if test \"$1\" = --version; then echo 2.9.0; else exit 1; fi");
     popup.check(false);
     for (int i = 0; i < 300 && !popup.get_visible(); ++i) pump_browser_events(10);
     auto* rows = popup.get_child()->get_last_child()->get_prev_sibling();
-    auto* retry = rows->get_last_child() ?
-        dynamic_cast<Gtk::Button*>(rows->get_last_child()->get_last_child()) : nullptr;
+    auto* kimi_row = rows->get_first_child()->get_next_sibling();
+    auto* retry = kimi_row ?
+        dynamic_cast<Gtk::Button*>(kimi_row->get_last_child()) : nullptr;
     check(retry != nullptr, "offer single Kimi update");
     if (retry) {
         g_signal_emit_by_name(retry->gobj(), "clicked");
@@ -2207,6 +2210,18 @@ fi)");
     check(tools[1].available() && tools[1].message.starts_with("Update not verified"),
           "installer failure retains the previous version and retry action");
     script(bin / "kimi", "if test \"$1\" = --version; then echo 2.9.0; fi");
+    const auto oc = prefix / "lib/node_modules/opencode-ai/bin/opencode.exe";
+    script(oc, R"(test "$1" = --version
+if test -e "$0.done"; then echo 1.19.6; else echo 1.19.5; fi)");
+    fs::create_symlink(oc, bin / "opencode");
+    script(bin / "npm", R"(test "$1 $2 $3" = "install --global --prefix"
+test "$4/bin/npm" = "$0"
+test "$5" = "opencode-ai@latest"
+: > "$4/bin/opencode.done")");
+    auto open_code = package("opencode");
+    open_code.installed = "1.19.5";
+    open_code.latest = "1.19.6";
+    check(update(open_code) && open_code.installed == "1.19.6", "update OpenCode in its npm prefix");
     bool verifying = false;
     check(!update(tools[1], [&] { verifying = true; }) && verifying &&
           tools[1].available() && tools[1].message.starts_with("Installed version is still below"),

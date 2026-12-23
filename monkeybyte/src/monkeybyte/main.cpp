@@ -28,7 +28,7 @@ int main(int argc, char* argv[]) {
     // Append it before starting threads, preserving the user's PATH ordering.
     const std::string home = g_get_home_dir();
     std::string path = g_getenv("PATH") ? g_getenv("PATH") : "/usr/bin:/bin";
-    for (const auto& bin : {home + "/.local/bin", home + "/.kimi-code/bin"}) {
+    for (const auto& bin : {home + "/.local/bin", home + "/.kimi-code/bin", home + "/.opencode/bin"}) {
         if ((":" + path + ":").find(":" + bin + ":") == std::string::npos)
             path += (path.empty() ? "" : ":") + bin;
     }

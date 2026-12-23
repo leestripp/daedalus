@@ -40,6 +40,63 @@ def connect(cfg, writable):
     assert ('editor_replace_selection' in names) == writable
 
 
+if Path(sys.argv[0]).name == 'opencode':
+    import base64
+    if '--version' in sys.argv:
+        print('1.19.6')
+        sys.exit()
+    assert sys.argv[1:] == ['serve', '--hostname', '127.0.0.1', '--port', '0']
+    password = os.environ['OPENCODE_SERVER_PASSWORD']
+    auth = 'Basic ' + base64.b64encode(('opencode:' + password).encode()).decode()
+    config = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])
+    history = Path.home() / 'opencode-history'
+    events = json.loads(history.read_text()) if history.exists() else []
+
+    def record(kind, **data):
+        events.append(dict(type='session.next.' + kind, data=data, durable=dict(seq=len(events)+1)))
+        history.write_text(json.dumps(events))
+
+    class OpenCode(http.server.BaseHTTPRequestHandler):
+        def handle_api(self):
+            assert self.headers['Authorization'] == auth
+            path, _, query = self.path.partition('?')
+            data = []
+            if path == '/api/model':
+                data = [dict(id='fixture', providerID='local', api=dict(type='aisdk'))]
+            elif path in ('/api/session', '/api/session/ses_fixture'):
+                data = dict(id='ses_fixture', location=dict(directory=os.getcwd()),
+                            model=dict(id='fixture', providerID='local'))
+            elif path.endswith('/prompt'):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                mode = body['delivery']
+                data = dict(id='msg_' + mode)
+                record('prompted', messageID=data['id'], prompt=body['prompt'])
+                if mode == 'queue':
+                    cmd = config['mcp']['monkeybyte']['command']
+                    connect(dict(command=cmd[0], args=cmd[1:]), True)
+                    record('step.started')
+                    (Path.home() / 'opencode-active').touch()
+                else:
+                    assert mode == 'steer' and body['prompt']['text'] == 'change direction'
+                    record('text.ended', text='STEERING VERIFIED')
+                    record('step.ended', finish='stop')
+            elif path.endswith('/history'):
+                data = events[int(query.split('after=')[1]):]
+            elif path.endswith('/interrupt'):
+                (Path.home() / 'opencode-stopped').touch()
+            else:
+                assert path.endswith(('/question', '/permission'))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(data=data)).encode())
+
+        do_GET = do_POST = handle_api
+
+    server = http.server.HTTPServer(('127.0.0.1', 0), OpenCode)
+    print(f'opencode server listening on http://127.0.0.1:{server.server_port}', flush=True)
+    server.serve_forever()
+
+
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/jump':

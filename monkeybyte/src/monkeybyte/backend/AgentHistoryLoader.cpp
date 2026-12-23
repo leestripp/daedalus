@@ -33,13 +33,13 @@ void AgentHistoryLoader::restore(const std::filesystem::path& workspace,
                         if (!history) error = history.error();
                         else for (auto &row : history->at("entries"))
                             snapshot.push_back({row.at("role"),row.at("content"),row.at("source"),row.at("received_at")});
-                    } else if (engine == "kimi") {
+                    } else if (engine == "kimi" || engine == "opencode") {
                         workbench::AppSession::Callbacks callbacks{};
                         callbacks.event = [&](const std::string& name, const nlohmann::json& row) {
                             if (name != "history/message") return;
                             auto role = row.at("role").get<std::string>();
-                            if (snapshot.empty() || snapshot.back().role != role)
-                                snapshot.push_back({role, {}, role == "user" ? "user" : "kimi", {}});
+                            if (snapshot.empty() || snapshot.back().role != role || (engine == "opencode" && role == "user"))
+                                snapshot.push_back({role, {}, role == "user" ? "user" : engine, {}});
                             snapshot.back().content += row.at("text").get<std::string>();
                         };
                         workbench::AppSession session(std::move(callbacks));

@@ -36,10 +36,17 @@ Select an idle agent in the chat header or Settings → CLI Agents.
 | Icarus | Configure Strata, LM Studio or Ollama, fetch models and choose one in Icarus Models. |
 | Codex | Install `codex` and run `codex login`. |
 | Kimi Code | Install `kimi` and run `kimi login`. Kimi supplies model and thinking options. |
+| OpenCode | Install with npm from CLI Agents or put `opencode` on PATH. Choose a provider/model from the picker. |
+
+**OpenCode is experimental.** Use trusted workspaces. Its native server
+can run commands without asking MonkeyByte. Send queues work and Steer
+guides the next model call. Free models have usage limits. In OpenCode
+1.19.6 the native runner did not expose the desktop MCP tools to the model.
+Goals, compaction, skills listing, review and forking are unavailable in this driver.
 
 The desktop supplies the workspace, browser and document actions, live
 selection, undoable selection replacement, Second Brain, web search and
-a vault broker. Settings → Agent controls individual tools. All three CLIs
+a vault broker. Settings → Agent controls individual tools. Icarus, Codex and Kimi Code
 receive them through the session-only `monkeybyte` MCP server. Agents can create or replace entries
 with `store`, merge changes with `edit`, retrieve secrets with `get` and
 remove entries with `delete`. Icarus Auto-approve and Kimi or Codex Never ask
@@ -174,8 +181,8 @@ is not supported (they would share its `.daedalus/` agent state).
 
 ## CLI installation and updates
 
-Open **Settings → CLI Agents** and choose **Install** beside Codex or Kimi
-Code. Install either or both. After installation, sign in using the command
+Open **Settings → CLI Agents** and choose **Install** beside Codex, Kimi
+Code or OpenCode. OpenCode requires Node.js and npm. After installation, sign in using the command
 shown there and choose **Select**. Icarus is bundled and stays installed.
 
 The standalone installers support Linux x86-64 and ARM64 and use curl,

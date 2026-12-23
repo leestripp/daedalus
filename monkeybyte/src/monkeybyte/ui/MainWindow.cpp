@@ -1108,7 +1108,7 @@ void MainWindow::register_ui_commands() {
     // """ + S + """14 test surface """ + DASH + """ drive a real chat turn headlessly: full
     // agent stack (provider HTTP, tools, the lot), blocking until the turn
     // ends. This is the way to smoke-test configured providers/models.
-    ctl.register_command("chat.engine", "Select an idle chat engine {engine: icarus|codex|kimi}",
+    ctl.register_command("chat.engine", "Select an idle chat engine {engine: icarus|codex|kimi|opencode}",
         [this](const nlohmann::json& args) {
             return nlohmann::json{{"ok",chat_panel_->select_engine(args.value("engine",""))}};
         });

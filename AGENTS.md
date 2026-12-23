@@ -39,6 +39,7 @@ tags version the whole monorepo (see Versioning below).
 MonkeyByte AgentPanel → ChatController → AppSession → icarus app-server → Daedalus Agent
                                                    ↘ codex app-server  → Codex loop
                                                    ↘ kimi web --json → Kimi Code
+                                                   ↘ opencode serve → OpenCode
 Icarus REPL → native Daedalus Agent or AppSession → codex app-server
 Icarus --a2a-agent → separate A2A HTTP handler
 ```
@@ -1744,7 +1745,11 @@ re-configure (`CONFIGURE_DEPENDS`).
   §Vault (2026-12-18) Agent vault access follows the active CLI approval
   mode. Only `get` returns decrypted fields. Keep secret values out of
   approval prompts and write receipts. Keep all CLI credentials separate.
-- Clear detaches the Codex or Kimi workspace binding. Icarus handles history
+- §OpenCode (2026-12-23) Use the native session API for queued prompts
+  and steering. Keep server credentials process-local. OpenCode 1.19.6
+  can execute tools without an approval request and can omit configured
+  MCP tools from native model calls. See the driver notes in the design doc.
+- Clear detaches the Codex, Kimi or OpenCode workspace binding. Icarus handles history
   and clear through `icarus/history` and `icarus/clear`. Workspace changes
   preserve history. The following queue invariants apply **inside Icarus**.
 - daedalus's `run_one_turn()` drains the **entire pending queue**, joining

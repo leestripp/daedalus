@@ -75,13 +75,14 @@ std::string probe(const Tool& tool) {
 }
 
 std::string release(const std::string& id) {
-    auto response = WebFetch::get(id == "codex"
+    auto response = WebFetch::get(id == "opencode"
+        ? "https://registry.npmjs.org/opencode-ai/latest" : id == "codex"
         ? "https://registry.npmjs.org/@openai%2fcodex/latest"
         : "https://code.kimi.ai/kimi-code/latest");
     if (!response || response->status != 200 || !response->final_url.starts_with("https://"))
         return {};
     auto& value = response->body;
-    if (id == "codex") {
+    if (id == "codex" || id == "opencode") {
         auto data = Json::parse(value, nullptr, false);
         if (!data.is_object() || !data["version"].is_string()) return {};
         value = data.at("version").get<std::string>();
@@ -110,7 +111,7 @@ std::vector<Tool> check(const std::string& cache) {
     const bool fresh = fresh_cache(cache);
     std::vector<Tool> tools;
     for (const auto& driver : workbench::cli_agents) {
-        if (driver.protocol != workbench::Protocol::Codex && driver.protocol != workbench::Protocol::Kap)
+        if (driver.protocol == workbench::Protocol::Icarus)
             continue;
         Tool tool{};
         tool.id = driver.id;
@@ -142,10 +143,12 @@ namespace {
 fs::path user_bin() { return fs::path(g_get_home_dir()) / ".local/bin"; }
 
 fs::path npm_prefix(const Tool& tool) {
-    if (tool.id != "codex") return {};
+    if (tool.id != "codex" && tool.id != "opencode") return {};
     const auto prefix = fs::path(tool.path).parent_path().parent_path();
     std::error_code ec;
-    return fs::equivalent(tool.path, prefix / "lib/node_modules/@openai/codex/bin/codex.js", ec)
+    const auto entry = tool.id == "opencode" ? "lib/node_modules/opencode-ai/bin/opencode.exe"
+                                              : "lib/node_modules/@openai/codex/bin/codex.js";
+    return fs::equivalent(tool.path, prefix / entry, ec)
         ? prefix : fs::path{};
 }
 
@@ -266,7 +269,7 @@ void standalone(Tool& tool, bool replace, const std::function<void()>& verifying
 
 Tool package(const std::string& id) {
     Tool tool{};
-    if (id != "codex" && id != "kimi") return tool;
+    if (id != "codex" && id != "kimi" && id != "opencode") return tool;
     tool.id = id;
     tool.label = workbench::cli_agent(id)->label;
     tool.path = executable(id.c_str());
@@ -274,7 +277,8 @@ Tool package(const std::string& id) {
 }
 
 bool can_remove(const Tool& tool) {
-    if (tool.id != "codex" && tool.id != "kimi") return false;
+    if (tool.id != "codex" && tool.id != "kimi" && tool.id != "opencode") return false;
+    if (tool.id == "opencode") return npm_prefix(tool) == user_bin().parent_path();
     const auto local = user_bin() / tool.id;
     if (tool.path != local && !(tool.id == "kimi" &&
         tool.path == fs::path(g_get_home_dir()) / ".kimi-code/bin/kimi")) return false;
@@ -288,12 +292,29 @@ bool can_remove(const Tool& tool) {
 }
 
 void change_installation(Tool& tool) {
-    if (tool.id != "codex" && tool.id != "kimi") return;
+    if (tool.id != "codex" && tool.id != "kimi" && tool.id != "opencode") return;
     if (package(tool.id).path != tool.path) {
         tool.message = "Installation changed. Reopen CLI Agents.";
         return;
     }
     if (tool.path.empty()) {
+        if (tool.id == "opencode") {
+            const auto npm = executable("npm");
+            if (npm.empty()) {
+                tool.message = "Install Node.js and npm to install OpenCode.";
+                return;
+            }
+            const auto prefix = user_bin().parent_path();
+            if (fs::exists(fs::symlink_status(user_bin() / tool.id)) ||
+                !run({npm, "install", "--global", "--prefix", prefix, "opencode-ai@latest"}, nullptr, "30m")) {
+                tool.message = "OpenCode installation failed. Check npm and your connection.";
+                return;
+            }
+            tool.path = executable("opencode");
+            if (!tool.path.empty()) tool.installed = probe(tool);
+            tool.message = tool.installed.empty() ? "Couldn’t verify OpenCode installation." : "Installed";
+            return;
+        }
         standalone(tool, false);
         return;
     }
@@ -305,7 +326,7 @@ void change_installation(Tool& tool) {
     std::error_code ec;
     bool removed = prefix.empty() ? fs::remove(tool.path, ec) :
         run({executable("npm"), "uninstall", "--global", "--prefix", prefix.string(),
-             "--ignore-scripts", "@openai/codex"});
+             "--ignore-scripts", tool.id == "opencode" ? "opencode-ai" : "@openai/codex"});
     if (!removed || fs::exists(tool.path, ec)) {
         tool.message = "Uninstall failed. Check permissions or use the original package manager.";
         return;
@@ -330,7 +351,11 @@ bool update(Tool& tool, const std::function<void()>& verifying) {
             tool.message = "npm is required to update this installation.";
             return false;
         }
-        args = {npm, "install", "--global", "--prefix", prefix.string(), "@openai/codex@latest"};
+        args = {npm, "install", "--global", "--prefix", prefix.string(),
+                tool.id == "opencode" ? "opencode-ai@latest" : "@openai/codex@latest"};
+    } else if (tool.id == "opencode") {
+        tool.message = "Update this OpenCode installation with its original package manager.";
+        return false;
     } else if (tool.path == user_bin() / tool.id && can_remove(tool)) {
         const auto previous = tool.installed;
         standalone(tool, true, verifying);

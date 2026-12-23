@@ -5,6 +5,7 @@ namespace workbench {
 struct ChatCommand {
     std::string_view name, description;
     bool available(std::string_view engine) const {
+        if (engine == "opencode") return name == "/help" || name == "/status" || name == "/model";
         return name != "/review" || engine != "kimi";
     }
 };

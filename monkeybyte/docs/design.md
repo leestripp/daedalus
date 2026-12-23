@@ -2,7 +2,8 @@
 
 MonkeyByte is a native C++23 GTK4/gtkmm desktop AI code editor. The current
 application owns the editor and presentation. Chat runs in an external
-Icarus or Codex app server, or Kimi Code over authenticated loopback KAP.
+Icarus or Codex app server, Kimi Code over authenticated loopback KAP,
+or OpenCode over its authenticated native session API.
 
 For user-facing features and build instructions see [`../README.md`](../README.md).
 For detailed contributor invariants and regression history see the MonkeyByte
@@ -18,7 +19,7 @@ Gtk::Application / MainWindow (GTK main thread)
 │   └── VoiceService → ChimpFlow + PipeWire
 ├── Workspace tree, search, Git panel, editor, previews, terminals
 ├── AgentPanel → ConversationModel / ConversationView
-│   ├── ChatController → AppSession → Icarus, Codex or Kimi child
+│   ├── ChatController → AppSession → Icarus, Codex, Kimi or OpenCode child
 │   └── Desktop services → private MCP relay for every CLI
 ├── UiControl command registry
 │   ├── bridged app_ui_control tool
@@ -46,6 +47,29 @@ its chat unavailable. Keep the editor usable. See the [migration plan](../../pla
 | Icarus | `icarus app-server`, private JSONL | Session MCP relay |
 | Codex | `codex app-server`, private JSONL | Session MCP relay |
 | Kimi Code | `kimi web --json`, KAP 1.x over loopback HTTP | Session MCP relay |
+| OpenCode | `opencode serve`, authenticated loopback HTTP | Session MCP configured, native model access unconfirmed |
+
+**OpenCode (experimental, tested with 1.19.6).** Launch one child process
+group in the canonical workspace with a per-process password. Serialise
+startup because simultaneous discovery and history processes can contend
+for the OpenCode database. Read the provider/model pairs from `/api/model`
+and offer AI SDK models. The tested native session runner rejects the
+`native` API type before it emits a step. Use the installed server's
+`/doc` schema when checking compatibility.
+
+Send posts `delivery=queue` to the session prompt endpoint. Steer posts
+`delivery=steer` during execution. Stop uses the interrupt endpoint. Poll
+durable history by sequence number and publish completed text blocks,
+tool calls and token usage. Restore user and assistant text from the same
+history after checking the session directory. Only /model, /help and
+/status are available. Reject interactive forms that require free text.
+
+OpenCode owns command permissions. Forward explicit permission requests
+for one-time approval. In 1.19.6 an ask policy did not force a prompt for
+every shell command. A connected MCP server also did not guarantee its
+tools appeared in the native runner's model request. The driver supplies
+process-local relay configuration and handles MCP handshakes during HTTP
+requests. Treat desktop tools as unavailable until confirmed upstream.
 
 **Driver contract.** Register one driver per CLI. Its descriptor supplies a
 stable ID, executable discovery, version probe and settings schema. Launch
@@ -61,7 +85,7 @@ detail. Scope session bindings by canonical workspace and driver ID. Keep CLI
 credentials with their owner. Show only negotiated features. Switching while
 idle closes the old session and revokes its desktop access before rebinding.
 
-**CLI updates.** At launch MonkeyByte checks installed Codex and Kimi Code
+**CLI updates.** At launch MonkeyByte checks installed Codex, Kimi Code and OpenCode
 versions in the background. It caches stable releases from the npm registry
 and Kimi Code's latest-version endpoint in the user settings database for
 24 hours. A popup appears only for newer releases. Use **Later** to dismiss
@@ -74,10 +98,11 @@ Updates run one at a time with the tool name and position in the queue.
 After all updates verify, the restart reminder stays visible for three
 seconds before dismissal. Failures and outstanding updates keep the panel open.
 
-**Install and remove.** Settings → CLI Agents manages Codex and Kimi Code
+**Install and remove.** Settings → CLI Agents manages Codex, Kimi Code and OpenCode
 independently and refreshes the chat picker after changes. Both actions
 require confirmation. New installs target `~/.local/bin` on Linux x86-64 or
-ARM64. MonkeyByte appends that directory and Kimi's default bin directory
+ARM64. OpenCode uses the opencode-ai npm package with a user-local prefix.
+MonkeyByte appends that directory, ~/.opencode/bin and Kimi's default bin directory
 to its own search path before starting threads. It leaves shell profiles alone.
 Use the OpenAI GitHub release digest or Kimi's platform manifest to verify
 the SHA-256 of a private download. Check the executable's version before
@@ -85,7 +110,7 @@ publishing it. Never overwrite an existing file during initial installation.
 
 Updates require an idle chat and run sequentially as the current user.
 Replace standalone user binaries in `~/.local/bin` atomically using the
-same verification. For a global npm Codex symlink, pass the detected prefix
+same verification. For a global npm Codex or OpenCode symlink, pass the detected prefix
 to npm explicitly. Other installations use the vendor update command.
 Verify the installed version and restart MonkeyByte to use it in existing
 sessions. Update commands and direct downloads have a 30-minute limit each.
@@ -94,7 +119,7 @@ Direct downloads retry transient failures twice and detect stalls after
 the final installed executable version check.
 
 Removal supports user-owned standalone binaries in the locations above
-and the user-local npm Codex layout. Show the exact target, switch an active
+and the user-local npm Codex and OpenCode layouts. Show the exact target, switch an active
 agent to Icarus before removal and keep credentials, history and settings.
 For other layouts, direct the user to the original package manager.
 

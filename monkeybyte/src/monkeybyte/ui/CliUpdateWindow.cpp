@@ -49,7 +49,7 @@ void CliUpdateWindow::check(bool manual) {
     automatic_ = !manual;
     tools_.clear();
     render();
-    status_.set_text("Checking Codex and Kimi Code…");
+    status_.set_text("Checking Codex, Kimi Code and OpenCode…");
     if (manual) present();
     work({}, manual ? "" : store_.get("cli_updates.releases").value_or(""));
 }

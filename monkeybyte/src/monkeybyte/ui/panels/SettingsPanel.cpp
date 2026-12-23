@@ -713,7 +713,8 @@ Gtk::Widget* SettingsPanel::build_providers_tab() {
         row->add_css_class("card");
         auto* info = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 3);
         info->set_hexpand(true);
-        auto* label = Gtk::make_managed<Gtk::Label>(driver.label);
+        auto* label = Gtk::make_managed<Gtk::Label>(
+            driver.protocol == workbench::Protocol::OpenCode ? "OpenCode (experimental)" : driver.label);
         label->set_halign(Gtk::Align::START);
         label->add_css_class("heading");
         info->append(*label);

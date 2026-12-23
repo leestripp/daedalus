@@ -1,3 +1,25 @@
+# OpenCode CLI integration · 2026-12-23
+
+- [x] Verify the released native server API, including steering before the next model call and independent queued sends. Exclude ACP.
+- [x] Add a workspace-scoped Workbench driver with private server lifecycle, model discovery, session resume, events, permissions, desktop MCP, cancellation and steering.
+- [x] Register OpenCode in MonkeyByte's agent picker and CLI cards with installation and version management.
+- [x] Test the driver and UI, document capabilities and limitations, build and run the regression suite.
+
+Verified with OpenCode 1.19.6. A live Muse Ember free session accepted a
+correction during execution and answered BLUE instead of RED. A later
+request hit the free quota. The local provider fixture confirmed delivery
+after a tool result, and the GTK test covered switching, cancellation and
+restoration. All 125 tests passed. Install and uninstall verified using
+an isolated npm prefix.
+
+Compatibility limits observed in 1.19.6
+- The native runner can allow commands without requesting approval.
+- The session relay handshake works in the fixture. The real server reported
+  MCP connected but omitted its tools in the native model request. Recheck
+  the native runner on upstream releases before advertising desktop tools.
+- Native model entries that fail before a step starts are excluded. The
+  driver consumes text blocks from durable history.
+
 # Contextual ChimpFlow settings · 2026-12-22
 
 - [x] Remove the global save button and reclaim the footer while retaining feedback for other pages.

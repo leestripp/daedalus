@@ -131,6 +131,7 @@ AgentPanel::~AgentPanel() {
 void AgentPanel::populate_models() {
     ui_guard("populate_models", [this] {
     access_dropdown_.set_visible(engine_ == "codex");
+    goals_button_.set_visible(engine_ != "opencode");
     // Changing a GTK list can select its first item synchronously.
     approval_changed_.block();
     if (engine_ == "icarus") {
@@ -140,6 +141,10 @@ void AgentPanel::populate_models() {
             "Icarus · Auto-approve allows commands, terminal input and all vault actions "
             "including secret disclosure and deletion without asking. "
             "Applies to all workspaces from the next message.");
+    } else if (engine_ == "opencode") {
+        approval_dropdown_.set_model(Gtk::StringList::create({"OpenCode policy"}));
+        approval_dropdown_.set_selected(0);
+        approval_dropdown_.set_tooltip_text("OpenCode can run tools without prompting. MonkeyByte forwards permission requests from OpenCode.");
     } else if (engine_ == "kimi") {
         approval_dropdown_.set_model(Gtk::StringList::create(
             {"Always ask", "Ask when needed", "Never ask"}));
@@ -186,7 +191,7 @@ void AgentPanel::populate_models() {
                 auto saved = services_.store.get("agent.model."+engine_).value_or(
                     engine_=="icarus" ? services_.chat->get_string("selected-model").raw() : "");
                 auto default_label = std::string(workbench::cli_agent(engine_)->label)+" default";
-                if (engine_!="icarus") names->append(default_label);
+                if (engine_!="icarus" && engine_!="opencode") names->append(default_label);
                 for (const auto &row : rows) {
                     auto label = row.at("label").get<std::string>();
                     if (engine_=="icarus" && row.at("default")) fallback = names->get_n_items();
@@ -1074,6 +1079,12 @@ bool AgentPanel::command_key(guint key) {
 bool AgentPanel::local_command(const std::string& text) {
     auto command = workbench::chat_command(text);
     std::ostringstream out;
+    for (const auto& cmd : workbench::chat_commands) {
+        if (engine_ == "opencode" && command == cmd.name && !cmd.available(engine_)) {
+            add_info_bubble("This command is unavailable for " + engine_ + ".");
+            return true;
+        }
+    }
     if (command == "/goals") {
         show_goals();
         return true;

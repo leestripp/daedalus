@@ -458,7 +458,9 @@ void ChatController::ensure_remote(const std::string& display) {
             continue;
         catalog.push_back(action.definition());
     }
-    if (engine_ == "kimi") {
+    if (engine_ == "opencode") {
+        if (display != "OpenCode default") params["model"] = display;
+    } else if (engine_ == "kimi") {
         params["permissionMode"] = services_.store.get("kimi.permission_mode").value_or("manual");
         if (display != "Kimi Code default") params["model"] = display;
         params["thinking"] = services_.store.get("kimi.effort."+display).value_or("");
@@ -520,7 +522,7 @@ void ChatController::ensure_remote(const std::string& display) {
                     sink_->on_compaction(0, 0);
                 }
             } else if (name == "thread/tokenUsage/updated" || name == "account/rateLimits/updated" ||
-                name == "kimi/usage" || name == "kimi/limits") {
+                name == "opencode/usage" || name == "kimi/usage" || name == "kimi/limits") {
                 usage_event(name, p);
             } else if (codex && name == "turn/plan/updated" &&
                        p.contains("plan") && p.at("plan").is_array()) {
@@ -1230,7 +1232,7 @@ void ChatController::send_message(const std::string& text,
 void ChatController::usage_event(std::string_view event, const json& data) {
     if (!data.is_object()) return;
     const bool kimi = event.starts_with("kimi/");
-    const std::string driver = kimi ? "kimi" : "codex";
+    const std::string driver = event == "opencode/usage" ? "opencode" : kimi ? "kimi" : "codex";
     if (engine_ != driver) return;
     auto count = [](const json& object, const char* key) -> std::optional<int> {
         auto it = object.find(key);
@@ -1248,6 +1250,12 @@ void ChatController::usage_event(std::string_view event, const json& data) {
             const auto& last = data.at("tokenUsage").at("last");
             next.response_tokens = count(last, "totalTokens");
             next.cache_read = count(last, "cachedInputTokens");
+        } else if (event == "opencode/usage") {
+            const auto& cache = data.at("cache");
+            next.cache_read = count(cache, "read");
+            auto total = std::int64_t(count(data, "input").value_or(0)) + count(data, "output").value_or(0)
+                       + next.cache_read.value_or(0) + count(cache, "write").value_or(0);
+            if (total <= INT_MAX) next.response_tokens = static_cast<int>(total);
         } else if (event == "kimi/usage") {
             auto input = count(data, "input_other");
             auto output = count(data, "output");

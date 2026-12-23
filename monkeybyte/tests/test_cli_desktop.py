@@ -207,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
     for name in ('preview.png', 'generated.png'):
         (ws / name).write_bytes(base64.b64decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAIAAAB2XpiaAAAAC0lEQVR4nGNgQAIAAA0AATBGj/4AAAAASUVORK5CYII='))
-    for name in ['codex', 'kimi']:
+    for name in ['codex', 'kimi', 'opencode']:
         path = root / name
         shutil.copyfile(Path(__file__).with_name('cli_fixture.py'), path)
         path.chmod(0o700)
@@ -384,6 +384,38 @@ with tempfile.TemporaryDirectory(prefix='mb-cli-ui-') as home:
                 time.sleep(.05)
             assert 'Weekly' in usage and 'Tokens' not in usage, usage
             assert (ws / 'hello.txt').read_text() == 'Héllo'
+        assert call('chat.engine', engine='opencode')['ok']
+        ready('opencode')
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            pending = pool.submit(call, 'chat.send', text='initial task', timeout_s=15)
+            for _ in range(120):
+                if (root / 'opencode-active').exists():
+                    break
+                time.sleep(.05)
+            assert (root / 'opencode-active').exists(), call('chat.state')
+            assert call('chat.steer', text='change direction')['ok']
+            assert pending.result()['reason'] == 'done'
+        for _ in range(60):
+            if 'STEERING VERIFIED' in str(call('chat.state')['visible_text']):
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError(call('chat.state')['visible_text'])
+        assert call('chat.engine', engine='icarus')['ok']
+        ready('icarus')
+        assert call('chat.engine', engine='opencode')['ok']
+        assert 'STEERING VERIFIED' in str(ready('opencode')['visible_text'])
+        (root / 'opencode-active').unlink()
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            pending = pool.submit(call, 'chat.send', text='stop test', timeout_s=15)
+            for _ in range(120):
+                if (root / 'opencode-active').exists():
+                    break
+                time.sleep(.05)
+            assert (root / 'opencode-active').exists()
+            call('chat.cancel')
+            pending.result()
+            assert (root / 'opencode-stopped').exists()
         assert call('chat.engine', engine='icarus')['ok']
         ready('icarus')
         assert call('app.usage')['text'] == ''

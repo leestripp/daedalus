@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSL-1.0
 #include "KimiServer.h"
+#include "OpenCodeServer.h"
 #include <workbench/Goals.h>
 #include <algorithm>
 #include <chrono>
@@ -31,6 +32,7 @@ struct AppSession::Impl {
     Callbacks cb;
     DesktopMcp desktop;
     std::unique_ptr<KimiServer> kimi;
+    std::unique_ptr<OpenCodeServer> opencode;
     std::string relay;
     std::unique_ptr<Goals> goals;
     std::string kimi_start;
@@ -476,6 +478,14 @@ AppSession::Result AppSession::catalog(std::string_view id, const std::string &w
     if (!driver)
         return std::unexpected("Unknown CLI agent");
     Json rows = Json::array();
+    if (driver->protocol == Protocol::OpenCode) {
+        if (workspace.empty()) return rows;
+        AppSession session({});
+        OpenCodeServer server(session.impl_->cb,session.impl_->desktop);
+        auto started=server.start(workspace,{});
+        if (!started) return started;
+        return server.catalog();
+    }
     if (driver->protocol == Protocol::Kap) {
         if (workspace.empty())
             return rows;
@@ -567,6 +577,14 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params, bool r
         if (driver->protocol == Protocol::Icarus)
             params["desktopMcpSocket"] = impl_->desktop.path;
     }
+    if (driver->protocol == Protocol::OpenCode) {
+        impl_->opencode=std::make_unique<OpenCodeServer>(impl_->cb,impl_->desktop);
+        auto started=impl_->opencode->start(field(params,"cwd"),impl_->relay);
+        if (!started) return started;
+        auto result=impl_->opencode->open(params);
+        if (result) impl_->thread=result->at("thread").at("id");
+        return result;
+    }
     auto r = impl_->launch(*driver);
     if (!r)
         return r;
@@ -616,6 +634,7 @@ AppSession::Result AppSession::open_cli(std::string_view id, Json params, bool r
 }
 
 AppSession::Result AppSession::goal(std::string command) {
+    if (impl_->opencode) return std::unexpected("This command is not available for OpenCode");
     if (impl_->thread.empty())
         return std::unexpected("No open session");
     if (impl_->native)
@@ -687,6 +706,7 @@ AppSession::Result AppSession::goal(std::string command) {
 }
 
 AppSession::Result AppSession::list_skills() {
+    if (impl_->opencode) return std::unexpected("This command is not available for OpenCode");
     if (impl_->kimi) return impl_->kimi->skills();
     if (impl_->native) return std::unexpected("Use the Icarus session catalog");
     auto result = impl_->exchange("skills/list", {{"cwds", Json::array({impl_->options.at("cwd")})}});
@@ -699,6 +719,7 @@ AppSession::Result AppSession::list_skills() {
 }
 
 AppSession::Result AppSession::fork_thread() {
+    if (impl_->opencode) return std::unexpected("This command is not available for OpenCode");
     if (impl_->native)
         return impl_->exchange("icarus/fork", {{"threadId", impl_->thread}});
     Json params = impl_->options;
@@ -737,6 +758,11 @@ AppSession::Result AppSession::turn(std::string text, bool compress, const std::
             driver.steers.clear();
         }
     } finish{*impl_};
+    if (impl_->opencode) {
+        if (compress || review) return std::unexpected("This command is not available for OpenCode");
+        if (on_active) on_active();
+        return impl_->opencode->turn(text,impl_->mutex,impl_->cancel,impl_->steers,impl_->accepting_steers);
+    }
     const bool already_complete = impl_->goals && impl_->goals->advance();
     if (on_active) on_active();
     Json params = {{"threadId", impl_->thread}};

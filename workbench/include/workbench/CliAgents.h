@@ -6,7 +6,7 @@
 #include <string_view>
 
 namespace workbench {
-enum class Protocol { Icarus, Codex, Kap };
+enum class Protocol { Icarus, Codex, Kap, OpenCode };
 struct CliAgent {
     const char *id, *label, *command, *argument, *hint;
     Protocol protocol;
@@ -14,7 +14,8 @@ struct CliAgent {
 inline constexpr std::array cli_agents{
     CliAgent{"icarus", "Icarus", "icarus", "app-server", "Configure local models below", Protocol::Icarus},
     CliAgent{"codex", "Codex", "codex", "app-server", "Sign in with codex login", Protocol::Codex},
-    CliAgent{"kimi", "Kimi Code", "kimi", "web", "Sign in with kimi login", Protocol::Kap}};
+    CliAgent{"kimi", "Kimi Code", "kimi", "web", "Sign in with kimi login", Protocol::Kap},
+    CliAgent{"opencode", "OpenCode", "opencode", "serve", "Native server · choose a provider or a free model", Protocol::OpenCode}};
 inline const CliAgent *cli_agent(std::string_view id) {
     for (const auto &driver : cli_agents)
         if (id == driver.id)
