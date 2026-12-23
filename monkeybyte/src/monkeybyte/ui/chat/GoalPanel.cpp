@@ -197,7 +197,7 @@ void AgentPanel::render_goals() {
         auto& heading = row(current);
         label(heading, "Current goal", "goal-title")->set_hexpand(true);
         label(heading, status, "goal-badge");
-        label(current, objective);
+        label(current, objective)->set_selectable(false);
         std::string metrics;
         for (auto [key, name] :
              {std::pair{"turnsUsed", "turns"}, {"tokensUsed", "tokens"}, {"timeUsedSeconds", "seconds"}}) {
@@ -222,7 +222,7 @@ void AgentPanel::render_goals() {
         if (engine_ == "icarus" && g.contains("updatedAt") && status == "active" && processing_)
             label(current, "Work in progress", "goal-detail");
         if (auto note = g.value("note", ""); !note.empty())
-            label(current, note);
+            label(current, note)->set_selectable(false);
         auto& controls = row(current);
         if (!can_start || engine_ != "kimi")
             editor(current, controls, objective, "edit ", true);
