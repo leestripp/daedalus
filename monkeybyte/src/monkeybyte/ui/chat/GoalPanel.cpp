@@ -78,7 +78,11 @@ void AgentPanel::render_goals() {
     const auto status = has ? g.value("status", "") : "";
     const auto objective = has ? g.value("objective", "") : "";
     goal_strip_.set_visible(has);
-    goal_strip_.set_text("Goal · " + status + " · " + objective);
+    std::string remaining;
+    if (has && g.contains("tokenBudget") && g["tokenBudget"].is_number())
+        remaining = std::to_string(std::max(0LL, g.value("tokenBudget", 0LL) - g.value("tokensUsed", 0LL))) +
+                    " tokens left";
+    goal_strip_.set_text("Goal · " + status + " · " + (remaining.empty() ? "" : remaining + " · ") + objective);
     goal_strip_.set_single_line_mode(true);
     goal_strip_.set_tooltip_text(objective);
     if (!goals_window_.get_visible() && !goals_window_.get_transient_for())
@@ -158,7 +162,7 @@ void AgentPanel::render_goals() {
         fields->append(*entry);
         auto& actions = row(*fields);
         button(actions, "Update", action, !processing_, entry);
-        if (current && engine_ != "kimi") {
+        if (current && engine_ != "kimi" && status != "complete") {
             button(actions, "Replace", "replace ", !processing_, entry);
             edit->set_label("Edit goal & limits");
             auto& limits = row(*fields);
@@ -167,6 +171,8 @@ void AgentPanel::render_goals() {
             value->set_input_purpose(Gtk::InputPurpose::DIGITS);
             limits.append(*value);
             button(limits, "Tokens", "budget ", !processing_, value);
+            if (g.contains("tokenBudget") && g["tokenBudget"].is_number())
+                button(actions, "Remove token limit", "budget off", !processing_ && status != "complete");
             if (engine_ == "icarus") {
                 button(limits, "Turns", "limit ", !processing_, value);
                 button(limits, "Seconds", "time ", !processing_, value);
@@ -180,6 +186,8 @@ void AgentPanel::render_goals() {
                     entry->grab_focus();
             });
         });
+        if (current && goals_window_.get_data("edit-current"))
+            edit->set_active(true);
     };
     if (!has)
         label(body, loaded ? "No current goal" : "Refresh to load this conversation’s goals", "goal-detail");
@@ -195,7 +203,9 @@ void AgentPanel::render_goals() {
              {std::pair{"turnsUsed", "turns"}, {"tokensUsed", "tokens"}, {"timeUsedSeconds", "seconds"}}) {
             if (!g.contains(key) || !g[key].is_number())
                 continue;
-            if (!metrics.empty())
+            if (!remaining.empty())
+            metrics += "    ·    " + remaining;
+        if (!metrics.empty())
                 metrics += "    ·    ";
             metrics += g[key].dump();
             auto limit = std::string(key) == "turnsUsed"    ? "turnLimit"
@@ -205,13 +215,16 @@ void AgentPanel::render_goals() {
                 metrics += " / " + g[limit].dump();
             metrics += " " + std::string(name);
         }
+        if (!remaining.empty())
+            metrics += "    ·    " + remaining;
         if (!metrics.empty())
             label(current, metrics, "goal-detail");
         if (auto note = g.value("note", ""); !note.empty())
             label(current, note);
         auto& controls = row(current);
-        if (!can_start) {
+        if (!can_start || engine_ != "kimi")
             editor(current, controls, objective, "edit ", true);
+        if (!can_start) {
             if (status == "active")
                 button(controls, "Pause", "pause");
             else

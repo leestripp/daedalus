@@ -1445,17 +1445,26 @@ in place of `agent.run_one_turn()` and schedule one further step at an idle
 boundary when `goals.pending()` is true. Give queued user work and steering
 priority. Keep the normal verifier and approval policies.
 
-A step submits a `trigger:goal` message through the existing agent. The
-model can inspect `get_goal` and report `update_goal` with a status and
-evidence during that step. Progress requires a successful non-status tool
-and changed evidence. A missing or repeated progress report blocks the
-goal. Completion is the model's assessment with evidence. It advances one
-queued objective. No second model checks the claim by default.
+The model can call `create_goal` with a literal `objective` of up to
+4,000 Unicode characters and an optional positive `token_budget`. An
+unfinished objective prevents creation. `get_goal` reads the current state.
+Tool results include `goal`, `remainingTokens` and `completionBudgetReport`.
+`update_goal` accepts `complete`, `blocked` or a user-requested `paused`
+during chat or an automatic step. Evidence is optional for these decisions.
+Completion is the model's assessment. No second model checks it by default.
+The next queued objective starts at the successful turn boundary.
 
-Native state lives in `goals.json` beside the agent's transcript. An active
-record reopens paused. Interruptions and terminal failures pause work.
-The default limit is 20 goal turns per objective. Token counts use provider
-usage and time counts elapsed goal steps rounded up to seconds. Limits are
-checked after each step, so the final step can overshoot. Missing usage
-during a step with an explicit token limit stops further progress. See
+An automatic step submits a `trigger:goal` message with current limits.
+Only these steps count against the default 20-step limit and accept
+`progress` with evidence. Successful work can continue without a progress
+call. Three consecutive idle steps or repeated progress reports block
+continuation. Editing or resuming resets this counter. A terminal rate
+limit leaves the objective `usageLimited`. Other interruptions pause it.
+Reopened active records in `goals.json` start paused.
+
+Active chat and automatic steps count uncached input and output tokens
+and elapsed time rounded up to seconds. Accounting begins at creation
+and stops at the terminal decision. Limits apply at turn boundaries so
+the last turn can overshoot. An automatic step with a token budget and
+no measured usage stops continuation. See
 [goal commands](../../icarus/docs/cli.md#goals) for controls.

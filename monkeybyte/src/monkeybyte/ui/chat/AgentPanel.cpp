@@ -1085,7 +1085,8 @@ bool AgentPanel::local_command(const std::string& text) {
             return true;
         }
     }
-    if (command == "/goals") {
+    if (command == "/goals" || text == "/goal" || text == "/goal edit") {
+        goals_window_.set_data("edit-current", text == "/goal edit" ? this : nullptr);
         show_goals();
         return true;
     }
@@ -1315,6 +1316,8 @@ nlohmann::json AgentPanel::conversation_state() const {
         {"message_count", conversation_model_.message_count()},
         {"history_loading", history_loading_},
         {"processing", processing_},
+        {"goals_visible", goals_window_.get_visible()},
+        {"goal_summary", goal_strip_.get_text().raw()},
         {"goal_status", goals_state_.is_object() && goals_state_.at("goal").is_object()
                             ? goals_state_.at("goal").value("status", "")
                             : ""},

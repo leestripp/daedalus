@@ -659,7 +659,8 @@ AppSession::Result AppSession::goal(std::string command) {
     auto result = book.command(std::move(command), [&](const std::string& action, const Json& g) -> Result {
         if (action == "time" || action == "limit" || (impl_->kimi && action == "budget"))
             return std::unexpected("This engine does not expose that budget control");
-        run = action == "create" || action == "replace" || action == "resume";
+        run = action == "create" || action == "replace" || action == "resume" ||
+              (action == "edit" && !book.active() && g["status"] == "active");
         if ((action == "create" || action == "replace") &&
             (g.contains("timeBudget") || g.contains("turnLimit") ||
              (impl_->kimi && g.contains("tokenBudget"))))
@@ -686,7 +687,7 @@ AppSession::Result AppSession::goal(std::string command) {
             return Json(nullptr);
         }
         if (action == "budget")
-            params["tokenBudget"] = g.at("tokenBudget");
+            params["tokenBudget"] = g.contains("tokenBudget") ? g.at("tokenBudget") : Json(nullptr);
         else if (action == "pause" || action == "resume")
             params["status"] = g.at("status");
         else {

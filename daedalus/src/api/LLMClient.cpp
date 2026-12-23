@@ -1047,11 +1047,12 @@ void LLMClient::update_token_usage(const json& response_json) {
             last_response_tokens_ = last_prompt_tokens_ + last_completion_tokens_;
         }
 
-        goal_tokens_ += std::max(0, last_response_tokens_.value_or(0));
-
         // §ContextCache: provider prompt-cache hit count (both wire
         // shapes folded in daedalus::context_status::extract_cached_tokens).
         last_cached_tokens_ = daedalus::context_status::extract_cached_tokens(usage);
+        // §Goals (2026-12-23) Cached input is free against the goal budget.
+        const auto total = last_response_tokens_.value_or(std::max(0, last_completion_tokens_));
+        goal_tokens_ += std::max(0, total - std::clamp(last_cached_tokens_, 0, std::max(0, last_prompt_tokens_)));
         const auto details = usage.find("prompt_tokens_details");
         cache_reported_ = (usage.contains("cached_tokens") && usage.at("cached_tokens").is_number_integer()) ||
                           (details != usage.end() && details->contains("cached_tokens") &&
@@ -2751,7 +2752,7 @@ AgentState LLMClient::run_agent_cycle(const std::string& api_url,
 
                 std::string status = result.value("status", "unknown");
                 if ((status == "success" || status == "ok") && function_name != "update_goal" &&
-                    function_name != "get_goal" && function_name != "set_status")
+                    function_name != "create_goal" && function_name != "get_goal" && function_name != "set_status")
                     ++goal_work_calls_;
                 LOG_INFO("Tool executed: " + function_name + " | Status: " + status);
 

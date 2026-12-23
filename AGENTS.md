@@ -57,8 +57,8 @@ scrape terminal output, or use the A2A daemon as an interactive approval path.
 See [the Icarus app-server contract](icarus/docs/app-server.md).
 
 §Goals (2026-12-22). Native Icarus drives one opt-in `daedalus::GoalRunner`
-per initialized agent. Keep the model's evidence tools separate from user
-commands. Drain one step at idle after queued user work. Reopen native
+per initialized agent. Expose create_goal, get_goal and update_goal. Reserve replacement,
+limits, queue management and resume for user commands. Drain one step at idle after queued user work. Reopen native
 `goals.json` paused. Workbench owns the command parser, follow-ups and
 observed history. Codex and Kimi own their live objectives and autonomous
 turns. Never issue a duplicate prompt to continue them. See the

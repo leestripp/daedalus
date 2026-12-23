@@ -105,3 +105,13 @@ queued user messages. Never resubmit the objective. A successful turn can
 leave a blocked, paused, budgetLimited or complete goal. Only a pending
 step grants automatic continuation. Clearing native history removes that
 branch's goal state too.
+
+The native server also accepts Codex-style `thread/goal/get`,
+`thread/goal/set` and `thread/goal/clear` on an idle thread. Supply
+`threadId` and, for writes, `origin: "user"`. Set can combine `objective`,
+`status` (active or paused) and `tokenBudget` in one atomic change. Omit
+the budget to preserve it or send null to remove it. Get and set return
+`goal`. Clear returns `cleared`. After using this interface, clients receive
+`thread/goal/updated` on set and goal turns, and `thread/goal/cleared` on
+clear. Native hosts still drive `icarus/drain` when `goalPending` is true.
+Provider rate limits can leave a goal `usageLimited`.

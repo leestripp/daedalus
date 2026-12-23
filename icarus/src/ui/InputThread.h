@@ -179,6 +179,12 @@ private:
                 break;
             }
 
+            // §Goals (2026-12-23) Publish the park request before the item.
+            // Otherwise an immediate resume by the consumer can be lost.
+            {
+                std::lock_guard<std::mutex> lk(pause_mutex_);
+                pause_requested_.store(true, std::memory_order_release);
+            }
             const std::string& line = *maybe;
             if (line.empty()) {
                 // ESC or bare Enter. Treat as cancel signal.
@@ -188,12 +194,6 @@ private:
                 queue_->push({InputItemType::Cancel, {}});
             } else {
                 queue_->push({InputItemType::Message, line});
-            }
-            // Ask the main thread to park us. We cannot call pause() ourselves
-            // because pause() waits until we are parked, which would deadlock.
-            {
-                std::lock_guard<std::mutex> lk(pause_mutex_);
-                pause_requested_.store(true, std::memory_order_release);
             }
         }
 

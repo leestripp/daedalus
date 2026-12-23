@@ -174,6 +174,17 @@ def check_commands():
             assert 'Workspace checked successfully' in str(LocalModel.requests[-1]['messages'])
         send('/goal create test goal', 'test goal')
         wait_goal('blocked' if engine == 'icarus' else 'complete')
+        if engine == 'icarus':
+            assert call('chat.send', text='/goal edit', timeout_s=5)['ok']
+            for _ in range(50):
+                if call('chat.state')['goals_visible'] and not call('chat.state')['processing']:
+                    break
+                time.sleep(.05)
+            assert call('chat.state')['goals_visible'], call('chat.state')['goal_summary']
+            send('/goal budget 50000', 'Remaining tokens')
+            assert '32000 tokens left' in call('chat.state')['goal_summary']
+            send('/goal edit Updated objective', 'Updated objective')
+            assert 'Updated objective' in call('chat.state')['goal_summary']
         send('/fork', 'Continuing on fork')
         wait_goal('')
         if engine == 'icarus':

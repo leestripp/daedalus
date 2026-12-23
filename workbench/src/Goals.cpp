@@ -27,7 +27,7 @@ long long number(const std::string& s) {
 }
 bool valid(const Json& g) {
     for (auto key :
-         {"turnsUsed", "tokensUsed", "timeUsedSeconds", "turnLimit", "tokenBudget", "timeBudget"}) {
+         {"stalledTurns", "turnsUsed", "tokensUsed", "timeUsedSeconds", "turnLimit", "tokenBudget", "timeBudget"}) {
         if (g.contains(key) && !g[key].is_null() &&
             (!g[key].is_number_integer() || g[key] < 0 || g[key] > INT64_MAX))
             return false;
@@ -65,7 +65,7 @@ Goals::Goals(std::filesystem::path file, bool native) : file_(std::move(file)) {
     state_ = std::move(s);
     if (native && valid(current())) {
         for (auto key :
-             {"turnLimit", "turnsUsed", "tokensUsed", "timeUsedSeconds", "tokenBudget", "timeBudget"})
+             {"stalledTurns", "turnLimit", "turnsUsed", "tokensUsed", "timeUsedSeconds", "tokenBudget", "timeBudget"})
             if (current().contains(key) && current()[key].is_null())
                 state_["goal"].erase(key);
     }
@@ -131,7 +131,7 @@ Goals::Result Goals::command(std::string line, const Apply& apply) {
             op = "next";
         } else {
             if (op == "change") {
-                if (line.empty() || line.size() > 4000)
+                if (line.empty() || line.size() > 65536)
                     return std::unexpected("Invalid objective");
                 q[i] = line;
             } else if (op == "move") {
@@ -150,11 +150,21 @@ Goals::Result Goals::command(std::string line, const Apply& apply) {
         (op == "pause" || op == "resume" || op == "clear" || op == "cancel" || op == "start"))
         return std::unexpected("Unexpected arguments. Use /goal create followed by the objective.");
     Json limits = Json::object();
+    std::string references;
     if (op == "create" || op == "replace") {
         while (line.starts_with("--")) {
             auto flag = word(line);
             if (flag == "--")
                 break;
+            if (flag == "--image") {
+                auto path = word(line);
+                if (path.empty() || path.starts_with("--"))
+                    return std::unexpected("Expected an image path or URL");
+                const bool remote = path.starts_with("https://") || path.starts_with("http://");
+                references += remote ? "\nReferenced image URL: " : "\nInspect with read_image: ";
+                references += path;
+                continue;
+            }
             if (flag != "--tokens" && flag != "--turns" && flag != "--seconds")
                 return std::unexpected("Expected --tokens, --turns or --seconds and a positive number");
             auto amount = number(word(line));
@@ -178,8 +188,10 @@ Goals::Result Goals::command(std::string line, const Apply& apply) {
             line = trim(op + " " + line);
             op = "create";
         }
-        if (line.empty() || line.size() > 4000)
-            return std::unexpected("Enter an objective (1–4000 bytes)");
+        if (!line.empty())
+            line += references;
+        if (line.empty() || line.size() > 65536)
+            return std::unexpected("Enter an objective (1–65536 bytes)");
         if (op == "next") {
             if (q.size() >= 100)
                 return std::unexpected("Queue full");
@@ -203,16 +215,23 @@ Goals::Result Goals::command(std::string line, const Apply& apply) {
         if (op == "clear" || op == "cancel") {
             archive(s, "cancelled");
             g = nullptr;
+        } else if (op == "edit") {
+            if (g["status"] == "complete") {
+                archive(s, "complete");
+                g["turnsUsed"] = g["timeUsedSeconds"] = g["tokensUsed"] = 0;
+                g["status"] = "active";
+            }
+            g["objective"] = line;
         } else if (g["status"] == "complete")
             return std::unexpected("Create a new goal after completion");
-        else if (op == "edit")
-            g["objective"] = line;
         else if (op == "pause")
             g["status"] = "paused";
         else if (op == "resume") {
             if (active())
                 return std::unexpected("Goal already active");
             g["status"] = "active";
+        } else if (op == "budget" && line == "off") {
+            g.erase("tokenBudget");
         } else {
             auto value = number(line);
             if (value < 1)
@@ -245,6 +264,8 @@ std::string Goals::describe(const Json& state) {
                                   {"timeBudget", "Time limit (s)"}})
             if (g.contains(key) && g[key].is_number())
                 out << "\n" << label << ": " << g[key];
+        if (g.contains("tokenBudget") && g["tokenBudget"].is_number())
+            out << "\nRemaining tokens: " << std::max(0LL, g.value("tokenBudget", 0LL) - g.value("tokensUsed", 0LL));
         if (g.contains("note") && g["note"].is_string())
             out << "\n" << g.value("note", "");
     }

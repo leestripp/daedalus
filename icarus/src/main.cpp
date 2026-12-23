@@ -682,17 +682,26 @@ int main(int argc, char* argv[]) {
         });
 
         daedalus::GoalRunner goals(agent);
+        bool editing_goal = false;
+        if (auto saved = goals.command("status"); saved && saved->at("goal").is_object())
+            std::cout << workbench::Goals::describe(*saved) << "\nUse /goal resume to continue paused work.\n";
         bool header_printed = false;
         while (!g_shutting_down.load()) {
-            if (agent.pending_count() > 0 || agent.pending_steer_count() > 0 ||
-                (goals.pending() && input_queue.empty())) {
+            // The reader parks after each line. Let it collect a pending
+            // pause/edit before deciding this is an idle goal boundary.
+            const bool queued = agent.pending_count() > 0 || agent.pending_steer_count() > 0;
+            bool pursue = !queued && goals.pending() && !editing_goal && input_queue.empty();
+            if (pursue) {
+                input_thread.resume();
+                pursue = !input_queue.wait_for_input(std::chrono::milliseconds(50));
+            }
+            if (queued || pursue) {
                 header_printed = false;
                 input_thread.resume();
                 sink->start_agent_turn();
-                const bool pursuing = goals.pending();
                 goals.run_one_turn();
                 sink->stop_agent_turn();
-                if (pursuing) {
+                if (pursue) {
                     auto state = goals.command("status");
                     if (state)
                         std::cout << workbench::Goals::describe(*state) << "\n";
@@ -735,6 +744,7 @@ int main(int argc, char* argv[]) {
             }
 
             if (item->type == icarus::ui::InputItemType::Cancel) {
+                editing_goal = false;
                 // Cancel callback was already invoked by the input thread.
                 // When idle this is a no-op; when a turn was active the
                 // agent has already been asked to stop.
@@ -753,6 +763,21 @@ int main(int argc, char* argv[]) {
                 icarus::ui::InputReader::add_history(line);
             }
 
+            if (editing_goal) {
+                editing_goal = false;
+                if (!line.starts_with("/"))
+                    line = "/goal edit " + line;
+            }
+            if (line == "/goal edit") {
+                auto state = goals.command("status");
+                if (state && state->at("goal").is_object()) {
+                    std::cout << workbench::Goals::describe(*state)
+                              << "\nEnter the revised objective or /goal to cancel.\n";
+                    editing_goal = true;
+                } else
+                    std::cout << "Create a goal before editing it.\n";
+                continue;
+            }
             if (line == "/goal" || line == "/goals" || line.starts_with("/goal ")) {
                 auto result = goals.command(line);
                 std::cout << (result ? workbench::Goals::describe(*result) : result.error()) << "\n";

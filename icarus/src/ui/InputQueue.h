@@ -82,6 +82,11 @@ public:
         cv_.notify_all();
     }
 
+    bool wait_for_input(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lk(mutex_);
+        return cv_.wait_for(lk, timeout, [this] { return !items_.empty(); });
+    }
+
     bool empty() const {
         std::lock_guard<std::mutex> lk(mutex_);
         return items_.empty();

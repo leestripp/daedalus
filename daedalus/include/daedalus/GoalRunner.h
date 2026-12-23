@@ -10,6 +10,8 @@ class GoalRunner {
   public:
     explicit GoalRunner(Agent&);
     workbench::Goals::Result command(std::string line);
+    // Apply the user-supplied fields of a thread/goal/set request atomically.
+    workbench::Goals::Result set_goal(const nlohmann::json& fields);
     bool pending() const;
     void run_one_turn();
 

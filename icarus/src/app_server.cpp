@@ -57,7 +57,8 @@ struct Channel final : AgentSink {
     }
     void event(std::string_view method, json p) {
         p["threadId"] = thread_id;
-        p["turnId"] = std::to_string(turn.load());
+        if (!p.contains("turnId"))
+            p["turnId"] = std::to_string(turn.load());
         send({{"method", method}, {"params", p}});
     }
     void on_assistant_delta(std::string_view text) noexcept override {
@@ -178,6 +179,15 @@ struct Server {
     std::jthread worker;
     std::atomic<bool> busy{false};
     bool initialized = false;
+    bool thread_goal_events = false;
+    json thread_goal(json goal) const {
+        if (goal.is_object()) {
+            goal["threadId"] = channel->thread_id;
+            if (!goal.contains("tokenBudget"))
+                goal["tokenBudget"] = nullptr;
+        }
+        return goal;
+    }
     std::string source = "user";
     explicit Server(int fd) : channel(std::make_shared<Channel>(fd)) {}
     ~Server() {
@@ -223,6 +233,9 @@ struct Server {
             (void)goals->command("pause");
         if (auto state = goals->command("status"); state && !state->at("goal").is_null()) {
             channel->event("icarus/goals", {{"state", *state}});
+            if (thread_goal_events)
+                channel->event("thread/goal/updated", {{"threadId", channel->thread_id}, {"turnId", turn["id"]},
+                                                        {"goal", thread_goal(state->at("goal"))}});
             turn["goalPending"] = status == "completed" && goals->pending();
         }
         channel->publish_stats();
@@ -406,6 +419,36 @@ struct Server {
         }
         if (!agent || p.value("threadId", "") != channel->thread_id)
             return fail("Invalid thread");
+        if (method == "thread/goal/get" || method == "thread/goal/set" || method == "thread/goal/clear") {
+            if (busy)
+                return fail("Wait for the turn to finish or press Stop");
+            if (worker.joinable())
+                worker.join();
+            auto state = goals->command("status");
+            if (!state)
+                return fail(state.error());
+            thread_goal_events = true;
+            if (method == "thread/goal/get")
+                return reply({{"goal", thread_goal(state->at("goal"))}});
+            if (!p.contains("origin") || p["origin"] != "user")
+                return fail("Goal mutations require user origin");
+            if (method == "thread/goal/clear") {
+                if (state->at("goal").is_null())
+                    return reply({{"cleared", false}});
+                auto cleared = goals->command("clear");
+                if (!cleared)
+                    return fail(cleared.error());
+                reply({{"cleared", true}});
+                return channel->event("thread/goal/cleared", {{"threadId", channel->thread_id}});
+            }
+            auto changed = goals->set_goal(p);
+            if (!changed)
+                return fail(changed.error());
+            auto goal = thread_goal(changed->at("goal"));
+            reply({{"goal", goal}, {"goalPending", goals->pending()}});
+            return channel->event("thread/goal/updated", {{"threadId", channel->thread_id},
+                                                          {"turnId", nullptr}, {"goal", goal}});
+        }
         if (method == "icarus/goal") {
             if (busy)
                 return fail("Wait for the turn to finish or press Stop");

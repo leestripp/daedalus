@@ -29,13 +29,21 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        if Provider.decision == "work":
+        if Provider.decision == "create":
+            Provider.decision = None
+            fn = dict(name="create_goal", arguments=json.dumps(dict(objective="--turns 99 literal", token_budget=50000)))
+            tool = dict(id=f"create_{len(self.requests)}", index=0, type="function", function=fn)
+            parts = [(dict(role="assistant", tool_calls=[tool]), "tool_calls")]
+        elif Provider.decision == "work":
             Provider.decision = "progress"
             fn = dict(name="app_ui_control", arguments='{"command":"app.geometry"}')
             tool = dict(id="call_work", index=0, type="function", function=fn)
             parts = [(dict(role="assistant", tool_calls=[tool]), "tool_calls")]
         elif Provider.decision:
-            fn = dict(name="update_goal", arguments=json.dumps(dict(status=Provider.decision, evidence="fixture checked")))
+            args = dict(status=Provider.decision)
+            if Provider.decision != "paused":
+                args["evidence"] = "fixture checked"
+            fn = dict(name="update_goal", arguments=json.dumps(args))
             Provider.decision = None
             tool = dict(id="call_goal", index=0, type="function", function=fn)
             parts = [(dict(role="assistant", tool_calls=[tool]), "tool_calls")]
@@ -49,6 +57,10 @@ class Provider(http.server.BaseHTTPRequestHandler):
             choice = dict(index=0, delta=delta, finish_reason=reason)
             chunk = json.dumps(dict(id="response", model="strata", choices=[choice]))
             self.wfile.write(f"data: {chunk}\n\n".encode())
+        usage = dict(prompt_tokens=100, completion_tokens=20, total_tokens=120,
+                     prompt_tokens_details=dict(cached_tokens=80))
+        frame = json.dumps(dict(id="response", model="strata", choices=[], usage=usage))
+        self.wfile.write(f"data: {frame}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
 
 
@@ -145,7 +157,8 @@ def check_server(root, env):
             assert len(Provider.requests) == 4
             def goal(cmd):
                 return request(81, "icarus/goal", threadId=thread, command=cmd)["result"]
-            assert goal("/goal create --turns 4 --seconds 80 MVP")["goalPending"]
+            assert "error" in request(80, "icarus/goal", threadId=thread, command="create --image")
+            assert goal("/goal create --turns 4 --seconds 80 --image sample.png MVP")["goalPending"]
             assert goal("status")["goal"]["timeBudget"] == 80
             assert goal("next verify")["queue"] == ["verify"]
             assert not goal("pause")["goalPending"]
@@ -157,9 +170,10 @@ def check_server(root, env):
                 if frame.get("method") == "turn/completed":
                     assert not frame["params"]["turn"]["goalPending"]
                     break
-            assert goal("status")["goal"]["status"] == "blocked"
+            assert goal("status")["goal"]["status"] == "budgetLimited"
             assert "update_goal" in str(Provider.requests[-1][1]["tools"])
             assert "MVP" in str(Provider.requests[-1][1]["messages"])
+            assert "read_image: sample.png" in str(Provider.requests[-1][1]["messages"])
             assert "error" in request(83,"icarus/goal",threadId=thread,command="resume")
             assert goal("clear")["goal"] is None
             assert goal("replace first")["goalPending"]
@@ -199,6 +213,58 @@ def check_server(root, env):
                     assert not frame["params"]["turn"]["goalPending"]
                     break
             assert goal("status")["goal"]["status"] == "paused"
+            def chat_goal(decision):
+                Provider.decision = decision
+                request(88, "turn/start", threadId=thread,
+                        input=[dict(type="text", text=decision)])
+                while True:
+                    frame = read()
+                    if frame.get("method") == "turn/completed":
+                        return frame["params"]["turn"]["goalPending"]
+
+            assert not chat_goal("create")
+            assert goal("status")["goal"]["status"] == "paused"
+            assert goal("clear")["goal"] is None
+            assert chat_goal("create")
+            assert "create_goal" in str(Provider.requests[-1][1]["tools"])
+            created = goal("status")["goal"]
+            assert created["objective"] == "--turns 99 literal" and created["turnLimit"] == 20
+            assert created["tokenBudget"] == 50000 and created["tokensUsed"] == 40, created
+            assert not chat_goal("paused")
+            assert goal("status")["goal"]["status"] == "paused"
+            assert goal("resume")["goalPending"]
+            assert not chat_goal("complete")
+            completed = goal("status")["goal"]
+            assert completed["status"] == "complete" and completed["note"] == "fixture checked"
+            assert completed["tokensUsed"] == 120, completed
+            assert "completionBudgetReport" in str(Provider.requests[-1][1]["messages"])
+            assert goal("edit revised")["goalPending"]
+            assert "tokenBudget" not in goal("budget off")["goal"]
+            for step in range(3):
+                request(89, "icarus/drain", threadId=thread)
+                while True:
+                    frame = read()
+                    if frame.get("method") == "turn/completed":
+                        assert frame["params"]["turn"]["goalPending"] == (step < 2)
+                        break
+            assert goal("status")["goal"]["status"] == "blocked"
+            assert "stalledTurns" not in goal("resume")["goal"]
+            def rpc(action, **params):
+                return request(90, "thread/goal/" + action, threadId=thread, **params)
+
+            assert rpc("get")["result"]["goal"]["threadId"] == thread
+            assert "error" in rpc("set", status="paused")
+            assert "error" in rpc("set", origin="user", objective="discard", tokenBudget=-1)
+            assert rpc("get")["result"]["goal"]["objective"] == "revised"
+            long_text = "測試" * 2500
+            changed = rpc("set", origin="user", objective=long_text, tokenBudget=8000, status="paused")
+            assert changed["result"]["goal"]["objective"] == long_text
+            assert read()["method"] == "thread/goal/updated"
+            assert rpc("set", origin="user", tokenBudget=None, status="active")["result"]["goalPending"]
+            assert read()["params"]["goal"]["tokenBudget"] is None
+            assert rpc("clear", origin="user")["result"]["cleared"]
+            assert read()["method"] == "thread/goal/cleared"
+            assert rpc("get")["result"]["goal"] is None
             server.shutdown()
             assert all(path == "/v1/chat/completions" for path, _ in Provider.requests)
             assert "BRIDGE_OK" in str(Provider.requests[1][1]["messages"])
@@ -272,4 +338,9 @@ with tempfile.TemporaryDirectory() as directory:
     env = dict(HOME=directory, PATH=directory + os.pathsep + os.environ["PATH"],
                XDG_DATA_HOME=str(root / "data"), XDG_CONFIG_HOME=str(root / "config"))
     check_server(root, env)
+    cli = subprocess.run([ICARUS, "--plain", "--model", "fixture", str(root)],
+                         input="/goal create --tokens 70000 First\n/goal pause\n/goal edit\nSecond\n/goals\n/quit\n",
+                         text=True, cwd=root, env=env, capture_output=True, timeout=12)
+    assert cli.returncode == 0 and "paused · Second" in cli.stdout, cli
+    assert "Remaining tokens: 70000" in cli.stdout and "Turns: 1" not in cli.stdout, cli
     check_client(root, env)
