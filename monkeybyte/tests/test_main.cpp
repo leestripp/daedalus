@@ -2126,6 +2126,7 @@ if test -e "$0.done"; then echo codex-cli 0.10.0; else echo codex-cli 0.9.0; fi)
     script(bin / "npm", R"(test "$1 $2 $3" = "install --global --prefix"
 test "$4/bin/npm" = "$0"
 test "$5" = "@openai/codex@latest"
+/bin/sleep 1.6
 : > "$4/bin/codex.done")");
     script(bin / "kimi", R"(if test "$1" = --version; then
     if test -e "$0.done"; then echo 2.10.2; else echo 2.10.1; fi
@@ -2165,15 +2166,39 @@ fi)");
         busy = false;
         g_signal_emit_by_name(all->gobj(), "clicked");
         check(popup.get_modal(), "installation starts from Update all");
+        auto* status = dynamic_cast<Gtk::Label*>(popup.get_child()->get_first_child());
+        auto* progress = dynamic_cast<Gtk::ProgressBar*>(popup.get_child()->get_first_child()->get_next_sibling());
+        check(progress && progress->get_visible() && progress->is_sensitive(), "progress appears immediately");
+        pump_browser_events(1200);
+        check(status && status->get_text().find("1 of 2") != Glib::ustring::npos &&
+              progress && progress->get_text() != "0 s elapsed", "show active CLI and elapsed time");
         for (int i = 0; i < 500 && popup.get_modal(); ++i) pump_browser_events(10);
         check(!popup.get_modal() && !all->get_visible() && fs::exists(bin / "codex.done") &&
               fs::exists(bin / "kimi.done"), "verify both updates in the original installation prefix");
+        check(progress && !progress->get_visible(), "stop progress after verification");
+        for (int i = 0; i < 400 && popup.get_visible(); ++i) pump_browser_events(10);
+        check(!popup.get_visible(), "dismiss verified updates automatically");
     }
     popup.hide();
     auto tools = monkeybyte::updates::check(cache);
     check(tools.size() == 2 && tools[0].installed == "0.10.0" && tools[1].installed == "2.10.2" &&
           !tools[0].available() && !tools[1].available(), "recheck local versions even with cached releases");
     script(bin / "kimi", "if test \"$1\" = --version; then echo 2.9.0; else exit 1; fi");
+    popup.check(false);
+    for (int i = 0; i < 300 && !popup.get_visible(); ++i) pump_browser_events(10);
+    auto* rows = popup.get_child()->get_last_child()->get_prev_sibling();
+    auto* retry = rows->get_last_child() ?
+        dynamic_cast<Gtk::Button*>(rows->get_last_child()->get_last_child()) : nullptr;
+    check(retry != nullptr, "offer single Kimi update");
+    if (retry) {
+        g_signal_emit_by_name(retry->gobj(), "clicked");
+        for (int i = 0; i < 500 && popup.get_modal(); ++i) pump_browser_events(10);
+        auto* status = dynamic_cast<Gtk::Label*>(popup.get_child()->get_first_child());
+        check(popup.get_visible() && !popup.get_modal() && status &&
+              status->get_text().find("verified") != Glib::ustring::npos &&
+              rows->is_sensitive(), "leave failed update details and retry available");
+    }
+    popup.hide();
     tools[1].latest = "2.11.0";
     update(tools[1]);
     check(tools[1].message.starts_with("Installation changed"), "reject a stale update action");
@@ -2181,6 +2206,11 @@ fi)");
     update(tools[1]);
     check(tools[1].available() && tools[1].message.starts_with("Update not verified"),
           "installer failure retains the previous version and retry action");
+    script(bin / "kimi", "if test \"$1\" = --version; then echo 2.9.0; fi");
+    bool verifying = false;
+    check(!update(tools[1], [&] { verifying = true; }) && verifying &&
+          tools[1].available() && tools[1].message.starts_with("Installed version is still below"),
+          "a successful installer exit alone cannot confirm the update");
     setenv("PATH", old_path.c_str(), 1);
 }
 

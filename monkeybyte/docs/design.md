@@ -69,6 +69,11 @@ it or **Update** / **Update all** to install. Settings → CLI Agents has a
 startup toggle and a manual check that bypasses the cache. The monorepo
 installer handles Icarus.
 
+The popup pulses a progress bar and shows elapsed time while working.
+Updates run one at a time with the tool name and position in the queue.
+After all updates verify, the restart reminder stays visible for three
+seconds before dismissal. Failures and outstanding updates keep the panel open.
+
 **Install and remove.** Settings → CLI Agents manages Codex and Kimi Code
 independently and refreshes the chat picker after changes. Both actions
 require confirmation. New installs target `~/.local/bin` on Linux x86-64 or
@@ -83,7 +88,10 @@ Replace standalone user binaries in `~/.local/bin` atomically using the
 same verification. For a global npm Codex symlink, pass the detected prefix
 to npm explicitly. Other installations use the vendor update command.
 Verify the installed version and restart MonkeyByte to use it in existing
-sessions. The timeout is five minutes per installer subprocess.
+sessions. Update commands and direct downloads have a 30-minute limit each.
+Direct downloads retry transient failures twice and detect stalls after
+120 seconds below one byte per second. The progress bar stays active through
+the final installed executable version check.
 
 Removal supports user-owned standalone binaries in the locations above
 and the user-local npm Codex layout. Show the exact target, switch an active

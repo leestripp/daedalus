@@ -20,6 +20,7 @@ public:
 private:
     void install(std::string id);
     void render();
+    void set_working(bool active);
     void work(std::string id, std::string cache);
 
     SettingsStore& store_;
@@ -33,6 +34,8 @@ private:
     bool automatic_ = false;
     Gtk::Box body_{Gtk::Orientation::VERTICAL, 16};
     Gtk::Label status_;
+    Gtk::ProgressBar progress_;
+    sigc::connection pulse_, dismiss_;
     Gtk::Box rows_{Gtk::Orientation::VERTICAL, 12};
     Gtk::Box actions_{Gtk::Orientation::HORIZONTAL, 8};
     Gtk::Button close_{"Close"}, all_{"Update all"};

@@ -1,3 +1,4 @@
+#include <sys/wait.h>
 #include "monkeybyte/backend/CliUpdates.h"
 #include "monkeybyte/backend/WebFetch.h"
 
@@ -44,9 +45,10 @@ std::string executable(const char* name) {
 
 // No shell, terminal input or project working directory. Bound both probes
 // and installs, including a child that ignores SIGTERM.
-bool run(std::vector<std::string> args, std::string* output = nullptr) {
+bool run(std::vector<std::string> args, std::string* output = nullptr,
+         const char* limit = "300s", bool* timed_out = nullptr) {
     std::vector<char*> argv;
-    args.insert(args.begin(), {"/usr/bin/timeout", "-k", "5s", output ? "6s" : "300s"});
+    args.insert(args.begin(), {"/usr/bin/timeout", "-k", "5s", limit});
     for (auto& arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
     char* out = nullptr;
@@ -59,12 +61,13 @@ bool run(std::vector<std::string> args, std::string* output = nullptr) {
         *output = g_strstrip(out);
         g_free(out);
     }
+    if (timed_out) *timed_out = ok && WIFEXITED(status) && WEXITSTATUS(status) == 124;
     return ok && status == 0;
 }
 
 std::string probe(const Tool& tool) {
     std::string value;
-    if (!run({tool.path, "--version"}, &value)) return {};
+    if (!run({tool.path, "--version"}, &value, "6s")) return {};
     constexpr std::string_view prefix = "codex-cli ";
     if (value.starts_with(prefix)) value.erase(0, prefix.size());
     if (value.starts_with('v')) value.erase(0, 1);
@@ -189,7 +192,7 @@ std::optional<Release> asset(const std::string& id, const std::string& version) 
     return {};
 }
 
-void standalone(Tool& tool, bool replace) {
+void standalone(Tool& tool, bool replace, const std::function<void()>& verifying = {}) {
     const auto version = release(tool.id);
     const auto source = asset(tool.id, version);
     if (!source || source->digest.size() != 64 || (replace && !newer(version, tool.installed))) {
@@ -208,11 +211,15 @@ void standalone(Tool& tool, bool replace) {
         ~Stage() { std::error_code ignored; fs::remove_all(dir, ignored); }
     } stage{pattern};
     const auto download = (stage.dir / "download").string();
+    bool timed_out = false;
     if (!run({"/usr/bin/curl", "-q", "--proto", "=https", "--proto-redir", "=https", "-fsSL",
-              "--connect-timeout", "15", "--max-time", "280", "-o", download, source->url})) {
-        tool.message = "Download failed. Check your connection and that curl is installed.";
+              "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "120",
+              "--retry", "2", "-o", download, source->url}, nullptr, "30m", &timed_out)) {
+        tool.message = timed_out ? "Download timed out after 30 minutes. Try again."
+                                 : "Download failed. Check your connection and that curl is installed.";
         return;
     }
+    if (verifying) verifying();
     std::string hash;
     if (!run({"/usr/bin/sha256sum", download}, &hash) || !hash.starts_with(source->digest + " ")) {
         tool.message = "Download checksum mismatch. Nothing was installed.";
@@ -248,6 +255,10 @@ void standalone(Tool& tool, bool replace) {
         return;
     }
     tool.path = dest;
+    if (probe(tool) != version) {
+        tool.message = "Couldn’t verify the installed executable. Check CLI versions again.";
+        return;
+    }
     tool.installed = version;
     tool.message = replace ? "Updated · restart MonkeyByte to use it" : "Installed";
 }
@@ -304,11 +315,11 @@ void change_installation(Tool& tool) {
                                      : "Removed. Another copy is available at " + tool.path;
 }
 
-void update(Tool& tool) {
-    if (!tool.available()) return;
+bool update(Tool& tool, const std::function<void()>& verifying) {
+    if (!tool.available()) return false;
     if (executable(tool.id.c_str()) != tool.path || probe(tool) != tool.installed) {
         tool.message = "Installation changed. Check again.";
-        return;
+        return false;
     }
     const auto prefix = npm_prefix(tool);
     std::vector<std::string> args;
@@ -317,24 +328,33 @@ void update(Tool& tool) {
         auto npm = executable("npm");
         if (npm.empty()) {
             tool.message = "npm is required to update this installation.";
-            return;
+            return false;
         }
         args = {npm, "install", "--global", "--prefix", prefix.string(), "@openai/codex@latest"};
     } else if (tool.path == user_bin() / tool.id && can_remove(tool)) {
-        standalone(tool, true);
-        return;
+        const auto previous = tool.installed;
+        standalone(tool, true, verifying);
+        return newer(tool.installed, previous) && !tool.available();
     } else if (tool.id == "kimi") {
         args = {tool.path, "upgrade", "--yes"};
     } else if (tool.id == "codex") {
         args = {tool.path, "update"};
-    } else return;
-    bool ok = run(std::move(args));
+    } else return false;
+    bool timed_out = false;
+    const bool ok = run(std::move(args), nullptr, "30m", &timed_out);
+    if (verifying) verifying();
     auto actual = probe(tool);
     if (!actual.empty()) tool.installed = actual;
-    if (ok && !actual.empty() && !tool.available())
+    const bool verified = ok && !actual.empty() && !tool.available();
+    if (verified)
         tool.message = "Updated · restart MonkeyByte to use it";
+    else if (timed_out)
+        tool.message = "Updater timed out after 30 minutes. Check CLI versions again.";
+    else if (ok && !actual.empty())
+        tool.message = "Installed version is still below " + tool.latest + ". Try again.";
     else
         tool.message = "Update not verified. Check permissions or update manually.";
+    return verified;
 }
 
 } // namespace monkeybyte::updates
