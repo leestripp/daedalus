@@ -387,6 +387,10 @@ void ChatPlayer::start(MediaPreview& row) {
         });
     }));
     stream_->set_filename(row.file_.path.string());
+    // §ChatGain (2026-12-25) GTK skips writes equal to its default 1.0.
+    // GStreamer can then inherit a quiet mixer level despite a full slider.
+    // Start at zero before play so the row's level reaches the new backend.
+    stream_->set_volume(0.0);
     stream_->set_volume(row.idle_->get_volume());
     stream_->set_muted(row.idle_->get_muted());
     if (row.visual_) {

@@ -204,9 +204,15 @@ void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::Conversa
           poster && poster->get_paintable() == stream, "overlay starts the video inline");
     play = mapped_widget<Gtk::Button>(view,"Play video");
     auto* second = play ? mapped_widget<Gtk::MediaControls>(*play->get_parent()->get_parent()) : nullptr;
-    if (second) second->get_media_stream()->play();
+    check(stream && stream->get_volume() == 1.0, "video starts at full volume");
+    if (second) {
+        second->get_media_stream()->set_volume(0.5);
+        second->get_media_stream()->play();
+    }
     pump(800);
     auto next = second ? std::dynamic_pointer_cast<Gtk::MediaFile>(second->get_media_stream()) : nullptr;
+    check(next && next->get_volume() == 0.5 && !next->get_muted(),
+          "starting another clip respects its lower slider setting");
     check(stream && next && first && second != first && !stream->get_playing() &&
           !stream->get_file() && next->get_playing() && next->get_duration() == 2000000 &&
           first->get_media_stream() != stream &&

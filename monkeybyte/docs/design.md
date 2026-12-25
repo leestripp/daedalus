@@ -340,6 +340,9 @@ Audio and video cards display native GTK controls before playback. Each idle
 control uses a metadata-only stream. One ChatPlayer serves the transcript.
 Starting a clip releases the previous playback stream, leaves a still in the
 bound video row and opens the selected file with its own duration.
+Before playback, apply the row's volume explicitly, even at GTK's default
+100%. Otherwise GStreamer can inherit a lower saved mixer level while the
+slider still shows 100%.
 Recycling the row or clearing the workspace stops playback. ChimpFlow speech
 remains independent. The command-line drivers never own GTK widgets.
 
