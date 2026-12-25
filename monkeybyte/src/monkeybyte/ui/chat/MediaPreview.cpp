@@ -289,6 +289,30 @@ private:
         append(*visual_);
         if (file_.kind == Kind::Video) {
             visual_->add_css_class("video-poster");
+            // Keep the center button and transport controls separate click targets.
+            picture_->set_cursor("pointer");
+            auto click = Gtk::GestureClick::create();
+            click->set_button(GDK_BUTTON_PRIMARY);
+            click->signal_released().connect([this](int, double, double) {
+                ui_guard("toggle chat video", [&] {
+                    auto stream = player_->active(*this);
+                    if (!stream) {
+                        activate_player();
+                    } else if (stream->get_ended()) {
+                        if (stream->is_seekable()) {
+                            stream->seek(0);
+                            stream->play();
+                        } else {
+                            activate_player();
+                        }
+                    } else if (stream->get_playing()) {
+                        stream->pause();
+                    } else {
+                        stream->play();
+                    }
+                });
+            });
+            picture_->add_controller(click);
             play_ = Gtk::make_managed<Gtk::Button>();
             auto* icon = Gtk::make_managed<Gtk::Image>();
             icon->set_from_icon_name("media-playback-start-symbolic");

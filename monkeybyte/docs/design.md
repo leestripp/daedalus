@@ -333,7 +333,9 @@ Playback depends on the system GTK media backend and codecs.
 Media cards have a distinct background and type label. Images and video scale
 to the transcript width while preserving aspect ratio. Expand opens a larger
 image viewer. Video shows a play overlay on the first visible frame in the
-opening 1.5 seconds, falling back to the first frame. One asynchronous queue
+opening 1.5 seconds, falling back to the first frame. Clicking the video
+starts, pauses or resumes playback. After the clip ends, clicking it replays
+from the beginning. One asynchronous queue
 per transcript runs local FFmpeg poster and duration probes serially.
 
 Audio and video cards display native GTK controls before playback. Each idle

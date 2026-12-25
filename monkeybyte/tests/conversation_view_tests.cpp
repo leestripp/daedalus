@@ -202,6 +202,29 @@ void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::Conversa
     auto stream = first ? std::dynamic_pointer_cast<Gtk::MediaFile>(first->get_media_stream()) : nullptr;
     check(stream && stream->is_prepared() && stream->get_playing() &&
           poster && poster->get_paintable() == stream, "overlay starts the video inline");
+    auto click_video = [poster] {
+        if (!poster) return;
+        auto* controllers = gtk_widget_observe_controllers(GTK_WIDGET(poster->gobj()));
+        for (guint i = 0; i < g_list_model_get_n_items(controllers); ++i) {
+            auto* controller = g_list_model_get_item(controllers, i);
+            if (GTK_IS_GESTURE_CLICK(controller))
+                g_signal_emit_by_name(controller, "released", 1, 10.0, 10.0);
+            g_object_unref(controller);
+        }
+        g_object_unref(controllers);
+        pump();
+    };
+    click_video();
+    check(stream && !stream->get_playing(), "click video to pause");
+    click_video();
+    check(stream && stream->get_playing(), "click video to resume");
+    if (stream) stream->seek(3700000);
+    for (int i = 0; stream && !stream->get_ended() && i < 30; ++i) pump(100);
+    check(stream && stream->get_ended(), "video reaches the end");
+    click_video();
+    pump(300);
+    check(stream && stream->get_playing() && !stream->get_ended() &&
+          stream->get_timestamp() < 1500000, "click ended video to replay from the start");
     play = mapped_widget<Gtk::Button>(view,"Play video");
     auto* second = play ? mapped_widget<Gtk::MediaControls>(*play->get_parent()->get_parent()) : nullptr;
     check(stream && stream->get_volume() == 1.0, "video starts at full volume");
