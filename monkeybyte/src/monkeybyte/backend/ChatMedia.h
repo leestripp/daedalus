@@ -9,7 +9,7 @@
 
 namespace monkeybyte::media {
 
-enum class Kind { Image, Audio, Video };
+enum class Kind { Image, Audio, Video, Svg, Pdf };
 struct File {
     std::filesystem::path path;
     Kind kind;

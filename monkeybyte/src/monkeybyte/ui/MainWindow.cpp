@@ -394,6 +394,16 @@ void MainWindow::build_layout() {
     sidebar_ = Gtk::make_managed<Sidebar>(services_);
     editor_area_ = Gtk::make_managed<EditorArea>(services_);
     chat_panel_ = Gtk::make_managed<AgentPanel>(services_);
+    auto chat_actions = Gio::SimpleActionGroup::create();
+    chat_actions->add_action_with_parameter("open-svg", Glib::VariantType("s"),
+        [this](const Glib::VariantBase& value) {
+            ui_guard("preview chat SVG", [&] {
+                const auto path = Glib::VariantBase::cast_dynamic<Glib::Variant<Glib::ustring>>(value).get();
+                editor_area_->open_browser_view(HtmlView::create_svg_view(Glib::file_get_contents(path.raw())),
+                                                std::filesystem::path(path.raw()).filename().string());
+            });
+        });
+    chat_panel_->insert_action_group("chat", chat_actions);
     status_bar_ = Gtk::make_managed<StatusBar>();
 
     // Nested GtkPaned splitters (the canonical GTK resizable-panel widget —

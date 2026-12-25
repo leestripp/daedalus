@@ -536,12 +536,12 @@ bool EditorArea::close_terminal(std::string_view id, bool agent_only) {
     return true;
 }
 
-void EditorArea::open_browser_view(WebKitWebView* view) {
+void EditorArea::open_browser_view(WebKitWebView* view, const std::string& name) {
     // Popup tab: the URL is unknown until WebKit drives the load into the
     // adopted view (load-changed then fills the nav-bar address entry).
     Tab tab;
     tab.path.clear();
-    tab.name = "New Tab";
+    tab.name = name;
     tab.kind = FileOpenMode::Browser;
     tab.browser_id = "tab-" + std::to_string(next_browser_id_++);
     tab.viewer_page = HtmlView::create_browser_adopt(view);

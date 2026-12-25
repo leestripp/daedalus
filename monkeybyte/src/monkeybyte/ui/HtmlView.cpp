@@ -940,6 +940,22 @@ Gtk::Widget* HtmlView::create_browser(const std::string& initial_url) {
     return browser_page(WEBKIT_WEB_VIEW(webkit_web_view_new()), initial_url);
 }
 
+WebKitWebView* HtmlView::create_svg_view(const std::string& svg) {
+    // §ChatMedia (2026-12-25) WebKit animates SVG images without granting
+    // the SVG a document context, script execution or access to local files.
+    auto* view = WEBKIT_WEB_VIEW(webkit_web_view_new());
+    auto* data = g_base64_encode(reinterpret_cast<const guchar*>(svg.data()), svg.size());
+    std::string html = R"(<html><head><meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+        <style>body{margin:0}img{width:100%;height:100%;object-fit:contain}</style>
+        </head><body><img alt="SVG preview" src="data:image/svg+xml;base64,)";
+    html += data;
+    g_free(data);
+    html += "\"></body></html>";
+    webkit_web_view_load_html(view, html.c_str(), nullptr);
+    return view;
+}
+
 Gtk::Widget* HtmlView::create_browser_adopt(WebKitWebView* view) {
     return browser_page(view, "");
 }

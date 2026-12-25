@@ -408,7 +408,9 @@ void ChatMessage::show_previews(const std::filesystem::path& workspace,
     size_t offset = 0;
     for (const auto& ref : previews) {
         add_text(raw_.substr(offset, ref.begin-offset));
-        if (ref.duplicate && ref.file.kind == media::Kind::Image && raw_[ref.begin] == '[') {
+        if (ref.duplicate && (ref.file.kind == media::Kind::Image ||
+                              ref.file.kind == media::Kind::Svg || ref.file.kind == media::Kind::Pdf) &&
+            raw_[ref.begin] == '[') {
             // Codex often follows an inline image with a full-resolution link.
             auto* open = Gtk::make_managed<Gtk::Button>();
             open->add_css_class("flat");

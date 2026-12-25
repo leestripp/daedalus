@@ -6,6 +6,7 @@
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <sstream>
 
 namespace monkeybyte {
 class MediaPreview;
@@ -22,6 +23,7 @@ struct Probe {
     bool poster;
     std::function<void(Texture, double)> ready;
     bool fallback = false;
+    std::function<void(const std::string&)> metadata = {};
 };
 
 class ProbeQueue : public std::enable_shared_from_this<ProbeQueue> {
@@ -51,7 +53,8 @@ private:
             if (!probe) return;
             // Fade-ins can start black. Retry with the literal opening frame
             // if the short scan found nothing or filters are unavailable.
-            if (probe->poster && !probe->fallback && (!ok || !bytes || !g_bytes_get_size(bytes))) {
+            if (probe->file.kind == Kind::Video && probe->poster && !probe->fallback &&
+                (!ok || !bytes || !g_bytes_get_size(bytes))) {
                 probe->fallback = true;
                 request->queue->pending_.push_front(probe);
                 return;
@@ -64,10 +67,14 @@ private:
                 } else {
                     std::string value(static_cast<const char*>(g_bytes_get_data(bytes, nullptr)),
                                       g_bytes_get_size(bytes));
+                    if (probe->metadata) {
+                        probe->metadata(value);
+                        return;
+                    }
                     seconds = g_ascii_strtod(value.c_str(), nullptr);
                 }
             }
-            probe->ready(poster, seconds);
+            if (probe->ready) probe->ready(poster, seconds);
         });
         if (bytes) g_bytes_unref(bytes);
         request->queue->busy_ = false;
@@ -94,10 +101,25 @@ private:
             const char* audio[] = {"/usr/bin/ffprobe", "-v", "error",
                 "-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,flac,ogg,mov,matroska,webm,avi",
                 "-show_entries", "format=duration", "-of", "csv=p=0", path.c_str(), nullptr};
-            auto* process = g_subprocess_newv(probe->poster ? video : audio,
-                GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr);
+            const char* svg[] = {"/usr/bin/rsvg-convert", "-a", "-w", "2048", "-h", "2048", nullptr};
+            const char* pdf[] = {"/usr/bin/pdftoppm", "-singlefile", "-f", "1", "-l", "1",
+                "-scale-to", "960", "-png", path.c_str(), nullptr};
+            const char* info[] = {"/usr/bin/pdfinfo", "-enc", "UTF-8", path.c_str(), nullptr};
+            auto* launcher = g_subprocess_launcher_new(GSubprocessFlags(
+                G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE));
+            const char** argv = probe->poster ? video : audio;
+            if (probe->file.kind == Kind::Svg) {
+                // stdin gives librsvg no base URI for resolving external files.
+                g_subprocess_launcher_set_stdin_file_path(launcher, path.c_str());
+                argv = svg;
+            } else if (probe->file.kind == Kind::Pdf) {
+                g_subprocess_launcher_setenv(launcher, "LC_ALL", "C", true);
+                argv = probe->poster ? pdf : info;
+            }
+            auto* process = g_subprocess_launcher_spawnv(launcher, argv, nullptr);
+            g_object_unref(launcher);
             if (!process) {
-                probe->ready({}, 0);
+                if (probe->ready) probe->ready({}, 0);
                 continue;
             }
             busy_ = true;
@@ -117,7 +139,7 @@ private:
 // controls should dictate the minimum sidebar width or a fixed preview height.
 class MediaSize final : public Gtk::DrawingArea {
 public:
-    MediaSize() : Glib::ObjectBase(typeid(MediaSize)) {}
+    explicit MediaSize(int max_height) : Glib::ObjectBase(typeid(MediaSize)), max_height_(max_height) {}
     void aspect(double ratio) {
         if (ratio > 0 && ratio != aspect_) {
             aspect_ = ratio;
@@ -125,6 +147,7 @@ public:
         }
     }
 private:
+    int max_height_;
     double aspect_ = 16.0 / 9;
     Gtk::SizeRequestMode get_request_mode_vfunc() const override {
         return Gtk::SizeRequestMode::HEIGHT_FOR_WIDTH;
@@ -133,7 +156,7 @@ private:
                        int& min_baseline, int& nat_baseline) const override {
         min_baseline = nat_baseline = -1;
         minimum = natural = orientation == Gtk::Orientation::VERTICAL
-            ? std::clamp(static_cast<int>(std::round(std::max(width, 1) / aspect_)), 64, 4096)
+            ? std::clamp(static_cast<int>(std::round(std::max(width, 1) / aspect_)), 64, max_height_)
             : 0;
     }
 };
@@ -189,7 +212,9 @@ public:
         auto* header = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
         header->add_css_class("media-header");
         auto* kind = Gtk::make_managed<Gtk::Label>(file_.kind == Kind::Video ? "VIDEO" :
-                                                  file_.kind == Kind::Audio ? "AUDIO" : "IMAGE");
+                                                  file_.kind == Kind::Audio ? "AUDIO" :
+                                                  file_.kind == Kind::Pdf ? "PDF" :
+                                                  file_.kind == Kind::Svg ? "SVG" : "IMAGE");
         kind->add_css_class("media-kind");
         header->append(*kind);
         caption_ = Gtk::make_managed<Gtk::Label>(title);
@@ -200,18 +225,41 @@ public:
         header->append(*caption_);
         append(*header);
 
-        if (file_.kind != Kind::Audio) build_visual(*header, title);
+        if (file_.kind != Kind::Audio) build_visual(title);
         auto* open = Gtk::make_managed<Gtk::Button>();
         open->set_icon_name("document-open-symbolic");
         open->set_tooltip_text("Open in default app");
-        open->signal_clicked().connect([this] {
+        auto open_file = [this] {
             ui_guard("open chat media", [&] {
                 if (!valid() || !g_app_info_launch_default_for_uri(
                         Gio::File::create_for_path(file_.path.string())->get_uri().c_str(), nullptr, nullptr))
                     caption_->set_text("Cannot open file");
             });
-        });
+        };
+        open->signal_clicked().connect(open_file);
+        if (file_.kind == Kind::Svg) {
+            auto* browser = Gtk::make_managed<Gtk::Button>();
+            browser->set_icon_name("web-browser-symbolic");
+            browser->set_tooltip_text("Open SVG in MonkeyByte browser");
+            browser->signal_clicked().connect([this] {
+                ui_guard("open SVG in browser", [&] {
+                    if (!valid() || !activate_action("chat.open-svg",
+                            Glib::Variant<Glib::ustring>::create(file_.path.string())))
+                        caption_->set_text("Cannot open SVG");
+                });
+            });
+            header->append(*browser);
+        }
         header->append(*open);
+        if (file_.kind == Kind::Pdf || file_.kind == Kind::Svg) {
+            picture_->set_cursor("pointer");
+            auto click = Gtk::GestureClick::create();
+            click->set_button(GDK_BUTTON_PRIMARY);
+            click->signal_released().connect([open_file](int, double, double) { open_file(); });
+            picture_->add_controller(click);
+            preview_document(*header);
+            return;
+        }
         if (file_.kind == Kind::Image) return;
 
         idle_ = Glib::wrap(GTK_MEDIA_STREAM(g_object_new(idle_stream_get_type(), nullptr)));
@@ -270,16 +318,50 @@ private:
     Gtk::Overlay* visual_ = nullptr;
     MediaSize* size_ = nullptr;
     Gtk::Picture* picture_ = nullptr;
-    std::unique_ptr<Gtk::Window> viewer_;
     bool has_frame_ = false;
     bool valid() const {
         return media::valid(workspace_, file_);
     }
 
-    void build_visual(Gtk::Box& header, const std::string& title) {
+    void preview_document(Gtk::Box& header) {
+        poster_job_ = std::make_shared<Probe>(Probe{workspace_, file_, true,
+            [this](Texture texture, double) {
+                if (!texture) {
+                    visual_->set_visible(false);
+                    caption_->set_text(caption_->get_text() + " (preview unavailable)");
+                    return;
+                }
+                size_->aspect(texture->get_intrinsic_aspect_ratio());
+                picture_->set_paintable(texture);
+            }});
+        if (file_.kind == Kind::Pdf) {
+            auto* count = Gtk::make_managed<Gtk::Label>();
+            header.insert_child_after(*count, *caption_);
+            duration_job_ = std::make_shared<Probe>(Probe{workspace_, file_, false, {}, false,
+                [this, count](const std::string& output) {
+                    std::istringstream lines(output);
+                    for (std::string line; std::getline(lines, line);) {
+                        if (line.starts_with("Pages:")) {
+                            const auto pages = g_ascii_strtoull(line.c_str()+6, nullptr, 10);
+                            if (pages) count->set_text(std::to_string(pages) +
+                                                       (pages == 1 ? " page" : " pages"));
+                        } else if (line.starts_with("Title:")) {
+                            const auto pos = line.find_first_not_of(" \t", 6);
+                            if (pos != line.npos && line.size() <= 512 &&
+                                g_utf8_validate(line.c_str(), line.size(), nullptr))
+                                caption_->set_text(line.substr(pos));
+                        }
+                    }
+                }});
+            player_->probes->push(duration_job_);
+        }
+        player_->probes->push(poster_job_);
+    }
+
+    void build_visual(const std::string& title) {
         visual_ = Gtk::make_managed<Gtk::Overlay>();
         visual_->set_overflow(Gtk::Overflow::HIDDEN);
-        size_ = Gtk::make_managed<MediaSize>();
+        size_ = Gtk::make_managed<MediaSize>(file_.kind == Kind::Pdf ? 480 : 4096);
         visual_->set_child(*size_);
         picture_ = Gtk::make_managed<Gtk::Picture>();
         picture_->set_alternative_text(title);
@@ -326,6 +408,7 @@ private:
             return;
         }
 
+        if (file_.kind == Kind::Svg || file_.kind == Kind::Pdf) return;
         int width = 0, height = 0;
         if (!gdk_pixbuf_get_file_info(file_.path.c_str(), &width, &height) ||
             width < 1 || height < 1 || static_cast<int64_t>(width)*height > 48000000)
@@ -334,27 +417,6 @@ private:
             file_.path.string(), std::min(width, 2048), std::min(height, 2048));
         picture_->set_paintable(Gdk::Texture::create_for_pixbuf(pixbuf));
         size_->aspect(static_cast<double>(width) / height);
-        auto* expand = Gtk::make_managed<Gtk::Button>();
-        expand->set_icon_name("view-fullscreen-symbolic");
-        expand->set_tooltip_text("Expand image");
-        expand->signal_clicked().connect([this] {
-            ui_guard("expand image", [&] {
-                if (!viewer_) {
-                    viewer_ = std::make_unique<Gtk::Window>();
-                    viewer_->set_hide_on_close(true);
-                    viewer_->set_title(caption_->get_text());
-                    if (auto* top = dynamic_cast<Gtk::Window*>(get_root()))
-                        viewer_->set_transient_for(*top);
-                    viewer_->set_default_size(960, 680);
-                    auto* image = Gtk::make_managed<Gtk::Picture>();
-                    image->set_content_fit(Gtk::ContentFit::CONTAIN);
-                    image->set_paintable(picture_->get_paintable());
-                    viewer_->set_child(*image);
-                }
-                viewer_->present();
-            });
-        });
-        header.append(*expand);
     }
 
 };

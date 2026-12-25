@@ -1,6 +1,7 @@
 #include "ChatMedia.h"
 
 #include <glib.h>
+#include <libxml/xmlreader.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
@@ -41,6 +42,7 @@ bool inside(const fs::path& root, const fs::path& path) {
 
 std::string extension(std::string_view mime) {
     static constexpr std::pair<std::string_view, std::string_view> types[] = {
+        {"image/svg+xml",".svg"}, {"application/pdf",".pdf"},
         {"image/png",".png"}, {"image/jpeg",".jpg"}, {"image/webp",".webp"},
         {"image/gif",".gif"}, {"audio/wav",".wav"}, {"audio/x-wav",".wav"},
         {"audio/mpeg",".mp3"}, {"audio/ogg",".ogg"}, {"audio/flac",".flac"},
@@ -137,6 +139,27 @@ std::optional<File> resolve_local(const fs::path& workspace, const std::string& 
     std::ifstream input(local, std::ios::binary);
     input.read(header.data(), header.size());
     std::string_view h(header.data(), input.gcount());
+    if (ext == ".pdf" && h.starts_with("%PDF-") && size >= 12)
+        return File{local, Kind::Pdf, sandbox};
+    if (ext == ".svg" && size <= 24 * MiB) {
+        // Inspect only the root element, without expanding entities or loading a DTD.
+        std::array<char, 16384> prefix;
+        input.clear();
+        input.seekg(0);
+        input.read(prefix.data(), prefix.size());
+        auto* reader = xmlReaderForMemory(prefix.data(), input.gcount(), nullptr, nullptr,
+            XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+        if (!reader) return {};
+        bool svg = false;
+        while (xmlTextReaderRead(reader) == 1) {
+            if (xmlTextReaderNodeType(reader) != XML_READER_TYPE_ELEMENT) continue;
+            svg = xmlStrEqual(xmlTextReaderConstLocalName(reader), BAD_CAST "svg");
+            break;
+        }
+        xmlFreeTextReader(reader);
+        if (svg) return File{local, Kind::Svg, sandbox};
+        return {};
+    }
     if (h.size() < 12) return {};
     const bool riff = h.starts_with("RIFF");
     const bool mp4 = h.substr(4,4) == "ftyp";
@@ -247,7 +270,7 @@ json definition() {
                        {"title", {{"type","string"}}}, {"caption", {{"type","string"}}}};
     return {{"type","function"}, {"function", {
         {"name","show_media"},
-        {"description","Show a finished local image, audio recording or video inline in Agent Chat. "
+        {"description","Show a finished local image (including SVG), PDF, audio recording or video inline in Agent Chat. "
                        "Use a project-relative path or an absolute path anywhere under /workspace. No autoplay. "
                        "If historyMarkdown is returned, include it in your final answer for replay."},
         {"parameters", {{"type","object"}, {"properties",properties}, {"required",{"path"}},
@@ -322,7 +345,9 @@ std::string completed(const fs::path& workspace, const json& item, bool show_vie
         } else continue;
         if (!output.empty()) output += '\n';
         if (auto file = resolve(root,path))
-            output += link(*file, file->kind == Kind::Image ? "Image" :
+            output += link(*file, file->kind == Kind::Pdf ? "PDF" :
+                                   file->kind == Kind::Svg ? "SVG" :
+                                   file->kind == Kind::Image ? "Image" :
                                    file->kind == Kind::Audio ? "Audio" : "Video");
         else output += "Media preview unavailable.";
         if (++count == max_previews) break;

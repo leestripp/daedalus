@@ -305,13 +305,15 @@ use the document previewer.
 
 ### Agent Chat media
 
-To show an image, audio clip or video, use local Markdown in the assistant
+To show an image, PDF, audio clip or video, use local Markdown in the assistant
 reply or call the session MCP tool `show_media`. It accepts a required `path`
 and optional `title` and `caption`. The tool can be disabled in Settings.
 For example, a reply can contain these links on separate lines.
 
 ```markdown
 ![Finished render](output/render.png)
+![Diagram](output/diagram.svg)
+[Report](output/report.pdf)
 [Narration](output/voice.wav)
 [Video](output/scene.webm)
 ```
@@ -322,7 +324,7 @@ tree. The renderer checks the canonical location and also accepts
 the Codex generated_images folder and MonkeyByte's workspace-specific media
 cache. Explicit Markdown links such as `![Screenshot](sandbox:/mnt/data/Colour.png)`
 use the decoded absolute path on the shared filesystem for live replies and
-history. Images, audio and video can reside outside the project. The file
+history. Images, PDFs, audio and video can reside outside the project. The file
 must still exist and pass the same size and format checks. A following
 full-resolution link opens the original image in the default application. Remote links, literal code examples, missing files and unsupported formats
 remain text. The renderer checks canonical paths, file sizes and signatures.
@@ -330,9 +332,26 @@ Image previews accept PNG, JPEG, GIF and WebP with a compatible loader, up to
 24 MiB and 48 million pixels. Audio and video files can be up to 512 MiB.
 Playback depends on the system GTK media backend and codecs.
 
+SVG files up to 24 MiB render as static images. The root element must be
+recognizable within the first 16 KiB. The preview queue feeds the file to
+`/usr/bin/rsvg-convert` on stdin without a base URI and limits the output
+to 2048 pixels on the longest side. Use self-contained SVGs.
+The **Open SVG in MonkeyByte browser** button loads a snapshot of the file
+as an image in a new WebKit tab. This allows declarative animation without
+running SVG scripts or fetching external resources. The default-app button
+continues to open the original file.
+
+PDFs up to 512 MiB show page one at up to 960 pixels on the longest side.
+The queue uses `/usr/bin/pdftoppm` and `/usr/bin/pdfinfo` for the thumbnail,
+document title and page count. If the title is absent the link caption or
+filename remains. Click either the SVG or PDF preview or its header button
+to open the original through GIO. The button remains available when the
+renderer is missing or the document cannot be previewed.
+
 Media cards have a distinct background and type label. Images and video scale
-to the transcript width while preserving aspect ratio. Expand opens a larger
-image viewer. Video shows a play overlay on the first visible frame in the
+to the transcript width while preserving aspect ratio. The image header opens
+the original file in the default application via GIO. Video shows a play overlay
+on the first visible frame in the
 opening 1.5 seconds, falling back to the first frame. Clicking the video
 starts, pauses or resumes playback. After the clip ends, clicking it replays
 from the beginning. One asynchronous queue

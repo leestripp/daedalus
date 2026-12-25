@@ -21,10 +21,20 @@ actions requiring extra permission. This preference applies across workspaces
 from the next message. Switch engines while idle. Clearing a Codex chat starts a new
 conversation on the next send and leaves the old thread in Codex.
 
-Agent Chat shows inline images, video previews and audio controls. Install
+Agent Chat shows inline images, first-page PDF previews, video previews and
+audio controls. On SVG cards, choose **Open SVG in MonkeyByte browser**
+to play self-contained declarative animations. Scripts stay disabled.
+Install Ubuntu packages `librsvg2-bin` for static SVG previews
+and `poppler-utils` for PDF thumbnails, titles and page counts. Install
 the Ubuntu `ffmpeg` package for video posters and durations before playback
 (`/usr/bin/ffmpeg` and `/usr/bin/ffprobe`). Playback uses the GTK media
 backend and its installed codecs. See [Agent Chat media](docs/design.md#agent-chat-media).
+
+**Open in default app** uses the MIME associations where MonkeyByte runs.
+In a Wayland-only container, install a Wayland image viewer such as Ubuntu's
+`eog` and check `gio mime image/png`. If it lists ImageMagick Display as the
+default, use `gio mime image/png org.gnome.eog.desktop` and repeat for
+`image/jpeg`, `image/gif` and `image/webp` as needed. Display requires X11.
 
 ### CLI agents and desktop access
 

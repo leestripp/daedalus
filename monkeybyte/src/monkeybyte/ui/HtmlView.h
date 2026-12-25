@@ -77,6 +77,7 @@ public:
     // Browser tab (§6): nav bar + web view loading an arbitrary URL, e.g. a
     // local dev server the agent just started (opened via browser.open).
     static Gtk::Widget* create_browser(const std::string& initial_url);
+    static WebKitWebView* create_svg_view(const std::string& svg);
 
     // The WebKitWebView inside a widget returned by create_browser /
     // create_html_file (nullptr for markdown views). Lets UiControl

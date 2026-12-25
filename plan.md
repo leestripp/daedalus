@@ -1,3 +1,10 @@
+# SVG and PDF chat previews · 2026-12-25
+
+- [x] Recognize local SVG and PDF files using chat path, size and signature checks.
+- [x] Render SVG and PDF page one asynchronously. Show PDF title, page count and native open action.
+- [x] Add a separate SVG action for script-free animation in a built-in browser tab.
+- [x] Test live chat, history and invalid files, document dependencies and verify the build.
+
 # OpenCode CLI integration · 2026-12-23
 
 - [x] Verify the released native server API, including steering before the next model call and independent queued sends. Exclude ACP.

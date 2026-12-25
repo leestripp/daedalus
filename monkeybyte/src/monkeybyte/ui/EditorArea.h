@@ -48,7 +48,7 @@ public:
 
     // Adopt a WebKit-created related view (target="_blank"/window.open
     // popup) into a new browser tab. Called via HtmlView's popup hook.
-    void open_browser_view(WebKitWebView* view);
+    void open_browser_view(WebKitWebView* view, const std::string& name = "New Tab");
 
     // Browser-tab access for the browser.* UiControl commands (§6).
     nlohmann::json documents(const nlohmann::json& args) const;

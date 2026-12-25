@@ -2,6 +2,8 @@
 
 #include "monkeybyte/backend/Wav.h"
 #include <chrono>
+#include <cairo-pdf.h>
+#include "monkeybyte/ui/HtmlView.h"
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -72,6 +74,23 @@ T* mapped_widget(Gtk::Widget& parent, const std::string& label = {}) {
     return nullptr;
 }
 
+int sample_svg_frame(WebKitWebView* view) {
+    auto pixel = std::make_shared<int>(-1);
+    webkit_web_view_get_snapshot(view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE,
+        nullptr, [](GObject* obj, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<std::shared_ptr<int>> value(static_cast<std::shared_ptr<int>*>(data));
+            auto* frame = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(obj), result, nullptr);
+            if (!frame) return;
+            const int width = gdk_texture_get_width(frame), height = gdk_texture_get_height(frame);
+            std::vector<guchar> pixels(width * height * 4);
+            gdk_texture_download(frame, pixels.data(), width * 4);
+            **value = pixels[4 * ((height / 2) * width + width / 2) + 1];
+            g_object_unref(frame);
+        }, new std::shared_ptr<int>(pixel));
+    for (int i = 0; i < 100 && *pixel < 0; ++i) pump(10);
+    return *pixel;
+}
+
 void test_sandbox_screenshot(monkeybyte::ConversationModel& model, monkeybyte::ConversationView& view) {
     namespace fs = std::filesystem;
     namespace media = monkeybyte::media;
@@ -109,6 +128,9 @@ void test_sandbox_screenshot(monkeybyte::ConversationModel& model, monkeybyte::C
     pump(250);
     check(mapped_widget<Gtk::Picture>(view) && mapped_widget<Gtk::Button>(view, image.string()),
           "replayed sandbox Markdown restores the preview and action");
+    check(mapped_widget<Gtk::Button>(view, "Open in default app") &&
+          !mapped_widget<Gtk::Button>(view, "Expand image"),
+          "image header offers the default app without an expand button");
     auto* before = visible_label(view, "Before image");
     auto* after = visible_label(view, "After image");
     check(before && after && before->get_parent()->has_css_class("media-prose") &&
@@ -139,6 +161,71 @@ void test_sandbox_screenshot(monkeybyte::ConversationModel& model, monkeybyte::C
     check(media::references(workspace, "![remote](sandbox://example.com" + uri.substr(8) + ")", seen).empty() &&
           media::references(workspace, "![missing](sandbox:" + dir.string() + "/missing.png)", seen).empty(),
           "sandbox references require a local file");
+    std::ofstream(workspace / "bad.svg") << "<html><svg/></html>";
+    std::ofstream(workspace / "bad.pdf") << "ordinary text file";
+    check(!media::resolve(workspace, "bad.svg") && !media::resolve(workspace, "bad.pdf"),
+          "reject unrelated content with document extensions");
+    std::ofstream(workspace / "figure.svg")
+        << R"(<?xml version="1.0"?><!-- diagram --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="blue"><animate attributeName="fill" values="blue;lime;blue" dur="1s" repeatCount="indefinite"/></rect></svg>)";
+    model.append_assistant("![Diagram](figure.svg)");
+    pump(600);
+    picture = mapped_widget<Gtk::Picture>(view);
+    check(picture && picture->get_paintable() &&
+          picture->get_paintable()->get_intrinsic_aspect_ratio() == 2.0 &&
+          visible_label(view, "SVG") && !mapped_widget<Gtk::MediaControls>(view),
+          "live SVG renders at its viewBox ratio without transport controls");
+    Gtk::Window browser;
+    WebKitWebView* web = nullptr;
+    auto actions = Gio::SimpleActionGroup::create();
+    actions->add_action_with_parameter("open-svg", Glib::VariantType("s"),
+        [&](const Glib::VariantBase& arg) {
+            auto path = Glib::VariantBase::cast_dynamic<Glib::Variant<Glib::ustring>>(arg).get();
+            web = monkeybyte::HtmlView::create_svg_view(Glib::file_get_contents(path.raw()));
+            browser.set_child(*monkeybyte::HtmlView::create_browser_adopt(web));
+            browser.set_default_size(480, 320);
+            browser.present();
+        });
+    view.insert_action_group("chat", actions);
+    if (auto* button = mapped_widget<Gtk::Button>(view, "Open SVG in MonkeyByte browser"))
+        button->activate();
+    pump(1000);
+    int low = 255, high = 0;
+    for (int i = 0; web && i < 10 && high - low < 50; ++i) {
+        const int green = sample_svg_frame(web);
+        if (green >= 0) {
+            low = std::min(low, green);
+            high = std::max(high, green);
+        }
+        pump(120);
+    }
+    check(high - low >= 50, "SVG browser button opens an animating WebKit image");
+    browser.hide();
+    view.insert_action_group("chat", {});
+    model.clear();
+    auto* pdf = cairo_pdf_surface_create((dir / "report.pdf").c_str(), 400, 300);
+    cairo_pdf_surface_set_metadata(pdf, CAIRO_PDF_METADATA_TITLE, "Quarterly report");
+    cairo_surface_show_page(pdf);
+    cairo_pdf_surface_set_size(pdf, 300, 400);
+    cairo_surface_show_page(pdf);
+    cairo_surface_destroy(pdf);
+    model.replace_history(std::vector<workbench::HistoryEntry>{
+        {"assistant", "[Report](sandbox:" + dir.string() + "/report.pdf)", "codex", "now"}});
+    pump(800);
+    picture = mapped_widget<Gtk::Picture>(view);
+    check(picture && picture->get_paintable() &&
+          picture->get_paintable()->get_intrinsic_width() > picture->get_paintable()->get_intrinsic_height() &&
+          visible_label(view, "Quarterly report") && visible_label(view, "2 pages") &&
+          mapped_widget<Gtk::Button>(view, "Open in default app") &&
+          !mapped_widget<Gtk::MediaControls>(view),
+          "history renders PDF page one with title, count and native open action");
+    model.clear();
+    std::ofstream(workspace / "broken.pdf") << "%PDF-1.7\ntruncated";
+    model.append_assistant("[Broken](broken.pdf)");
+    pump(500);
+    check(visible_label(view, "preview unavailable") &&
+          mapped_widget<Gtk::Button>(view, "Open in default app"),
+          "failed PDF preview leaves the original accessible");
+    model.clear();
     fs::remove_all(dir);
 }
 
