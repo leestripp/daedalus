@@ -363,6 +363,24 @@ scrollbar slider:hover { background-color: #8c8fa1; }
   padding: 2px;
 }
 .media-header button:hover, .media-controls button:hover { background-color: #b8e1dc; }
+.audio-bar { padding: 2px 12px 12px; }
+.audio-bar button.audio-play {
+  background: #006858;
+  color: #ffffff;
+  border: 0;
+  border-radius: 50%;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+}
+.audio-bar button.audio-play:hover { background: #005447; }
+.audio-bar button.audio-play:active { opacity: 0.85; }
+.audio-bar scale.horizontal { padding: 8px 5px; }
+.audio-bar scale.horizontal trough { background: #74b3ad; min-height: 6px; }
+.audio-bar scale.horizontal highlight { background: #006858; }
+.audio-bar scale.horizontal slider { background: #006858; border-color: #006858; }
+.audio-time { padding-left: 4px; font-size: 0.92em; font-variant-numeric: tabular-nums; }
 .video-poster { background-color: #11111b; }
 button.video-play {
   background: rgba(17, 17, 27, 0.80);

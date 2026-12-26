@@ -1,4 +1,5 @@
 #include "monkeybyte/ui/chat/ConversationView.h"
+#include "monkeybyte/ui/chat/MediaPreview.h"
 
 #include "monkeybyte/backend/Wav.h"
 #include <chrono>
@@ -229,6 +230,82 @@ void test_sandbox_screenshot(monkeybyte::ConversationModel& model, monkeybyte::C
     fs::remove_all(dir);
 }
 
+void test_inline_audio(const std::filesystem::path& root) {
+    using namespace monkeybyte;
+    if (!g_file_test("/usr/bin/mpv", G_FILE_TEST_IS_EXECUTABLE)) {
+        std::cout << "  skip: MPV not installed\n";
+        return;
+    }
+    // §ChatAudio: a tagged MP3 aborts the old GTK decoder on play. Use
+    // actual MPV with a null output so tests never open the sound device.
+    auto* path = g_shell_quote((root / "test.mp3").c_str());
+    const std::string cmd = "ffmpeg -loglevel error -f lavfi -i anullsrc -t 3 -c:a libmp3lame " +
+                            std::string(path);
+    g_free(path);
+    int status = -1;
+    if (!g_spawn_command_line_sync(cmd.c_str(), nullptr, nullptr, &status, nullptr) || status != 0) {
+        check(false, "generate MP3 for playback regression");
+        return;
+    }
+    std::ofstream(root / "broken.wav") << "RIFF1234WAVEinvalid";
+    Gtk::Window window;
+    Gtk::Box cards(Gtk::Orientation::VERTICAL);
+    window.set_child(cards);
+    auto player = make_chat_player(AudioOutput::Null);
+    auto add = [&](const std::string& name) -> Gtk::Widget& {
+        auto& row = make_media_preview(root, {0, 0, name, *media::resolve(root, name), false}, player);
+        cards.append(row);
+        return row;
+    };
+    auto& mp3 = add("test.mp3");
+    auto& wav = add("sound.wav");
+    auto& broken = add("broken.wav");
+    window.present();
+    pump(350);
+    auto click = [](Gtk::Widget& row, const char* label) {
+        if (auto* button = mapped_widget<Gtk::Button>(row, label))
+            g_signal_emit_by_name(button->gobj(), "clicked");
+        else check(false, std::string("missing ") + label);
+    };
+    auto* timeline = mapped_widget<Gtk::Scale>(mp3);
+    auto* volume = mapped_widget<Gtk::ScaleButton>(mp3);
+    if (!timeline || !volume) {
+        check(false, "audio controls available");
+        return;
+    }
+    click(mp3, "Play audio");
+    for (int i = 0; i < 30 && timeline->get_value() < 0.2; ++i) pump(60);
+    check(timeline->get_value() >= 0.2, "MP3 playback advances safely");
+    click(mp3, "Pause audio");
+    pump(200);
+    const auto paused = timeline->get_value();
+    pump(180);
+    check(paused == timeline->get_value(), "pause holds position");
+    volume->set_value(0.45);
+    gboolean handled = false;
+    g_signal_emit_by_name(timeline->gobj(), "change-value", GTK_SCROLL_JUMP, 2.1, &handled);
+    pump(150);
+    check(handled && timeline->get_value() >= 2, "seek while paused");
+    click(mp3, "Play audio");
+    for (int i = 0; i < 40 && !mapped_widget<Gtk::Button>(mp3, "Replay audio"); ++i) pump(60);
+    click(mp3, "Replay audio");
+    pump(300);
+    check(timeline->get_value() < 1 && volume->get_value() == 0.45,
+          "replay starts from zero with the selected volume");
+    click(wav, "Play audio");
+    pump(300);
+    check(mapped_widget<Gtk::Button>(mp3, "Play audio") &&
+          mapped_widget<Gtk::Button>(wav, "Pause audio"), "switching clips resets the old row");
+    click(broken, "Play audio");
+    for (int i = 0; i < 30 && !visible_label(broken, "Playback unavailable"); ++i) pump(60);
+    check(visible_label(broken, "Playback unavailable"), "a bad file fails in its card");
+    click(wav, "Play audio");
+    pump(350);
+    check(mapped_widget<Gtk::Button>(wav, "Pause audio"), "another clip works after a decoder error");
+    window.hide();
+    pump();
+}
+
 void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::ConversationView& view) {
     // Silent test source. No audio device, external account or display service.
     auto* encoder = g_find_program_in_path("ffmpeg");
@@ -268,12 +345,12 @@ void test_chat_player(monkeybyte::ConversationModel& model, monkeybyte::Conversa
         .write(reinterpret_cast<const char*>(wav.data()), wav.size());
     model.append_assistant("[Recording](sound.wav)");
     pump(500);
-    auto* audio = mapped_widget<Gtk::MediaControls>(view);
-    check(audio && audio->get_media_stream() && !audio->get_media_stream()->get_playing() &&
-          audio->get_media_stream()->get_duration() == 2000000 &&
-          !std::dynamic_pointer_cast<Gtk::MediaFile>(audio->get_media_stream()),
-          "audio shows native controls and duration before any file player exists");
+    check(mapped_widget<Gtk::Button>(view, "Play audio") &&
+          mapped_widget<Gtk::ScaleButton>(view) && visible_label(view, "0:00 / 0:02") &&
+          !mapped_widget<Gtk::MediaControls>(view),
+          "audio shows transport, volume and duration without creating a GTK decoder");
     model.clear();
+    test_inline_audio(root);
     model.append_assistant("[First](first.webm)");
     model.append_assistant("[Second](second.webm)");
     pump(750);

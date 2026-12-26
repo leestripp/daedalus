@@ -6,6 +6,7 @@
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <format>
 #include <sstream>
 
 namespace monkeybyte {
@@ -182,17 +183,22 @@ void idle_stream_class_init(IdleStreamClass* klass) {
 }
 } // namespace
 
-// Only the active row is attached to the decoder. Audio controls in other
-// rows are lightweight widgets that can seek before playback starts.
+// Only the active row owns playback. Switching between audio and video
+// always releases the previous decoder first.
 class ChatPlayer {
 public:
+    explicit ChatPlayer(AudioOutput output) : audio_(output) {}
     void start(MediaPreview& row);
+    ChatAudio* audio(const MediaPreview& row) {
+        return owner_ == &row && !stream_ ? &audio_ : nullptr;
+    }
     void stop(MediaPreview& row);
     Glib::RefPtr<Gtk::MediaFile> active(const MediaPreview& row) const {
         return owner_ == &row ? stream_ : nullptr;
     }
     std::shared_ptr<ProbeQueue> probes = std::make_shared<ProbeQueue>();
 private:
+    ChatAudio audio_;
     MediaPreview* owner_ = nullptr;
     Glib::RefPtr<Gdk::Surface> surface_;
     Glib::RefPtr<Gtk::MediaFile> stream_;
@@ -262,13 +268,15 @@ public:
         }
         if (file_.kind == Kind::Image) return;
 
-        idle_ = Glib::wrap(GTK_MEDIA_STREAM(g_object_new(idle_stream_get_type(), nullptr)));
-        reinterpret_cast<IdleStream*>(idle_->gobj())->row = this;
-        idle_->stream_prepared(true, file_.kind == Kind::Video, false, 0);
-        controls_ = Gtk::make_managed<Gtk::MediaControls>(idle_);
-        controls_->add_css_class("media-controls");
-        append(*controls_);
-        if (play_) {
+        if (file_.kind == Kind::Audio) {
+            build_audio();
+        } else {
+            idle_ = Glib::wrap(GTK_MEDIA_STREAM(g_object_new(idle_stream_get_type(), nullptr)));
+            reinterpret_cast<IdleStream*>(idle_->gobj())->row = this;
+            idle_->stream_prepared(true, true, false, 0);
+            controls_ = Gtk::make_managed<Gtk::MediaControls>(idle_);
+            controls_->add_css_class("media-controls");
+            append(*controls_);
             play_->signal_clicked().connect([this] { activate_player(); });
             poster_job_ = std::make_shared<Probe>(Probe{workspace_, file_, true,
                 [this](Texture poster, double) {
@@ -283,8 +291,12 @@ public:
         duration_job_ = std::make_shared<Probe>(Probe{workspace_, file_, false,
             [this](Texture, double seconds) {
                 if (!std::isfinite(seconds) || seconds <= 0 || seconds > 1e8) return;
+                if (timeline_) {
+                    if (!player_->audio(*this)) set_progress(timeline_->get_value(), seconds);
+                    return;
+                }
                 idle_->stream_unprepared();
-                idle_->stream_prepared(true, file_.kind == Kind::Video, true,
+                idle_->stream_prepared(true, true, true,
                                        static_cast<gint64>(seconds * G_USEC_PER_SEC));
             }});
         player_->probes->push(duration_job_);
@@ -321,6 +333,113 @@ private:
     bool has_frame_ = false;
     bool valid() const {
         return media::valid(workspace_, file_);
+    }
+
+    Gtk::Scale* timeline_ = nullptr;
+    Gtk::ScaleButton* volume_ = nullptr;
+    Gtk::Label* time_ = nullptr;
+    Gtk::Image* transport_ = nullptr;
+    double duration_ = 0;
+    bool paused_ = false;
+    bool ended_ = false;
+
+    static std::string clock_text(double seconds) {
+        const auto n = static_cast<int>(seconds);
+        return std::format("{}:{:02}", n / 60, n % 60);
+    }
+
+    void set_progress(double position, double duration) {
+        if (duration > 0 && duration != duration_) {
+            duration_ = duration;
+            timeline_->set_range(0, duration);
+            timeline_->set_sensitive(true);
+        }
+        timeline_->set_value(position);
+        time_->set_text(clock_text(position) + " / " +
+                        (duration_ ? clock_text(duration_) : "–:––"));
+    }
+
+    void set_transport(bool playing) {
+        transport_->set_from_icon_name(playing ? "media-playback-pause-symbolic" :
+            ended_ ? "media-playlist-repeat-symbolic" : "media-playback-start-symbolic");
+        play_->set_tooltip_text(playing ? "Pause audio" : ended_ ? "Replay audio" : "Play audio");
+    }
+
+    void finish_audio(bool success) {
+        player_->stop(*this);
+        ended_ = success;
+        set_progress(success ? duration_ : 0, duration_);
+        set_transport(false);
+        if (!success) time_->set_text("Playback unavailable");
+    }
+
+    void build_audio() {
+        auto* bar = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 12);
+        bar->add_css_class("audio-bar");
+        play_ = Gtk::make_managed<Gtk::Button>();
+        play_->add_css_class("audio-play");
+        play_->set_valign(Gtk::Align::CENTER);
+        transport_ = Gtk::make_managed<Gtk::Image>();
+        transport_->set_pixel_size(26);
+        play_->set_child(*transport_);
+        set_transport(false);
+        play_->signal_clicked().connect([this] {
+            ui_guard("toggle chat audio", [&] {
+                if (auto* audio = player_->audio(*this)) {
+                    paused_ = !paused_;
+                    if (!audio->pause(paused_)) finish_audio(false);
+                    else set_transport(!paused_);
+                } else activate_player();
+            });
+        });
+        bar->append(*play_);
+        auto* center = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
+        center->set_hexpand(true);
+        center->set_valign(Gtk::Align::CENTER);
+        timeline_ = Gtk::make_managed<Gtk::Scale>(Gtk::Orientation::HORIZONTAL);
+        timeline_->set_draw_value(false);
+        timeline_->set_sensitive(false);
+        timeline_->set_tooltip_text("Seek audio");
+        timeline_->set_increments(1, 5);
+        timeline_->signal_change_value().connect([this](Gtk::ScrollType, double value) {
+            ui_guard("seek chat audio", [&] {
+                const double target = std::clamp(value, 0.0, duration_);
+                if (auto* audio = player_->audio(*this)) {
+                    if (!audio->seek(target)) return finish_audio(false);
+                } else if (ended_) {
+                    ended_ = false;
+                    set_transport(false);
+                }
+                set_progress(target, duration_);
+            });
+            return true;
+        }, false);
+        center->append(*timeline_);
+        time_ = Gtk::make_managed<Gtk::Label>();
+        time_->set_xalign(0);
+        time_->set_ellipsize(Pango::EllipsizeMode::END);
+        time_->add_css_class("audio-time");
+        set_progress(0, 0);
+        center->append(*time_);
+        bar->append(*center);
+        volume_ = Gtk::make_managed<Gtk::ScaleButton>(0., 1., 0.05,
+            std::vector<Glib::ustring>{"audio-volume-muted-symbolic", "audio-volume-high-symbolic",
+                                      "audio-volume-low-symbolic", "audio-volume-medium-symbolic"});
+        volume_->set_value(1);
+        volume_->set_valign(Gtk::Align::CENTER);
+        volume_->set_tooltip_text("Audio volume");
+        volume_->signal_value_changed().connect([this](double value) {
+            ui_guard("change chat audio volume", [&] {
+                if (auto* audio = player_->audio(*this); audio && !audio->volume(value))
+                    finish_audio(false);
+            });
+        });
+        if (!g_file_test("/usr/bin/mpv", G_FILE_TEST_IS_EXECUTABLE)) {
+            play_->set_sensitive(false);
+            play_->set_tooltip_text("Install mpv for inline audio or open in the default app");
+        }
+        bar->append(*volume_);
+        append(*bar);
     }
 
     void preview_document(Gtk::Box& header) {
@@ -431,6 +550,14 @@ gboolean activate_row(GtkMediaStream* stream) {
 void ChatPlayer::stop(MediaPreview& row) {
     if (owner_ != &row) return;
     owner_ = nullptr;
+    if (row.timeline_) {
+        audio_.stop();
+        row.paused_ = false;
+        row.ended_ = false;
+        row.set_progress(0, row.duration_);
+        row.set_transport(false);
+        return;
+    }
     for (auto& signal : signals_) signal.disconnect();
     signals_.clear();
     stream_->pause();
@@ -456,8 +583,24 @@ void ChatPlayer::stop(MediaPreview& row) {
 
 void ChatPlayer::start(MediaPreview& row) {
     if (owner_) stop(*owner_);
-    if (!stream_) stream_ = Gtk::MediaFile::create();
     owner_ = &row;
+    if (row.timeline_) {
+        const auto offset = row.ended_ || row.timeline_->get_value() >= row.duration_
+            ? 0.0 : row.timeline_->get_value();
+        row.ended_ = false;
+        row.set_progress(offset, row.duration_);
+        row.set_transport(true);
+        if (!audio_.start(row.file_.path, offset, row.volume_->get_value(),
+                [&row](double t, double duration) {
+                    // MPV can report a buffered position behind the selected
+                    // seek point while paused. Keep the user's thumb still.
+                    row.set_progress(row.paused_ ? row.timeline_->get_value() : t, duration);
+                },
+                [&row](bool ok) { row.finish_audio(ok); }))
+            row.finish_audio(false);
+        return;
+    }
+    stream_ = Gtk::MediaFile::create();
     const auto offset = row.idle_->get_timestamp();
     signals_.push_back(stream_->property_prepared().signal_changed().connect([this,&row,offset] {
         ui_guard("chat media prepared", [&] {
@@ -489,8 +632,8 @@ void ChatPlayer::start(MediaPreview& row) {
     stream_->play();
 }
 
-std::shared_ptr<ChatPlayer> make_chat_player() {
-    return std::make_shared<ChatPlayer>();
+std::shared_ptr<ChatPlayer> make_chat_player(AudioOutput output) {
+    return std::make_shared<ChatPlayer>(output);
 }
 
 Gtk::Widget& make_media_preview(const std::filesystem::path& workspace,

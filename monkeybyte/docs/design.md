@@ -357,11 +357,20 @@ starts, pauses or resumes playback. After the clip ends, clicking it replays
 from the beginning. One asynchronous queue
 per transcript runs local FFmpeg poster and duration probes serially.
 
-Audio and video cards display native GTK controls before playback. Each idle
-control uses a metadata-only stream. One ChatPlayer serves the transcript.
+Audio cards have a circular play, pause and replay button, a seek slider,
+elapsed and total time, and a volume control. Only clicking play starts
+`/usr/bin/mpv`, without a window. The player uses a private socket pair for
+commands and progress events. The child gets only the selected local file,
+with its demuxer specified, external references, scripts and user configuration
+disabled. Decoder failures leave the card available for retry or opening
+in the default app. Keep audio out of GTK's in-process decoder because
+GStreamer 1.28.2 can abort the application on ordinary MP3s.
+
+Video uses native GTK media controls with a metadata-only stream while idle.
+One ChatPlayer serves both audio and video throughout the transcript.
 Starting a clip releases the previous playback stream, leaves a still in the
 bound video row and opens the selected file with its own duration.
-Before playback, apply the row's volume explicitly, even at GTK's default
+Before video playback, apply the row's volume explicitly, even at GTK's default
 100%. Otherwise GStreamer can inherit a lower saved mixer level while the
 slider still shows 100%.
 Recycling the row or clearing the workspace stops playback. ChimpFlow speech

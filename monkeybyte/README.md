@@ -27,8 +27,9 @@ to play self-contained declarative animations. Scripts stay disabled.
 Install Ubuntu packages `librsvg2-bin` for static SVG previews
 and `poppler-utils` for PDF thumbnails, titles and page counts. Install
 the Ubuntu `ffmpeg` package for video posters and durations before playback
-(`/usr/bin/ffmpeg` and `/usr/bin/ffprobe`). Playback uses the GTK media
-backend and its installed codecs. See [Agent Chat media](docs/design.md#agent-chat-media).
+(`/usr/bin/ffmpeg` and `/usr/bin/ffprobe`). Video uses the GTK media
+backend and its installed codecs. Install Ubuntu's `mpv` package for inline
+audio. Without `/usr/bin/mpv`, use **Open in default app** on the audio card. See [Agent Chat media](docs/design.md#agent-chat-media).
 
 **Open in default app** uses the MIME associations where MonkeyByte runs.
 In a Wayland-only container, install a Wayland image viewer such as Ubuntu's
